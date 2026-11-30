@@ -6,6 +6,17 @@ sequential across both files. Pull --rebase before every commit.
 
 ## Open
 
+### FB-009 · 2026-11-30 · design · Look / 0.6.0 owner test: daytime haze, high-res box seam, ugly Matterhorn
+Machine: linux (Wayland, NVIDIA GeForce RTX 4090, Vulkan 1.4.341, Forward+)
+Build: 0.6.0 (Release v0.6.0, main 8d4fa3f; Linux archive and all 5 files verified against SHA256SUMS)
+Impact: degraded
+Owner's words: "It looks pretty good, especially the moving light and the shadows. on Day, the air looks somehow a bit foggy. Sunset and sunrise colors are a bit overstated, but don't change that. I kind of like it. The high resolution box is clearly visible apart from the other lower resolution ones. But Terran seems good, otherwise the matterhorn is pretty ugly though."
+What happened: First look at 0.6.0 on the RTX 4090 PC. Moving light and shadows look good, terrain looks good overall, and sunrise/sunset colours are overstated in a way the owner explicitly wants kept ("don't change that"). Three visual issues reported: (1) by day the air looks somewhat foggy; (2) the 2 x 3 km high-resolution village box is clearly visible against the surrounding lower-resolution far terrain; (3) the Matterhorn looks ugly.
+Expected: Clearer daytime air; less visible transition between high-res and surrounding terrain; a better-looking Matterhorn; sunrise and sunset colours left unchanged.
+Repro / where exactly: 0.6.0 Linux release build, free-fly camera viewing the village, far mountains and Matterhorn by day and at sunrise/sunset.
+Screenshots: none (distant views from the same session filed under FB-010)
+Possibly same as: —
+
 ### FB-004 · 2026-10-17 · design · Whole game / 0.3.0 owner test results (the M3 release's test list)
 Machine: linux (the owner's laptop, not the RTX 4090 PC: RTX 3060 Laptop GPU 6 GB plus AMD Vega iGPU, game on the NVIDIA GPU via prime-run, Vulkan 1.4.341, Forward+; EndeavourOS, KDE Plasma on Wayland, NVIDIA driver 610.57.04, 15 GB RAM, 1920x1080 at 300 Hz, windowed, on AC, performance profile)
 Build: 0.3.0 (dist 5f08379, all 10 files match the README's SHA-256 block; pause screen shows "mattini 0.3.0")
