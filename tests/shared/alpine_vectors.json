@@ -1,0 +1,96 @@
+{
+  "description": "Synthetic alpine fixture vectors (origin trap, closed 4-sample mean, cut NaN, 29-key block, far shadow mask)",
+  "vertices": [
+    {
+      "name": "nw_corner",
+      "row": 0,
+      "column": 0,
+      "e": 2615000.0,
+      "n": 1096000.0,
+      "local_x": -1500.1299999998882,
+      "local_y": 149.75,
+      "local_z": -499.5600000000559
+    },
+    {
+      "name": "ne_corner",
+      "row": 0,
+      "column": 30,
+      "e": 2618000.0,
+      "n": 1096000.0,
+      "local_x": 1499.8700000001118,
+      "local_y": 256.3475036621094,
+      "local_z": -499.5600000000559
+    },
+    {
+      "name": "sw_corner",
+      "row": 20,
+      "column": 0,
+      "e": 2615000.0,
+      "n": 1094000.0,
+      "local_x": -1500.1299999998882,
+      "local_y": 151.9875030517578,
+      "local_z": 1500.4399999999441
+    },
+    {
+      "name": "se_corner",
+      "row": 20,
+      "column": 30,
+      "e": 2618000.0,
+      "n": 1094000.0,
+      "local_x": 1499.8700000001118,
+      "local_y": 41.165000915527344,
+      "local_z": 1500.4399999999441
+    },
+    {
+      "name": "cut_nw_edge",
+      "row": 0,
+      "column": 10,
+      "e": 2616000.0,
+      "n": 1096000.0,
+      "local_x": -500.12999999988824,
+      "local_y": 33.84000015258789,
+      "local_z": -499.5600000000559
+    },
+    {
+      "name": "cut_interior",
+      "row": 5,
+      "column": 15,
+      "e": 2616500.0,
+      "n": 1095500.0,
+      "local_x": -0.1299999998882413,
+      "local_y": null,
+      "local_z": 0.43999999994412065
+    },
+    {
+      "name": "near_peak",
+      "row": 16,
+      "column": 4,
+      "e": 2615400.0,
+      "n": 1094400.0,
+      "local_x": -1100.1299999998882,
+      "local_y": 890.135009765625,
+      "local_z": 1100.4399999999441
+    }
+  ],
+  "shadow_cells": [
+    {
+      "name": "shadowed",
+      "row": 7,
+      "column": 29,
+      "value": 255
+    },
+    {
+      "name": "lit",
+      "row": 0,
+      "column": 0,
+      "value": 0
+    },
+    {
+      "name": "absent_cell",
+      "row": 15,
+      "column": 23,
+      "value": 0
+    }
+  ],
+  "shadow_count": 69
+}

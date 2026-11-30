@@ -1,0 +1,51 @@
+{
+  "areas": {
+    "fixture": {
+      "colour": {
+        "band_m": 100,
+        "cell_m": 20,
+        "computed_for": {
+          "inputs_sha256": "f44d6a1b7f2227dbf368009d8626de2477bfaa1c867080d8b5a26fb5f5312b96",
+          "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+        },
+        "expected_columns": 150,
+        "expected_filled_fraction": 0.5,
+        "expected_pixels_sha256": "1496341eb9fb900916cb20b3f02ff5333fbba62cd9e2b39e5f917f62ffb1da5f",
+        "expected_rows": 100,
+        "expected_sha256": "97dcdd95cb800855577e6a3ddcec8cc586aa26c70046a7938b6ac974b52788da"
+      },
+      "computed_for": {
+        "inputs_sha256": "58078a7349543f5a01ac15832ef3d1049853bfd2a87c722efd28e70dd5fb1b34",
+        "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+      },
+      "expected_columns": 31,
+      "expected_lv95_box": {
+        "e_max": 2618000.0,
+        "e_min": 2615000.0,
+        "n_max": 1096000.0,
+        "n_min": 1094000.0
+      },
+      "expected_rows": 21,
+      "expected_sha256": "1f032d347bad93d6b4cbd173e2999d256d10ce1c893ef29fb5c559e1729d41fb",
+      "margins_m": {
+        "east": 1000,
+        "north": 0,
+        "south": 1000,
+        "west": 1000
+      },
+      "shadows": {
+        "cell_m": 100,
+        "computed_for": {
+          "inputs_sha256": "f44d6a1b7f2227dbf368009d8626de2477bfaa1c867080d8b5a26fb5f5312b96",
+          "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+        },
+        "expected_columns": 30,
+        "expected_pixels_sha256": "b368319b609e1a9e9fb9d4c6fa2777717e4395fdcaafccda4fb24628189a0795",
+        "expected_png_sha256": "4e10f3ee2804e4922322d6427d50e8a8ecad42ba85592826b3dd36a8961e172f",
+        "expected_rows": 30
+      },
+      "spacing_m": 100
+    }
+  },
+  "schema": 1
+}

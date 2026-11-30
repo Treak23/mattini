@@ -6,6 +6,9 @@ Open items only. Shipped and answered items live in `docs/history/` and
 
 ## Open now
 
+**Release 0.7.0 ("The Alpine Ring & Far Shadows") — GO (`docs/briefs/v0.7.0-plan.md`); active
+work resolving `FB-009` and `FB-010` plus `0.6.0`'s P2.**
+
 **Release 0.6.0 — built, checked and recorded 2026-11-05 (`docs/releases/v0.6.0.md`); a draft GitHub Release waits for the owner
 to publish it: https://github.com/Treak23/mattini/releases.** The far mountains drawn from swissALTIRegio and SWISSIMAGE 2 m (SPEC §13
 row 59), the camera over them, the Release notes' placeholders, the Release's pinned Python and sha-on-main check; twelve briefs

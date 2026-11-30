@@ -1,0 +1,21 @@
+{
+  "areas": {
+    "fixture": {
+      "computed_for": {
+        "inputs_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+      },
+      "expected_pixels_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expected_png_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "cell_m": 0.5,
+  "march_cell_m": 1,
+  "schema": 1,
+  "sun": {
+    "azimuth_grid_deg": 215.0,
+    "elevation_deg": 22.0,
+    "note": "synthetic fixture sun"
+  },
+  "threshold_m": 0.05
+}

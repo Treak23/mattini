@@ -1,0 +1,22 @@
+{
+  "areas": {
+    "fixture": {
+      "computed_for": {
+        "inputs_sha256": "58078a7349543f5a01ac15832ef3d1049853bfd2a87c722efd28e70dd5fb1b34",
+        "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+      },
+      "expected_columns": 7,
+      "expected_lv95_box": {
+        "e_max": 2618000.0,
+        "e_min": 2615000.0,
+        "n_max": 1097000.0,
+        "n_min": 1094000.0
+      },
+      "expected_rows": 7,
+      "expected_sha256": "9520773c540040fa7bdb9d5d4ae4bcb94cccfb6748f4aac888b8551b9d29a6bd",
+      "margin_m": 1000,
+      "spacing_m": 500
+    }
+  },
+  "schema": 2
+}

@@ -1,0 +1,99 @@
+{
+  "alpine": {
+    "area": "fixture",
+    "colour_cell_m": 20.0,
+    "colour_columns": 150,
+    "colour_file": "photo/fixture_alpine.jpg",
+    "colour_format": "jpeg",
+    "colour_pixels_sha256": "1496341eb9fb900916cb20b3f02ff5333fbba62cd9e2b39e5f917f62ffb1da5f",
+    "colour_rows": 100,
+    "colour_sha256": "97dcdd95cb800855577e6a3ddcec8cc586aa26c70046a7938b6ac974b52788da",
+    "colour_source": {
+      "attribution": "© swisstopo (synthetic test colours, not SWISSIMAGE data)",
+      "collection": "ch.swisstopo.swissimage-dop10",
+      "dataset": "swissimage_far",
+      "edition": "2023"
+    },
+    "columns": 31,
+    "cut_box": {
+      "e_max": 2617000.0,
+      "e_min": 2616000.0,
+      "n_max": 1096000.0,
+      "n_min": 1095000.0
+    },
+    "file": "alpine/fixture.f32",
+    "filled_fraction": 0.5,
+    "format": "f32-le",
+    "lv95_box": {
+      "e_max": 2618000.0,
+      "e_min": 2615000.0,
+      "n_max": 1096000.0,
+      "n_min": 1094000.0
+    },
+    "rows": 21,
+    "sha256": "1f032d347bad93d6b4cbd173e2999d256d10ce1c893ef29fb5c559e1729d41fb",
+    "shadows_box": {
+      "e_max": 2618000.0,
+      "e_min": 2615000.0,
+      "n_max": 1097000.0,
+      "n_min": 1094000.0
+    },
+    "shadows_cell_m": 100.0,
+    "shadows_columns": 30,
+    "shadows_file": "alpine/fixture_shadows.png",
+    "shadows_format": "png-l8",
+    "shadows_pixels_sha256": "b368319b609e1a9e9fb9d4c6fa2777717e4395fdcaafccda4fb24628189a0795",
+    "shadows_rows": 30,
+    "shadows_sha256": "4e10f3ee2804e4922322d6427d50e8a8ecad42ba85592826b3dd36a8961e172f",
+    "source": {
+      "attribution": "© swisstopo (synthetic test heights, not swissALTIRegio data)",
+      "collection": "ch.swisstopo.swissaltiregio",
+      "dataset": "swissaltiregio",
+      "edition": "2026-06",
+      "entry_sha256": "58078a7349543f5a01ac15832ef3d1049853bfd2a87c722efd28e70dd5fb1b34"
+    },
+    "spacing_m": 100.0,
+    "sun": {
+      "azimuth_grid_deg": 215.0,
+      "elevation_deg": 22.0,
+      "note": "synthetic fixture sun"
+    },
+    "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+  },
+  "buildings": null,
+  "photo": null,
+  "roofs": null,
+  "schema": 1,
+  "shadows": null,
+  "sky": null,
+  "surfaces": null,
+  "surroundings": null,
+  "terrain": null,
+  "trees": null,
+  "world": {
+    "areas": {
+      "fixture": {
+        "e_max": 2617000.0,
+        "e_min": 2616000.0,
+        "n_max": 1096000.0,
+        "n_min": 1095000.0
+      }
+    },
+    "axes": {
+      "x": "+e",
+      "y": "+h",
+      "z": "-n"
+    },
+    "crs": {
+      "horizontal": "EPSG:2056",
+      "vertical": "EPSG:5728"
+    },
+    "height_offset_m": 1250.25,
+    "origin_lv95": {
+      "e": 2616500.13,
+      "n": 1095500.44
+    },
+    "schema": 1
+  },
+  "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
+}
