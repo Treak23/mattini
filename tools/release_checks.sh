@@ -76,9 +76,11 @@ RUN_STATUS=0
 run_game() {
 	local home raw
 	home="$(mktemp -d "$SCRATCH/xdg.XXXXXX")"
+	mkdir -p "$home/config" "$home/cache"
 	raw="$(mktemp "$SCRATCH/raw.XXXXXX")"
 	RUN_OUT="$raw.clean"
-	XDG_DATA_HOME="$home" timeout "$RUN_TIMEOUT_S" "$EXE" --headless "$@" > "$raw" 2>&1
+	XDG_DATA_HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
+		timeout "$RUN_TIMEOUT_S" "$EXE" --headless "$@" > "$raw" 2>&1
 	RUN_STATUS=$?
 	clean "$raw" > "$RUN_OUT"
 }
@@ -235,10 +237,12 @@ check_live_log() {
 	fi
 	local home out log waited=0 start alive=1 both=0
 	home="$(mktemp -d "$SCRATCH/xdg.XXXXXX")"
+	mkdir -p "$home/config" "$home/cache"
 	out="$SCRATCH/live.out"
 	log="$home/godot/app_userdata/mattini/logs/godot.log"
 	: > "$out"
-	XDG_DATA_HOME="$home" "$EXE" --headless > "$out" 2>&1 &
+	XDG_DATA_HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
+		"$EXE" --headless > "$out" 2>&1 &
 	GAME_PID=$!
 	start=$SECONDS
 	while [ $((SECONDS - start)) -lt "$LIVE_TIMEOUT_S" ]; do

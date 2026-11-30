@@ -53,9 +53,17 @@ for spec in "${SPECS[@]}"; do
 	rm -f "$OUT/$name.jpg"
 done
 
+SCRATCH="$(mktemp -d)"
+trap 'rm -rf "$SCRATCH"' EXIT
+mkdir -p "$SCRATCH/data" "$SCRATCH/config" "$SCRATCH/cache"
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 status=0
-xvfb-run -a timeout --kill-after=10 "${SHOT_TIMEOUT:-300}" "$GODOT" --path game --rendering-method gl_compatibility --resolution 1280x720 \
+env \
+	XDG_DATA_HOME="$SCRATCH/data" \
+	XDG_CONFIG_HOME="$SCRATCH/config" \
+	XDG_CACHE_HOME="$SCRATCH/cache" \
+	xvfb-run -a timeout --kill-after=10 "${SHOT_TIMEOUT:-300}" "$GODOT" --path game --rendering-method gl_compatibility --resolution 1280x720 \
 	-s res://tools/shot.gd -- "$MANIFEST" "$OUT" "$VIEWS" || status=$?
 
 for name in "${NAMES[@]}"; do

@@ -169,7 +169,9 @@ def test_an_item_of_another_edition_is_refused_and_nothing_is_written(far, capsy
 @pytest.mark.parametrize("status", [500, 403, 503])
 def test_a_server_error_is_not_an_absent_cell(far, capsys, status):
     before = far.lock_path.read_bytes()
-    far.script[far.item_path(PHOTO, "swissimage-dop10_2023_2622-1094")] = [("status", status)]
+    far.script[far.item_path(PHOTO, "swissimage-dop10_2023_2622-1094")] = [
+        ("status", status)
+    ] * download.ATTEMPTS
     code, out, err = _run(capsys, "lock", "farphoto")
     assert (code, out) == (1, "")
     error = _error(err)

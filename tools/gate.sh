@@ -88,6 +88,7 @@ ALLOWLIST_MIN_TEXT=12
 NOT_RUN_LINES='Ignoring script|Failed to load script'
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
+mkdir -p "$SCRATCH/data" "$SCRATCH/config" "$SCRATCH/cache"
 
 fail() {
 	echo "== gate: FAILED at step: $1"
@@ -216,11 +217,15 @@ unexcused_lines() {
 	' "$SCRATCH/allowed.txt" "$SCRATCH/scoped.txt" "$2"
 }
 
-# Godot, with user:// in this run's scratch folder: on Linux user:// lives under
-# $XDG_DATA_HOME, so two gates at once (two worktrees) no longer share one (M0 review
-# G-10). No effect on Windows.
+# Godot, with user://, config, and cache in this run's scratch folder: on Linux user://
+# lives under $XDG_DATA_HOME, and config/cache under $XDG_CONFIG_HOME / $XDG_CACHE_HOME,
+# so two gates at once (two worktrees) no longer share or pollute them (M0 review G-10).
+# No effect on Windows.
 run_godot() {
-	XDG_DATA_HOME="$SCRATCH/data" "$GODOT" "$@"
+	XDG_DATA_HOME="$SCRATCH/data" \
+	XDG_CONFIG_HOME="$SCRATCH/config" \
+	XDG_CACHE_HOME="$SCRATCH/cache" \
+	"$GODOT" "$@"
 }
 
 # Runs a command, prints its output with ANSI colours and a CR at the end of a line removed
@@ -396,7 +401,11 @@ render_script() {
 	local script="$1" check status=0
 	shift
 	run_scanned '^(ERROR|SCRIPT ERROR)' "" \
-		env XDG_DATA_HOME="$SCRATCH/data" xvfb-run -a timeout --kill-after=10 "$RENDER_TIMEOUT" \
+		env \
+		XDG_DATA_HOME="$SCRATCH/data" \
+		XDG_CONFIG_HOME="$SCRATCH/config" \
+		XDG_CACHE_HOME="$SCRATCH/cache" \
+		xvfb-run -a timeout --kill-after=10 "$RENDER_TIMEOUT" \
 		"$GODOT" --path game --audio-driver Dummy --fixed-fps "$RENDER_FPS" --rendering-method gl_compatibility \
 		--resolution 1280x720 -s "$script" || return 1
 	for check in "$@"; do

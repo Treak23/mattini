@@ -1136,12 +1136,27 @@ def download_buildings(
 
 
 def urllib_fetch_json(url: str) -> object:
-    """GET a JSON document with the standard library."""
-    request = urllib.request.Request(
-        url, headers={"Accept": "application/geo+json, application/json", "User-Agent": USER_AGENT}
-    )
-    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
-        return json.load(response)
+    """GET a JSON document with the standard library, retrying transient failures once."""
+    for attempt in range(ATTEMPTS):
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/geo+json, application/json",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+                return json.load(response)
+        except (*FETCH_ERRORS, ValueError) as exc:
+            non_transient_4xx = (
+                isinstance(exc, urllib.error.HTTPError)
+                and 400 <= exc.code < 500
+                and exc.code != 429
+            )
+            if non_transient_4xx or attempt + 1 >= ATTEMPTS:
+                raise
+    raise AssertionError("ATTEMPTS must be at least 1")
 
 
 def urllib_fetch_file(url: str, dest: Path) -> None:

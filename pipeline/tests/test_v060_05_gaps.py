@@ -439,7 +439,7 @@ SERVER_STEPS.append(("cut", 20))  # a body that ends 20 bytes in: the transport'
 def test_a_server_that_does_not_answer_404_does_not_make_a_cell_absent(far, capsys, step, command):
     # the stand-in serves a status for any item path, but a body only for a published item
     cell = ABSENT[0] if command == "download" and step[0] == "status" else PRESENT[0]
-    far.script[far.item_path(PHOTO, f"swissimage-dop10_2023_{cell}")] = [step]
+    far.script[far.item_path(PHOTO, f"swissimage-dop10_2023_{cell}")] = [step] * download.ATTEMPTS
     before = far.lock_path.read_bytes()
     code, out, err = _run(capsys, *_argv(command, far))
     assert (code, out) == (1, "")
