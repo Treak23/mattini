@@ -53,8 +53,9 @@ a difference names design's step instead, since a rebuild would be refused too (
 M2-07); only then is the block itself checked. For the other blocks this module makes
 those checks itself (the shadows' too, whose lock entry is the surface model's; the
 surroundings' two halves too, the heights' reading swissALTIRegio and the colour's that and
-SWISSIMAGE's 2 m asset), in the same order whatever the steps' block functions check, the
-refusal in the step's error class:
+SWISSIMAGE's 2 m asset; the alpine block's three parts too, heights reading swissALTIRegio,
+colour and shadows reading both), in the same order whatever the steps' block functions check,
+the refusal in the step's error class:
 
 1. `computed_for.world_sha256` against config/world.json (design's step);
 2. the lock's fit for every dataset the step reads, in sorted order, through
@@ -80,7 +81,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mattini import alpine
-from mattini.alpine import ALPINE_CONFIG_PATH, load_alpine_config
+from mattini.alpine import (
+    ALPINE_CONFIG_NAME,
+    ALPINE_CONFIG_PATH,
+    AlpineError,
+    load_alpine_config,
+)
 from mattini.buildings import (
     BUILDINGS_CONFIG_PATH,
     built_buildings_block,
@@ -323,16 +329,22 @@ def build_manifest(
         colour = built_farcolour_block(
             out_dir, surroundings_config, world, world_sha256, datasets, lock()
         )
-    alpine_block = alpine.inspect_alpine(
-        out_dir,
-        alpine_config,
-        surroundings_config,
-        shadows_config,
-        world,
-        world_sha256,
-        datasets,
-        lock_path,
-    )
+    area = configured_area(alpine_config)
+    alpine_block = None
+    if (Path(out_dir) / "alpine" / f"{area}.json").exists():
+        _check_alpine_inputs(
+            area, alpine_config, world, world_sha256, datasets, lock, surroundings_config
+        )
+        alpine_block = alpine.inspect_alpine(
+            out_dir,
+            alpine_config,
+            surroundings_config,
+            shadows_config,
+            world,
+            world_sha256,
+            datasets,
+            lock(),
+        )
     return {
         "alpine": alpine_block,
         "buildings": buildings,
@@ -400,6 +412,25 @@ def write_manifest(
     return path
 
 
+def _check_fit_problems(
+    names: tuple[str, ...],
+    area: str,
+    error: type[ValueError],
+    world: World,
+    datasets: dict,
+    lock,
+    surroundings: dict,
+) -> None:
+    """Step 2 of a built block: check `lock.fit_problem` for every dataset in `names`."""
+    for name in names:
+        try:
+            problem = fit_problem(lock(), datasets, world, area, name, surroundings=surroundings)
+        except DownloadError as exc:  # a datasets config without the dataset
+            raise error(str(exc)) from exc
+        if problem:
+            raise error(problem)
+
+
 def _inputs_check(
     step: _Step,
     area: str,
@@ -422,31 +453,59 @@ def _inputs_check(
         raise step.error(f"area {area!r}: {problem}")
     if area not in world.areas:
         return
-    for name in step.names:
-        try:
-            problem = fit_problem(lock(), datasets, world, area, name, surroundings=surroundings)
-        except DownloadError as exc:  # a datasets config without the dataset
-            raise step.error(str(exc)) from exc
-        if problem:
-            raise step.error(problem)
-    problem = _inputs_refusal(step, computed_for, lock())
+    _check_fit_problems(step.names, area, step.error, world, datasets, lock, surroundings)
+    problem = _inputs_refusal(step.config_name, step.names, computed_for, lock())
     if problem:
         raise step.error(f"area {area!r}: {problem}")
 
 
-def _inputs_refusal(step: _Step, computed_for: dict, lock: dict) -> str | None:
-    """Why the expected values do not hold for the lock's entries of the step's datasets, or
-    None: `lock.entry_sha256` for one dataset (`terrain.inputs_refusal`), `lock.entries_sha256`
-    for several. Both name design's step, never a command."""
-    if len(step.names) == 1:
-        (name,) = step.names
-        return inputs_refusal(step.config_name, computed_for, name, lock["datasets"][name])
-    recorded, current = computed_for["inputs_sha256"], entries_sha256(lock, step.names)
+def _check_alpine_inputs(
+    area: str,
+    alpine_config: dict,
+    world: World,
+    world_sha256: str,
+    datasets: dict,
+    lock,
+    surroundings: dict,
+) -> None:
+    """Steps 1 to 3 of a built alpine block; raises `AlpineError` before reading the lock on step 1."""
+    settings = alpine_config["areas"][area]
+    parts = (
+        ("heights", settings["computed_for"], (REGIO,)),
+        ("colour", settings["colour"]["computed_for"], (REGIO, FARPHOTO)),
+        ("shadows", settings["shadows"]["computed_for"], (REGIO, FARPHOTO)),
+    )
+    for label, computed_for, _ in parts:
+        problem = world_refusal(ALPINE_CONFIG_NAME, computed_for, world_sha256)
+        if problem:
+            raise AlpineError(f"area {area!r} ({label}): {problem}")
+    if area not in world.areas:
+        return
+    _check_fit_problems(
+        tuple(sorted((REGIO, FARPHOTO))), area, AlpineError, world, datasets, lock, surroundings
+    )
+    locked = lock()
+    for label, computed_for, names in parts:
+        problem = _inputs_refusal(ALPINE_CONFIG_NAME, names, computed_for, locked)
+        if problem:
+            raise AlpineError(f"area {area!r} ({label}): {problem}")
+
+
+def _inputs_refusal(
+    config_name: str, names: tuple[str, ...], computed_for: dict, lock: dict
+) -> str | None:
+    """Why the expected values do not hold for the lock's entries of `names`, or None:
+    `lock.entry_sha256` for one dataset (`terrain.inputs_refusal`), `lock.entries_sha256` for
+    several. Both name design's step, never a command."""
+    if len(names) == 1:
+        (name,) = names
+        return inputs_refusal(config_name, computed_for, name, lock["datasets"][name])
+    recorded, current = computed_for["inputs_sha256"], entries_sha256(lock, names)
     if recorded == current:
         return None
     return (
-        f"the expected values in {step.config_name} were computed from the lock entries of "
-        f"{', '.join(step.names)} with SHA-256 {recorded}; config/datasets.lock.json's entries "
+        f"the expected values in {config_name} were computed from the lock entries of "
+        f"{', '.join(names)} with SHA-256 {recorded}; config/datasets.lock.json's entries "
         f"now have {current} (a new edition or an adopted republished file). Adopting new "
         f"inputs is a design change: design recomputes the expected values (docs/SPEC.md §5, §8)"
     )
