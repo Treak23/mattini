@@ -37,8 +37,8 @@ folder with their names unchanged.
 4. Send the log and a screenshot to the `feedback` session.
 
 The rollback is the previous version's Release: download its archive and unpack it into a
-folder of its own. For 0.6.0 it is Release v0.5.0
-(https://github.com/Treak23/mattini/releases/tag/v0.5.0). A later release's session rewrites
+folder of its own. For 0.7.0 it is Release v0.6.0
+(https://github.com/Treak23/mattini/releases/tag/v0.6.0). A later release's session rewrites
 this line.
 
 ## Checksums

@@ -27,7 +27,7 @@ from fake_tools import REPO, VERSION
 TEMPLATE = REPO / "tools" / "release_notes.md"
 MAIN_GD = REPO / "game" / "scripts" / "main.gd"
 EXPORT_SH = REPO / "tools" / "export.sh"
-VERSION_BEFORE = "0.5.0"  # the Release this version's notes roll back to (brief v0.6.0-11)
+VERSION_BEFORE = "0.6.0"  # the Release this version's notes roll back to (brief v0.7.0-09)
 ROLLBACK = (
     "The rollback is the previous version's Release: download its archive and unpack it into a "
     f"folder of its own. For {VERSION} it is Release v{VERSION_BEFORE} "
