@@ -52,10 +52,10 @@ build on GitHub's machine, and its log is the delivery's proof.
       pinned inputs (SPEC §Storage) in the fresh clone, not copied from an unknown one: the
       downloads `download terrain`, `download buildings`, `download photo`, `download surface`,
       `download tlm`, `download regio` and `download farphoto` (from 0.6.0 the last two:
-      swissALTIRegio and SWISSIMAGE at 2 m, the far terrain's inputs), then the steps in this
-      order: `terrain`, `buildings`, `photo`, `roofs`, `surfaces`, `trees`, `surroundings`,
-      `farcolour`, `shadows`, `sky`, then `manifest` (the workflow's order, pinned by
-      `pipeline/tests/test_release_workflow.py`).
+      swissALTIRegio and SWISSIMAGE at 2 m, the far terrain's and alpine ring's inputs), then the
+      steps in this order: `terrain`, `buildings`, `photo`, `roofs`, `surfaces`, `trees`,
+      `surroundings`, `farcolour`, `alpine`, `shadows`, `sky`, then `manifest` (the workflow's
+      order, pinned by `pipeline/tests/test_release_workflow.py`).
 - [ ] Every built output has its designed value: the village heights at 0.5 m `b6334c1f…`
       (SPEC §8); the six building chunks (`config/buildings.json`); from M3, the photo's
       pixels and JPEG (`config/photo.json`), the roof colours (`config/roofs.json`), the
@@ -63,21 +63,25 @@ build on GitHub's machine, and its log is the delivery's proof.
       bytes depend on the zlib build, so they are design's too; a machine whose zlib writes
       other bytes is refused, M3-R1-fix-6), from 0.4.0 the river's flow grid by its pixels and
       its PNG's bytes (`config/surfaces.json`: `c05a7535…`, `c51120dd…`), the six tree chunks
-      (`config/trees.json`), from 0.4.0 the sky's site (`config/sky.json`) and from 0.5.0 the
+      (`config/trees.json`), from 0.4.0 the sky's site (`config/sky.json`), from 0.5.0 the
       capture-shadow mask by its pixels and its PNG's bytes (`config/shadows.json`: `203cae73…`,
-      `918dfdf6…`, the surfaces' zlib rule) and from 0.6.0 the far terrain: its heights at 50 m
+      `918dfdf6…`, the surfaces' zlib rule), from 0.6.0 the far terrain: its heights at 50 m
       by their file's bytes and its colour at 10 m by its pixels and its JPEG's bytes
-      (`config/surroundings.json`: `2430baea…`, `c851d12d…`, `44de978f…`). Every step compares
-      before it writes, and `manifest` refuses any other file (M2-01, M2-04, M3-04 to M3-07,
-      M3-13, v0.5.0-01, -02, v0.6.0-06, -07), so their exit 0 in the fresh clone is the check.
+      (`config/surroundings.json`: `2430baea…`, `c851d12d…`, `44de978f…`), and from 0.7.0 the
+      alpine ring: its heights at 10 m by their file's bytes, its colour at 2 m by its pixels
+      and its JPEG's bytes, and its far capture shadows at 10 m by their pixels and their PNG's
+      bytes (`config/alpine.json`: `c78510f4…`, `9200b737…`, `3ca2c4f2…`, `c215e724…`,
+      `d916ecf9…`, the surfaces' zlib rule). Every step compares before it writes, and
+      `manifest` refuses any other file (M2-01, M2-04, M3-04 to M3-07, M3-13, v0.5.0-01, -02,
+      v0.6.0-06, -07, v0.7.0-03), so their exit 0 in the fresh clone is the check.
 - [ ] The fresh clone's `game/assets/generated/manifest.json` has the size and SHA-256
-      the release's plan names (0.6.0: 328'184 bytes,
-      `a5a3ef65400a4535791ee8b727375036798d7a4a3379b7400f4c9716ce344734`, 0.5.0's with the
-      surroundings block, measured at the session's integration rehearsal of the batches' pins and
-      throwaways together; 0.5.0: 326'124 bytes, `f68275a1…`, 0.4.0's with the shadows block;
+      the release's plan names (0.7.0: 331'038 bytes,
+      `0cb9ec3688dfb997f4ce88cbaae4bea61456f3aa3166f242a820af37204fed13`, 0.6.0's with the
+      alpine block, measured in the 0.7.0 plan; 0.6.0: 328'184 bytes, `a5a3ef65…`, 0.5.0's with
+      the surroundings block; 0.5.0: 326'124 bytes, `f68275a1…`, 0.4.0's with the shadows block;
       0.4.0: 324'931 bytes, `a03c5722…`; 0.3.1: 324'359 bytes, `3ca0445c…`),
       compared by a command, its output in the release record:
-      `size="$(wc -c < game/assets/generated/manifest.json)"; echo "manifest.json: $size bytes"; if [ "$size" -eq 328184 ]; then echo "a5a3ef65400a4535791ee8b727375036798d7a4a3379b7400f4c9716ce344734  game/assets/generated/manifest.json" | sha256sum -c -; else echo "the size check failed: $size bytes, the plan names 328184"; false; fi`
+      `size="$(wc -c < game/assets/generated/manifest.json)"; echo "manifest.json: $size bytes"; if [ "$size" -eq 331038 ]; then echo "0cb9ec3688dfb997f4ce88cbaae4bea61456f3aa3166f242a820af37204fed13  game/assets/generated/manifest.json" | sha256sum -c -; else echo "the size check failed: $size bytes, the plan names 331038"; false; fi`
       (each release's plan names its pair: the last release's when no batch changes a
       generated file, else the pair measured at the go). The same pair goes into the workflow's
       inputs below.
@@ -89,9 +93,16 @@ build on GitHub's machine, and its log is the delivery's proof.
       `mattini.pck`, not in a data pack (no third pack: `PACKED_FOLDERS` and the game's
       `EXPECTED_PACKS` stay the two): `surroundings/village.f32` (2'896'404 bytes),
       `village.json` (1'414), `village_colour.jpg` (5'908'151) and `village_colour.json` (546),
-      as measured on the real files at brief v0.6.0-07's real run and the 0.6.0 integration rehearsal, and checked by the release gate's export (brief v0.6.0-10 measured no real file); each is under step 4c's 10 MiB, and
-      the JPEG's `.import` (importer `keep`) is not shipped. They add about 8.8 MB to
-      `mattini.pck` (about 22.3 MB at 0.5.0), far under step 5's 100 MiB.
+      as measured on the real files at brief v0.6.0-07's real run and the 0.6.0 integration
+      rehearsal, and checked by the release gate's export (brief v0.6.0-10 measured no real
+      file); each is under step 4c's 10 MiB, and the JPEG's `.import` (importer `keep`) is not
+      shipped. They add about 8.8 MB to `mattini.pck` (about 22.3 MB at 0.5.0), far under step
+      5's 100 MiB. From 0.7.0 the alpine ring's three files ship in `mattini.pck`
+      (`alpine/village.f32` 7'691'204 bytes, `village.json` 2'721, `village_shadows.png`
+      128'936 as measured at brief v0.7.0-05's real run; each under step 4c's 10 MiB, the
+      PNG's `.import` not shipped) and `photo/village_alpine.jpg` (19'796'593 bytes, its
+      `.import` not shipped) ships in `mattini-photo.pck`, checked by the release gate's
+      export; both packs stay under step 5's 100 MiB.
 - [ ] Every generated file ships once, byte for byte: `tools/export.sh` step 4c reads the
       directory of every pack in both folders and compares it with `game/assets/generated/`
       (a file in two packs or in none, other bytes, a `.part` or `.import` shipped, a file of
@@ -100,15 +111,16 @@ build on GitHub's machine, and its log is the delivery's proof.
       the data packs included. A Release asset may be up to 2 GB, but the limit stays until
       M5 decides otherwise (SPEC §11, §14).
 - [ ] The Linux export starts: `tools/export.sh`'s step 6 runs
-      `build/linux/mattini.x86_64 --headless --quit-after 300` and requires ten startup lines
+      `build/linux/mattini.x86_64 --headless --quit-after 300` and requires eleven startup lines
       and no `ERROR` line: one per data pack (two), then the terrain's (columns, rows,
       spacing), the buildings' (their count), the photo's, the surfaces', the trees', the
       roofs', from 0.5.0 the shadows' (`mattini <version>: shadows village loaded, 4000 x
-      6000 cells at 0.5 m`) and, from 0.6.0, the far terrain's (`mattini <version>:
+      6000 cells at 0.5 m`), from 0.6.0 the far terrain's (`mattini <version>:
       surroundings village loaded, 841 x 861 vertices at 50 m, colour 4200 x 4300 at 10 m`)
-      (M2-02, M2-05, M3-08, M3-14, v0.5.0-05, v0.6.0-09, -10). The sky block prints no
-      line of its own (0.4.0): a refused `sky` block would print an `ERROR` line, so "no
-      `ERROR`" is its check.
+      and, from 0.7.0, the alpine ring's (`mattini <version>: alpine village loaded, 1601 x
+      1201 vertices at 10 m, colour 8000 x 6000 at 2 m`) (M2-02, M2-05, M3-08, M3-14,
+      v0.5.0-05, v0.6.0-09, -10, v0.7.0-07, -08). The sky block prints no line of its own
+      (0.4.0): a refused `sky` block would print an `ERROR` line, so "no `ERROR`" is its check.
 - [ ] `tools/release_checks.sh` passes on `build/linux`: its last line reads `== release checks:
       all passed`, and its five lines go into the record. They replace the hand checks of
       0.3.1 and 0.4.0 that they script (the script's header says what each finds):

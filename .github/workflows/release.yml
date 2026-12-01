@@ -10,6 +10,8 @@
 # (`download regio`) and SWISSIMAGE at 2 m (`download farphoto`), and the pipeline runs
 # `surroundings`, then `farcolour`, after `trees` and before `shadows` (`python -m mattini`'s own
 # order), so the manifest the pair checks holds the far terrain's block.
+# Since brief v0.7.0-08 (the alpine ring): the pipeline also runs `alpine` after `farcolour` and
+# before `shadows`, and first import isolates Godot's XDG directories.
 name: release
 on:
   workflow_dispatch:
@@ -140,6 +142,8 @@ jobs:
         run: uv run --project pipeline --frozen python -m mattini surroundings
       - name: pipeline, farcolour
         run: uv run --project pipeline --frozen python -m mattini farcolour
+      - name: pipeline, alpine
+        run: uv run --project pipeline --frozen python -m mattini alpine
       - name: pipeline, shadows
         run: uv run --project pipeline --frozen python -m mattini shadows
       - name: pipeline, sky
@@ -156,10 +160,13 @@ jobs:
           echo "$MANIFEST_SHA256  game/assets/generated/manifest.json" | sha256sum -c -
       - name: first import
         run: |
-          mkdir -p game/.godot build
+          xdg="$(mktemp -d)"
+          trap 'rm -rf "$xdg"' EXIT
+          mkdir -p "$xdg/data" "$xdg/config" "$xdg/cache" game/.godot build
           find game/addons -name '*.gdextension' -print | LC_ALL=C sort | sed 's|^game/|res://|' > game/.godot/extension_list.cfg
           cat game/.godot/extension_list.cfg
-          godot --headless --path game --import 2>&1 | tee build/import.log
+          XDG_DATA_HOME="$xdg/data" XDG_CONFIG_HOME="$xdg/config" XDG_CACHE_HOME="$xdg/cache" \
+            godot --headless --path game --import 2>&1 | tee build/import.log
           if grep -a -E '^(ERROR|SCRIPT ERROR)' build/import.log; then
             echo "the import printed error lines"
             exit 1

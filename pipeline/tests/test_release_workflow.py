@@ -102,6 +102,7 @@ PIPELINE = [
     "trees",
     "surroundings",
     "farcolour",
+    "alpine",
     "shadows",
     "sky",
     "manifest",

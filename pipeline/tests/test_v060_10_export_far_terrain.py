@@ -52,6 +52,7 @@ BLOCK_ORDER = [
     "roofs",
     "shadows",
     "surroundings",
+    "alpine",
     "sky",
 ]
 RUN = "uv run --project pipeline python -m mattini "
@@ -98,12 +99,7 @@ def test_the_export_ships_nine_blocks_in_the_startup_lines_order():
 def test_each_block_s_commands_are_the_game_s():
     fixes = _fixes()
     blocks = dict(_blocks())
-    # v0.7.0-07 adds ALPINE_FIX to main.gd; v0.7.0-08 adds alpine to tools/export.sh BLOCKS.
-    assert fixes.get("alpine") == ["download regio", "download farphoto", "alpine"]
-    assert set(blocks) == set(fixes) - {"manifest", "alpine"}, (
-        sorted(blocks),
-        sorted(fixes),
-    )
+    assert set(blocks) == set(fixes) - {"manifest"}, (sorted(blocks), sorted(fixes))
     for block, commands in blocks.items():
         assert commands == fixes[block], (block, commands, fixes[block])
     assert blocks["surroundings"] == [
@@ -200,7 +196,7 @@ def test_section_c_names_the_far_terrain_s_designed_values():
     assert "config/surroundings.json" in bullet
 
 
-def test_section_c_requires_ten_startup_lines_with_the_far_terrain_s():
+def test_section_c_requires_eleven_startup_lines_with_the_far_terrain_s():
     bullet = _bullet("--quit-after 300")
     village = _village()
     colour = village["colour"]
@@ -209,5 +205,5 @@ def test_section_c_requires_ten_startup_lines_with_the_far_terrain_s():
         f"{village['expected_rows']} vertices at {village['spacing_m']} m, colour "
         f"{colour['expected_columns']} x {colour['expected_rows']} at {colour['cell_m']} m"
     )
-    assert re.search(r"\bten startup lines\b", " ".join(bullet.split())), bullet
+    assert re.search(r"\beleven startup lines\b", " ".join(bullet.split())), bullet
     assert line in " ".join(bullet.split()), f"§C names the line {line}"

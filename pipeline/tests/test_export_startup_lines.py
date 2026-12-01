@@ -85,6 +85,15 @@ V = fake_tools.VERSION
 RUN = "uv run --project pipeline python -m mattini"
 
 MANIFEST = {
+    "alpine": {
+        "area": "village",
+        "colour_cell_m": 2.0,
+        "colour_columns": 8000,
+        "colour_rows": 6000,
+        "columns": 1601,
+        "rows": 1201,
+        "spacing_m": 10.0,
+    },
     "buildings": {
         "area": "village",
         "chunks": [
@@ -141,8 +150,13 @@ LINES = (
         f"mattini {V}: surroundings village loaded, 421 x 431 vertices at 12.5 m, "
         "colour 1684 x 1724 at 2.5 m"
     ),
+    (
+        f"mattini {V}: alpine village loaded, 1601 x 1201 vertices at 10 m, "
+        "colour 8000 x 6000 at 2 m"
+    ),
 )
 FAR = f"mattini {V}: surroundings village loaded, "
+ALPINE = f"mattini {V}: alpine village loaded, "
 # Godot's pack tool, as the stand-in Godot runs it: `-s res://tools/pack.gd -- <pack>
 # res://assets/generated/<folder>` writes every file of the folder, in name order, at its
 # res:// path (brief M3-08).
@@ -229,6 +243,10 @@ def test_every_startup_line_in_order_after_the_pack_lines_passes(tmp_path):
         (LINES[7], FAR + "421 x 431 vertices at 12.5 m, colour 1684 x 1724 at 12.5 m"),
         (LINES[7], FAR + "421 x 431 heights at 12.5 m"),
         (LINES[7], None),
+        (LINES[8], ALPINE + "1201 x 1601 vertices at 10 m, colour 8000 x 6000 at 2 m"),
+        (LINES[8], ALPINE + "1601 x 1201 vertices at 10 m, colour 1601 x 1201 at 2 m"),
+        (LINES[8], ALPINE + "1601 x 1201 vertices at 10 m, colour 8000 x 6000 at 10 m"),
+        (LINES[8], None),
     ],
     ids=[
         "photo-swapped",
@@ -244,6 +262,10 @@ def test_every_startup_line_in_order_after_the_pack_lines_passes(tmp_path):
         "surroundings-colour-cell-the-spacing",
         "surroundings-m4-10-words",
         "surroundings-missing",
+        "alpine-swapped",
+        "alpine-colour-size-the-heights",
+        "alpine-colour-cell-the-spacing",
+        "alpine-missing",
     ],
 )
 def test_a_missing_or_wrong_line_fails(tmp_path, line, twin):
@@ -260,8 +282,9 @@ def test_a_missing_or_wrong_line_fails(tmp_path, line, twin):
         (*PACK_LINES, *LINES[:3], LINES[4], LINES[3], *LINES[5:]),
         (*LINES[:2], *PACK_LINES, *LINES[2:]),
         (*PACK_LINES, *LINES[2:], *LINES[:2]),
-        (*PACK_LINES, *LINES[:5], LINES[6], LINES[5], LINES[7]),
-        (*PACK_LINES, *LINES[:6], LINES[7], LINES[6]),
+        (*PACK_LINES, *LINES[:5], LINES[6], LINES[5], *LINES[7:]),
+        (*PACK_LINES, *LINES[:6], LINES[7], LINES[6], LINES[8]),
+        (*PACK_LINES, *LINES[:7], LINES[8], LINES[7]),
     ],
     ids=[
         "trees-before-surfaces",
@@ -269,6 +292,7 @@ def test_a_missing_or_wrong_line_fails(tmp_path, line, twin):
         "m3-before-m2",
         "shadows-before-roofs",
         "surroundings-before-shadows",
+        "alpine-before-surroundings",
     ],
 )
 def test_a_line_out_of_order_fails(tmp_path, order):
@@ -287,6 +311,7 @@ def test_a_line_out_of_order_fails(tmp_path, order):
         ("roofs", ["download photo", "roofs"]),
         ("shadows", ["download surface", "shadows"]),
         ("surroundings", ["download regio", "download farphoto", "surroundings", "farcolour"]),
+        ("alpine", ["download regio", "download farphoto", "alpine"]),
         ("sky", ["sky"]),
     ],
 )

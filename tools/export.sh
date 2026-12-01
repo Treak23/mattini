@@ -12,10 +12,11 @@
 # failure:
 #   1. rewrites the generated manifest, which re-checks the generated data against the
 #      config (and writes a block null when its generated data is gone);
-#   2. refuses unless the manifest step 1 has just written has all nine blocks the build
-#      ships (terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings and sky:
-#      BLOCKS below), naming the commands that build the first missing one, in order (brief
-#      M3-14; the surroundings' four commands, brief v0.6.0-10). Nothing is exported
+#   2. refuses unless the manifest step 1 has just written has all ten blocks the build
+#      ships (terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine
+#      and sky: BLOCKS below), naming the commands that build the first missing one, in order
+#      (brief M3-14; the surroundings' four commands, brief v0.6.0-10; alpine's three, brief
+#      v0.7.0-08). Nothing is exported
 #      before this check (M2 R1 G-03: it used to run before the rewrite, so a block the
 #      rewrite dropped was found only after both exports);
 #   2b. refuses unless the data packs the game expects, the one-line const EXPECTED_PACKS of
@@ -62,15 +63,19 @@
 #      "mattini <version>: roofs <area> loaded, <n> of <m> buildings coloured" and
 #      "mattini <version>: shadows <area> loaded, <columns> x <rows> cells at <cell> m" and
 #      "mattini <version>: surroundings <area> loaded, <columns> x <rows> vertices at <spacing> m,
+#      colour <colour_columns> x <colour_rows> at <colour_cell> m" and
+#      "mattini <version>: alpine <area> loaded, <columns> x <rows> vertices at <spacing> m,
 #      colour <colour_columns> x <colour_rows> at <colour_cell> m" with game/project.godot's
-#      version and the manifest's values (briefs M2-05, M3-14, v0.5.0-05, v0.6.0-10; ten lines
-#      with the two data packs). Each line must be printed after the one before it (its first
-#      occurrence after the previous one's counts: a line never printed fails, a line only
-#      printed earlier is out of order). It also requires exit 0 and no ERROR line (M1 review
-#      G-02: an export without its terrain passed every step before this one). A manifest
+#      version and the manifest's values (briefs M2-05, M3-14, v0.5.0-05, v0.6.0-10, v0.7.0-08;
+#      eleven lines with the two data packs). Each line must be printed after the one before it
+#      (its first occurrence after the previous one's counts: a line never printed fails, a line
+#      only printed earlier is out of order). It also requires exit 0 and no ERROR line (M1
+#      review G-02: an export without its terrain passed every step before this one). A manifest
 #      without one of the blocks is refused there too, with step 2's message; the sky block is
-#      required there but prints no startup line (brief v0.4.0-09). The far terrain's files
-#      ship in mattini.pck, not a data pack (brief v0.6.0-10).
+#      required there but prints no startup line (brief v0.4.0-09). The far terrain's files and
+#      the alpine ring's files (alpine/village.f32, village.json, village_shadows.png) ship in
+#      mattini.pck, and photo/village_alpine.jpg ships in mattini-photo.pck (briefs v0.6.0-10,
+#      v0.7.0-08).
 #      Nothing here starts the Windows build (the owner's PC is its test).
 # Once step 4 has begun (its first act deletes build/linux and build/windows), every refusal
 # fail() makes ends with the line "export: build/ is unfinished, do not ship it" on stderr:
@@ -133,6 +138,7 @@ START_TIMEOUT_S=300
 
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
+mkdir -p "$SCRATCH/data" "$SCRATCH/config" "$SCRATCH/cache"
 
 STARTED_BUILD=0
 
@@ -163,10 +169,10 @@ error_lines() {
 
 # The blocks of the manifest the build ships, in the order of the startup lines, each with the
 # commands that build it, in order (brief M3-14; the shadows' block, brief v0.5.0-05; the
-# surroundings' block, brief v0.6.0-10). The commands are those of game/scripts/main.gd's
-# <BLOCK>_FIX constants, in their order: one list in two homes, which
-# pipeline/tests/test_v060_10_export_far_terrain.py keeps equal. The sky block is required and
-# prints no startup line (brief v0.4.0-09).
+# surroundings' block, brief v0.6.0-10; the alpine block, brief v0.7.0-08). The commands are
+# those of game/scripts/main.gd's <BLOCK>_FIX constants, in their order: one list in two
+# homes, which pipeline/tests/test_v060_10_export_far_terrain.py keeps equal. The sky block is
+# required and prints no startup line (brief v0.4.0-09).
 BLOCKS=(
 	"terrain|download terrain|terrain"
 	"buildings|download buildings|buildings"
@@ -176,6 +182,7 @@ BLOCKS=(
 	"roofs|download photo|roofs"
 	"shadows|download surface|shadows"
 	"surroundings|download regio|download farphoto|surroundings|farcolour"
+	"alpine|download regio|download farphoto|alpine"
 	"sky|sky"
 )
 
@@ -197,16 +204,16 @@ no_block_message() {
 
 # The startup lines of the started build, one per line: first one per data pack name given
 # as an argument ("mattini <version>: data pack <name> loaded", which
-# game/scripts/data_packs.gd prints), in the order given; then the eight lines
+# game/scripts/data_packs.gd prints), in the order given; then the nine lines
 # game/scripts/main.gd prints, each written as main.gd writes it (numbers with at most two
 # decimals and no trailing zeros), the version from game/project.godot and the rest from the
 # manifest's blocks: the terrain's area, columns, rows and spacing; the buildings' area and
 # counts of buildings, chunks and triangles; the photo's and the surfaces' area, columns,
 # rows and cell; the trees' area, count and chunks; the roofs' area, the buildings with a
-# colour and all buildings; the shadows' area, columns, rows and cell; the surroundings' area,
-# heights' columns, rows and spacing and colour's columns, rows and cell (brief v0.6.0-10). The
-# sky block must be there too but prints no line (brief v0.4.0-09). A missing block is refused
-# with step 2's message, not a traceback (require_blocks).
+# colour and all buildings; the shadows' area, columns, rows and cell; the surroundings' and
+# alpine's area, heights' columns, rows and spacing and colour's columns, rows and cell
+# (briefs v0.6.0-10, v0.7.0-08). The sky block must be there too but prints no line (brief
+# v0.4.0-09). A missing block is refused with step 2's message, not a traceback (require_blocks).
 expected_startup_lines() {
 	require_blocks
 	"${UV_RUN[@]}" python -c '
@@ -266,6 +273,18 @@ fields = (
     number(surroundings["colour_cell_m"]),
 )
 print("mattini %s: surroundings %s loaded, %d x %d vertices at %s m, colour %d x %d at %s m" % fields)
+alpine = manifest["alpine"]
+fields = (
+    version,
+    alpine["area"],
+    alpine["columns"],
+    alpine["rows"],
+    number(alpine["spacing_m"]),
+    alpine["colour_columns"],
+    alpine["colour_rows"],
+    number(alpine["colour_cell_m"]),
+)
+print("mattini %s: alpine %s loaded, %d x %d vertices at %s m, colour %d x %d at %s m" % fields)
 ' "$MANIFEST" game/project.godot "$@"
 }
 
@@ -414,10 +433,10 @@ system="$(uname -s)"
 step "1. the manifest, rewritten and re-checked against the config"
 "${UV_RUN[@]}" python -m mattini manifest || fail "python -m mattini manifest refused the generated data (see above)"
 
-step "2. the manifest step 1 wrote has all nine blocks"
+step "2. the manifest step 1 wrote has all ten blocks"
 [ -f "$MANIFEST" ] || fail "$MANIFEST is missing after step 1 wrote it"
 require_blocks
-echo "all nine blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings and sky"
+echo "all ten blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine and sky"
 
 step "2b. the data packs the game expects are the ones this script writes"
 [ -f "$DATA_PACKS_GD" ] || fail "$DATA_PACKS_GD is missing: nothing was exported"
@@ -484,7 +503,8 @@ for entry in "${PRESETS[@]}"; do
 	mkdir -p "$folder"
 	echo "-- $preset -> $path"
 	status=0
-	"$GODOT" --headless --path game --export-release "$preset" "$ROOT/$path" \
+	XDG_CONFIG_HOME="$SCRATCH/config" XDG_CACHE_HOME="$SCRATCH/cache" \
+		"$GODOT" --headless --path game --export-release "$preset" "$ROOT/$path" \
 		> "$SCRATCH/export.raw" 2>&1 || status=$?
 	clean_output "$SCRATCH/export.raw" "$SCRATCH/export.log"
 	# Godot has exited 0 on errors before (brain.md H1, H2): its error lines fail the step,
@@ -507,7 +527,8 @@ for folder in "${PACKED_FOLDERS[@]}"; do
 	pack="mattini-$folder.pck"
 	rm -f "build/linux/$pack" "build/linux/$pack.part"
 	status=0
-	XDG_DATA_HOME="$SCRATCH/data" timeout --kill-after=10 "$PACK_TIMEOUT_S" "$GODOT" --headless --path game \
+	XDG_DATA_HOME="$SCRATCH/data" XDG_CONFIG_HOME="$SCRATCH/config" XDG_CACHE_HOME="$SCRATCH/cache" \
+		timeout --kill-after=10 "$PACK_TIMEOUT_S" "$GODOT" --headless --path game \
 		-s res://tools/pack.gd -- "$ROOT/build/linux/$pack" "res://assets/generated/$folder" \
 		> "$SCRATCH/pack.raw" 2>&1 || status=$?
 	clean_output "$SCRATCH/pack.raw" "$SCRATCH/pack.log"
@@ -551,13 +572,14 @@ fi
 step "6. the Linux build starts"
 expected="$(expected_startup_lines ${PACKS_WRITTEN[@]+"${PACKS_WRITTEN[@]}"})" || fail "no startup lines to expect (see above)"
 mapfile -t EXPECTED <<< "$expected"
-[ "${#EXPECTED[@]}" -eq $((8 + ${#PACKS_WRITTEN[@]})) ] \
-	|| fail "expected $((8 + ${#PACKS_WRITTEN[@]})) startup lines, found: $expected"
+[ "${#EXPECTED[@]}" -eq $((9 + ${#PACKS_WRITTEN[@]})) ] \
+	|| fail "expected $((9 + ${#PACKS_WRITTEN[@]})) startup lines, found: $expected"
 for line in "${EXPECTED[@]}"; do
 	echo "expecting: $line"
 done
 status=0
-XDG_DATA_HOME="$SCRATCH/data" timeout --kill-after=10 "$START_TIMEOUT_S" \
+XDG_DATA_HOME="$SCRATCH/data" XDG_CONFIG_HOME="$SCRATCH/config" XDG_CACHE_HOME="$SCRATCH/cache" \
+	timeout --kill-after=10 "$START_TIMEOUT_S" \
 	build/linux/mattini.x86_64 --headless --quit-after 300 > "$SCRATCH/start.raw" 2>&1 || status=$?
 clean_output "$SCRATCH/start.raw" "$SCRATCH/start.log"
 errors="$(error_lines "$SCRATCH/start.log")"

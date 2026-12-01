@@ -94,6 +94,8 @@ Far colour: about 32 % of its pixels are a placeholder, not SWISSIMAGE data: whe
 
 That last one is the far terrain's colour where SWISSIMAGE has no image: Italy and every 1 km cell it does not cover, about a third of the village's far colour.
 
-The far terrain, the mountains around the 2 km x 3 km area, has two limits. It is a surface of 50 m means, so summits are drawn 15 to 31 m lower than they are. And outside the area it is smooth up close, a smear and not the real ground.
+The inner alpine ring (16 km x 12 km around the village) is drawn at 10 m height spacing with 2 m colour, cast shadows to 30 km and far terrain capture shadows.
+
+The far terrain, the outer mountains around the 2 km x 3 km area and outside the 16 km x 12 km inner alpine ring, has two limits. It is a surface of 50 m means, so summits beyond the inner ring are drawn 15 to 31 m lower than they are. And outside the area it is smooth up close, a smear and not the real ground.
 
 At the start the window may stay blank for several seconds while the terrain and the far terrain are built.

@@ -49,6 +49,7 @@ from test_v060_12_notes import (
 
 from mattini import farcolour
 
+ALPINE_CONFIG = REPO / "config" / "alpine.json"
 PROJECT_GODOT = REPO / "game" / "project.godot"
 # KEY_ESCAPE in Godot's Key enum (the pause action's physical key).
 KEY_ESCAPE = 4194305
@@ -99,12 +100,24 @@ def _pieces():
         f" every {tile_km:g} km cell it does not cover, about {_fraction_words(fraction)} of the"
         " village's far colour."
     )
+    alpine_village = _json(ALPINE_CONFIG)["areas"]["village"]
+    alpine_box = alpine_village["expected_lv95_box"]
+    alpine_e = (alpine_box["e_max"] - alpine_box["e_min"]) / 1000
+    alpine_n = (alpine_box["n_max"] - alpine_box["n_min"]) / 1000
+    alpine_spacing = alpine_village["spacing_m"]
+    alpine_cell = alpine_village["colour"]["cell_m"]
+    alpine = (
+        f"The inner alpine ring ({alpine_e:g} km x {alpine_n:g} km around the village) is drawn at "
+        f"{alpine_spacing:g} m height spacing with {alpine_cell:g} m colour, cast shadows to "
+        "30 km and far terrain capture shadows."
+    )
     limits = (
-        f"The far terrain, the mountains around the {east:g} km x {north:g} km area, has two"
-        " limits."
+        f"The far terrain, the outer mountains around the {east:g} km x {north:g} km area and "
+        f"outside the {alpine_e:g} km x {alpine_n:g} km inner alpine ring, has two limits."
     )
     surface = (
-        f"It is a surface of {metres} m means, so summits are drawn 15 to 31 m lower than they are."
+        f"It is a surface of {metres} m means, so summits beyond the inner ring are drawn "
+        "15 to 31 m lower than they are."
     )
     return [
         SECTION_HEADING,  # the heading, then what the section is and where the game lists it
@@ -113,6 +126,7 @@ def _pieces():
         *[_const_text(path, name) for name, path in FIXED_NOTES.items()],
         _far_colour_line(),
         meaning,  # what the far colour's note means
+        alpine,  # the 0.7.0 inner alpine ring
         limits,  # the far terrain's two limits
         surface,
         "And outside the area it is smooth up close, a smear and not the real ground.",

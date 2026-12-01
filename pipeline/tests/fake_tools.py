@@ -514,6 +514,15 @@ TEMPLATES = (
     "windows_release_x86_64_console.exe",
 )
 MANIFEST = {
+    "alpine": {
+        "area": "village",
+        "colour_cell_m": 2.0,
+        "colour_columns": 8000,
+        "colour_rows": 6000,
+        "columns": 1601,
+        "rows": 1201,
+        "spacing_m": 10.0,
+    },
     "buildings": {
         "area": "village",
         "chunks": [
@@ -570,6 +579,10 @@ STARTUP_LINES = (
     (
         f"mattini {VERSION}: surroundings village loaded, 841 x 861 vertices at 50 m, "
         "colour 4200 x 4300 at 10 m"
+    ),
+    (
+        f"mattini {VERSION}: alpine village loaded, 1601 x 1201 vertices at 10 m, "
+        "colour 8000 x 6000 at 2 m"
     ),
 )
 
