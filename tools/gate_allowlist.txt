@@ -39,3 +39,4 @@ Condition "err" is true. Returning: Ref<Image>() @ res://tests/test_v060_08_gaps
 Condition "image.is_null()" is true. Returning: ERR_PARSE_ERROR @ res://tests/test_v060_08_gaps.gd # the second line Godot prints for the same undecodable colour (brief v0.6.0-08, fixer round 2)
 user://test_v060_09_gaps @ res://tests/test_v060_09_gaps.gd # its refusal tests write broken manifests under user://test_v060_09_gaps on purpose, whichever reader refuses (brief v0.6.0-09, fixer round)
 SurroundingsGrid: user://test_v060_12_camera_floor @ res://tests/test_v060_12_camera_floor.gd # its absent far terrain is refused on purpose, beside the camera's floor with no far terrain (brief v0.6.0-12)
+AlpineGrid: user://test_ @ res://tests/test_v070_06_alpine_grid_and_loader.gd # its refusal tests write null/damaged alpine manifests under user://test_v070_06_alpine on purpose (brief v0.7.0-06)
