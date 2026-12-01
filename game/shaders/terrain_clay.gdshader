@@ -47,6 +47,8 @@ uniform highp sampler2DArray _control_maps : repeat_disable;
 uniform bool flat_terrain_normals = false;
 // The world's height offset: real height H = local y + height_offset_m (TerrainLoader sets it).
 uniform float height_offset_m = 0.0;
+// Local (x_min, z_min, width_m, depth_m) bounds for 2.0 * scale border clamping in vertex().
+uniform vec4 grid_rect = vec4(0.0);
 
 // Varyings & Types
 // Some are required for editor functions
@@ -97,9 +99,20 @@ void vertex() {
 			) :
 		// Symetric shift
 		v_fract * round((fract(v_vertex.xz * 0.25 / scale) - 0.5) * 4.0);
-	vec2 start_pos = v_vertex.xz * _vertex_density;
-	vec2 end_pos = (v_vertex.xz - shift * scale) * _vertex_density;
-	v_vertex.xz -= shift * scale * vertex_lerp;
+	vec2 start_xz = v_vertex.xz;
+	vec2 end_xz = v_vertex.xz - shift * scale;
+	if (grid_rect.z > 0.0 && grid_rect.w > 0.0) {
+		vec2 g_min = grid_rect.xy;
+		vec2 g_max = grid_rect.xy + grid_rect.zw;
+		vec2 clamped = clamp(start_xz, g_min, g_max);
+		if (all(lessThanEqual(abs(start_xz - clamped), vec2(2.0 * scale)))) {
+			start_xz = clamped;
+			end_xz = clamp(end_xz, g_min, g_max);
+		}
+	}
+	vec2 start_pos = start_xz * _vertex_density;
+	vec2 end_pos = end_xz * _vertex_density;
+	v_vertex.xz = mix(start_xz, end_xz, vertex_lerp);
 
 	// UV coordinates in world space. Values are 0 to _region_size within regions
 	UV = v_vertex.xz * _vertex_density;

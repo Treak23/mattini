@@ -44,14 +44,15 @@ PASSED = "== gate: all steps passed"
 FAILED = "== gate: FAILED at step: render"
 SKIPPED = (
     "== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and "
-    "the crowns' colour land, whether the crowns are drawn and which way the ripples drift are "
-    "not checked"
+    "the crowns' colour land, whether the crowns are drawn, which way the ripples drift and "
+    "distant terrain and shadows are not checked"
 )
 PHOTO = "RENDER photo: PASS correlation 0.9761"
 CLASSES = "RENDER classes: PASS agreement 83091 of 83427"
 LIFT = "RENDER lift: PASS correlation 1.0000"
 FLOW = "RENDER flow: PASS the ripples' shift in 0.25 s"
 TREES = "RENDER trees: PASS correlation 0.9380 over 20 trees"
+DISTANCE = "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px)"
 SCRIPT = "--rendering-method gl_compatibility --resolution 1280x720 -s res://tests/render/"
 FIXED = "--audio-driver Dummy --fixed-fps 60 --rendering-method"
 
@@ -74,23 +75,30 @@ def _scripts_run(tmp_path):
     return [line for line in calls(tmp_path) if line.startswith("xvfb-run") and SCRIPT in line]
 
 
-def test_four_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
+def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
     """Positive control: every case below differs from this run in one respect."""
     done = _gate(tmp_path)
     _passes(done)
     scripts = _scripts_run(tmp_path)
     names = [script.rsplit("/", 1)[-1] for script in scripts]
-    assert names == ["render_photo.gd", "render_lift.gd", "render_flow.gd", "render_trees.gd"]
-    photo, lift, flow, trees = scripts
-    for script in (photo, lift, flow, trees):
+    assert names == [
+        "render_photo.gd",
+        "render_lift.gd",
+        "render_flow.gd",
+        "render_trees.gd",
+        "render_distance.gd",
+    ]
+    photo, lift, flow, trees, distance = scripts
+    for script in (photo, lift, flow, trees, distance):
         assert script.startswith("xvfb-run -a timeout --kill-after=10 180 "), script
         assert "--audio-driver Dummy" in script
     assert photo.endswith(SCRIPT + "render_photo.gd")
     assert lift.endswith(SCRIPT + "render_lift.gd")
     assert flow.endswith(SCRIPT + "render_flow.gd")
     assert trees.endswith(SCRIPT + "render_trees.gd")
+    assert distance.endswith(SCRIPT + "render_distance.gd")
     assert PHOTO in done.stdout and CLASSES in done.stdout and LIFT in done.stdout
-    assert FLOW in done.stdout and TREES in done.stdout
+    assert FLOW in done.stdout and TREES in done.stdout and DISTANCE in done.stdout
 
 
 def test_every_script_runs_at_a_fixed_60_frames_per_second(tmp_path):
@@ -142,7 +150,7 @@ def test_only_the_value_1_skips(tmp_path, value):
 def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
     done = _gate(tmp_path / "passing", env={"MATTINI_SKIP_RENDER": "1"})
     _passes(done)
-    assert len(_scripts_run(tmp_path / "passing")) == 4
+    assert len(_scripts_run(tmp_path / "passing")) == 5
     assert "SKIPPED" not in done.stdout
     assert "MATTINI_SKIP_RENDER=1 is set but xvfb-run is here" in done.stdout
     failing = _gate(
@@ -174,6 +182,9 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
         ("render_trees", ["render trees: PASS"], "trees"),
         ("render_trees", [" RENDER trees: PASS"], "trees"),
         ("render_trees", ["RENDER photo: PASS"], "trees"),
+        ("render_distance", [], "distance"),
+        ("render_distance", ["RENDER distance: PASSED"], "distance"),
+        ("render_distance", [TREES], "distance"),
     ],
     ids=[
         "no-classes-line",
@@ -190,6 +201,9 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
         "lower-case-prefix",
         "indented-line",
         "another-check-s-line",
+        "distance-script-prints-nothing",
+        "distance-near-miss-word",
+        "distance-script-prints-trees-line",
     ],
 )
 def test_a_check_that_printed_no_pass_line_fails(tmp_path, script, lines, missing):

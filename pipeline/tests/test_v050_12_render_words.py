@@ -31,6 +31,7 @@ SCRIPTS = (
     "render_lift.gd",
     "render_flow.gd",
     "render_trees.gd",
+    "render_distance.gd",
 )
 
 
@@ -61,7 +62,7 @@ def _comment_above(marker):
 
 
 def test_the_files_read_are_there():
-    """The census reads the five render scripts and the gate, or it proves nothing."""
+    """The census reads the six render scripts and the gate, or it proves nothing."""
     missing = [str(path) for path in _render_files() if not path.is_file()]
     assert missing == []
     assert sorted(p.name for p in RENDER_DIR.glob("render_*.gd")) == sorted(SCRIPTS)
@@ -87,7 +88,7 @@ def test_the_gate_s_render_paragraph_says_only_the_water_class_is_checked():
 
 def test_the_comment_above_the_render_timeout_names_the_water_class():
     comment = _comment_above("RENDER_TIMEOUT=")
-    assert "four scripts" in comment, comment
+    assert "five scripts" in comment, comment
     assert "the photo and the water class" in comment, comment
 
 

@@ -24,6 +24,8 @@ extends RefCounted
 
 const TERRAIN_NAME := "Terrain"
 const REGION_WIDTH_M := 1024.0
+const MESH_LODS := 10
+const MESH_SIZE := 64
 const CLAY_SHADER := "res://shaders/terrain_clay.gdshader"
 const PHOTO_SHADER := "res://shaders/terrain_photo.gdshader"
 const TEXTURES_DIR := "res://textures"
@@ -68,6 +70,8 @@ static func create(
 	# collision_mode are not, so they come after).
 	terrain.free_editor_textures = false
 	terrain.vertex_spacing = grid.spacing_m
+	terrain.mesh_lods = MESH_LODS
+	terrain.mesh_size = MESH_SIZE
 	parent.add_child(terrain)
 	terrain.collision_mode = Terrain3DCollision.DISABLED
 	var region_vertices := int(REGION_WIDTH_M / grid.spacing_m)
@@ -80,6 +84,7 @@ static func create(
 	material.shader_override = load(CLAY_SHADER if photo == null else PHOTO_SHADER)
 	material.shader_override_enabled = true
 	material.set_shader_param("height_offset_m", grid.height_offset_m)
+	material.set_shader_param("grid_rect", _grid_rect(grid))
 	if photo != null:
 		material.set_shader_param("photo", photo.texture)
 		material.set_shader_param("photo_rect", photo.rect())
@@ -88,6 +93,16 @@ static func create(
 			_set_surfaces(material, surfaces)
 	_import(terrain, grid, region_vertices)
 	return terrain
+
+
+## Local (x_min, z_min, width_m, depth_m) rectangle of [param grid]'s valid vertices.
+static func _grid_rect(grid: TerrainGrid) -> Vector4:
+	return Vector4(
+		grid.x_min,
+		grid.z_min,
+		(grid.columns - 1) * grid.spacing_m,
+		(grid.rows - 1) * grid.spacing_m
+	)
 
 
 ## Hands the photo shader the capture-shadow mask and its own rectangle, or with no mask one

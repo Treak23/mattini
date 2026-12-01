@@ -24,18 +24,20 @@
 # exist). Every output is read with the ANSI codes and a CR at the end of a line removed, so
 # a CR LF run (a Windows console) reads as an LF one (V1-G-07).
 #
-# The render step runs last (SPEC §12, §13 row 38; brief M3-R1-fix-3): four SceneTree scripts
+# The render step runs last (SPEC §12, §13 row 38; brief M3-R1-fix-3): five SceneTree scripts
 # under game/tests/render/ render a synthetic world (Compatibility renderer on Mesa's llvmpipe,
 # under xvfb-run) and measure, by number, where the photo, the water class, the capture-shadow
-# lift and the crowns' colour land, whether the crowns are drawn, and which way and how fast the
-# river's ripples drift against the flow (briefs v0.5.0-09 and v0.5.0-12), so that a flipped,
-# shifted or swapped placement in a shader or a loader fails the gate with the check's own
-# result line ("RENDER <check>: FAIL ..."). Of the classes only the water is checked: the
+# lift and the crowns' colour land, whether the crowns are drawn, which way and how fast the
+# river's ripples drift against the flow (briefs v0.5.0-09 and v0.5.0-12), and distant terrain
+# reach (2 km, 6 km, 25 km) and directional shadows (brief v0.7.0-04), so that a flipped,
+# shifted, clipped or swapped placement in a shader or a loader fails the gate with the check's
+# own result line ("RENDER <check>: FAIL ..."). Of the classes only the water is checked: the
 # classes check reads the water only, and not rock, path or road. Every script runs at
 # --fixed-fps 60, so that shader TIME advances exactly 1/60 s per drawn frame whatever
 # llvmpipe's speed and the flow check's two frames are a known time apart (brain.md H29). It
-# proves where those land and the drift's direction and speed on three synthetic bands, never
-# the look, Forward+, the colour encoding or the owner's GPU. The flow check does not see where
+# proves where those land, the drift's direction and speed on three synthetic bands, and
+# synthetic flat-ground reach and shadow activity, never the look, Forward+, the colour encoding
+# or the owner's GPU. The flow check does not see where
 # the flow is read from north to south (a northward shift of any size reads the clamped first
 # row, a band row, and a southward one under about 1.6 m keeps the direction), so a flow read
 # shifted north-south is not gated (brief v0.5.0-09 decision 5), and an east-west shift within
@@ -381,14 +383,15 @@ gut_run() {
 	return "$status"
 }
 
-# The render step's four scripts (the photo and the water class, the lift, the flow, the trees) and
+# The render step's five scripts (the photo and the water class, the lift, the flow, the trees,
+# the distance) and
 # the checks each prints; the timeout, in seconds, kills a script that hangs (a SceneTree script
 # that fails in _initialize can run on with no output, brain.md H25), 10 s later by force.
 # RENDER_FPS is the fixed frame rate every script runs at (--fixed-fps), so that shader TIME is
 # the drawn frames / 60 and the flow check's frames are 0.25 s apart on every machine.
 RENDER_TIMEOUT=180
 RENDER_FPS=60
-RENDER_SKIP_LINE="== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and the crowns' colour land, whether the crowns are drawn and which way the ripples drift are not checked"
+RENDER_SKIP_LINE="== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and the crowns' colour land, whether the crowns are drawn, which way the ripples drift and distant terrain and shadows are not checked"
 
 # One render script ($1, a res:// path) under xvfb-run, its output scanned for engine errors as
 # the other Godot steps are (the allowlist's global entries apply); then each check named in the
@@ -437,7 +440,8 @@ render_step() {
 	render_script res://tests/render/render_photo.gd photo classes || return 1
 	render_script res://tests/render/render_lift.gd lift || return 1
 	render_script res://tests/render/render_flow.gd flow || return 1
-	render_script res://tests/render/render_trees.gd trees
+	render_script res://tests/render/render_trees.gd trees || return 1
+	render_script res://tests/render/render_distance.gd distance
 }
 
 step "uv lock --check" uv lock --check --project pipeline
