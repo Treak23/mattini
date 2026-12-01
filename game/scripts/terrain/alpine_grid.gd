@@ -482,35 +482,36 @@ func _read_verified_file(
 			"alpine.%s must be a plain relative path inside the manifest's folder, found %s"
 			% [file_key, file]
 		)
-		return [PackedByteArray(), msg]
+		return [PackedByteArray(), "", msg]
 	var path := folder.path_join(file)
 	var rebuild := ReleaseBuild.file_hint(STEP_COMMAND)
 	if not FileAccess.file_exists(path):
-		return [PackedByteArray(), "the %s %s is missing%s" % [label, path, rebuild]]
+		return [PackedByteArray(), "", "the %s %s is missing%s" % [label, path, rebuild]]
 	var data := FileAccess.get_file_as_bytes(path)
 	if expected_size >= 0 and data.size() != expected_size:
 		var msg := (
 			"the %s %s holds %d bytes, not %d%s"
 			% [label, path, data.size(), expected_size, rebuild]
 		)
-		return [PackedByteArray(), msg]
+		return [PackedByteArray(), "", msg]
 	var found := _sha256(data)
 	if found != block[sha_key].to_lower():
 		var msg := (
 			"the %s %s has SHA-256 %s, not alpine.%s %s%s"
 			% [label, path, found, sha_key, block[sha_key], rebuild]
 		)
-		return [PackedByteArray(), msg]
-	return [data, path]
+		return [PackedByteArray(), "", msg]
+	return [data, path, ""]
 
 
 func _read_heights(folder: String, block: Dictionary) -> String:
 	var result := _read_verified_file(
 		folder, block, "file", "sha256", "heights file", columns * rows * 4
 	)
+	var err: String = result[2]
+	if not err.is_empty():
+		return err
 	var data: PackedByteArray = result[0]
-	if data.is_empty():
-		return result[1]
 	heights = data.to_float32_array()
 	return _check_cut(block["lv95_box"], result[1], ReleaseBuild.file_hint(STEP_COMMAND))
 
@@ -550,13 +551,14 @@ func _check_cut(box: Dictionary, heights_path: String, rebuild: String) -> Strin
 
 func _read_colour(folder: String, block: Dictionary) -> String:
 	var result := _read_verified_file(folder, block, "colour_file", "colour_sha256", "colour")
+	var err: String = result[2]
+	if not err.is_empty():
+		return err
 	var data: PackedByteArray = result[0]
-	if data.is_empty():
-		return result[1]
 	var colour_path: String = result[1]
 	var rebuild := ReleaseBuild.file_hint(STEP_COMMAND)
 	var image := Image.new()
-	var decode_error := image.load_jpg_from_buffer(data)
+	var decode_error := ERR_INVALID_DATA if data.is_empty() else image.load_jpg_from_buffer(data)
 	if decode_error != OK:
 		return (
 			"the colour %s cannot be decoded (%s)%s"
@@ -589,13 +591,14 @@ func _read_shadows(folder: String, block: Dictionary) -> String:
 	var result := _read_verified_file(
 		folder, block, "shadows_file", "shadows_sha256", "shadows mask"
 	)
+	var err: String = result[2]
+	if not err.is_empty():
+		return err
 	var data: PackedByteArray = result[0]
-	if data.is_empty():
-		return result[1]
 	var png_path: String = result[1]
 	var rebuild := ReleaseBuild.file_hint(STEP_COMMAND)
 	var image := Image.new()
-	var decode_error := image.load_png_from_buffer(data)
+	var decode_error := ERR_INVALID_DATA if data.is_empty() else image.load_png_from_buffer(data)
 	if decode_error != OK:
 		return (
 			"the shadows mask %s cannot be decoded (%s)%s"
@@ -634,7 +637,8 @@ func _read_shadows(folder: String, block: Dictionary) -> String:
 static func _sha256(data: PackedByteArray) -> String:
 	var context := HashingContext.new()
 	context.start(HashingContext.HASH_SHA256)
-	context.update(data)
+	if not data.is_empty():
+		context.update(data)
 	return context.finish().hex_encode()
 
 

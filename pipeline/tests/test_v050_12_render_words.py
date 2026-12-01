@@ -32,6 +32,7 @@ SCRIPTS = (
     "render_flow.gd",
     "render_trees.gd",
     "render_distance.gd",
+    "render_surroundings.gd",
 )
 
 
@@ -88,7 +89,7 @@ def test_the_gate_s_render_paragraph_says_only_the_water_class_is_checked():
 
 def test_the_comment_above_the_render_timeout_names_the_water_class():
     comment = _comment_above("RENDER_TIMEOUT=")
-    assert "five scripts" in comment, comment
+    assert "six scripts" in comment, comment
     assert "the photo and the water class" in comment, comment
 
 

@@ -40,3 +40,4 @@ Condition "image.is_null()" is true. Returning: ERR_PARSE_ERROR @ res://tests/te
 user://test_v060_09_gaps @ res://tests/test_v060_09_gaps.gd # its refusal tests write broken manifests under user://test_v060_09_gaps on purpose, whichever reader refuses (brief v0.6.0-09, fixer round)
 SurroundingsGrid: user://test_v060_12_camera_floor @ res://tests/test_v060_12_camera_floor.gd # its absent far terrain is refused on purpose, beside the camera's floor with no far terrain (brief v0.6.0-12)
 AlpineGrid: user://test_ @ res://tests/test_v070_06_alpine_grid_and_loader.gd # its refusal tests write null/damaged alpine manifests under user://test_v070_06_alpine on purpose (brief v0.7.0-06)
+AlpineGrid: user://test_v070_06_gaps @ res://tests/test_v070_06_gaps.gd # its refusal and wrong-type tests write broken alpine manifests under user://test_v070_06_gaps on purpose (brief v0.7.0-06 fixer round)

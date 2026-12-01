@@ -44,8 +44,8 @@ PASSED = "== gate: all steps passed"
 FAILED = "== gate: FAILED at step: render"
 SKIPPED = (
     "== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and "
-    "the crowns' colour land, whether the crowns are drawn, which way the ripples drift and "
-    "distant terrain and shadows are not checked"
+    "the crowns' colour land, whether the crowns are drawn, which way the ripples drift, "
+    "distant terrain and shadows and surroundings cut, lift, skirt and rock are not checked"
 )
 PHOTO = "RENDER photo: PASS correlation 0.9761"
 CLASSES = "RENDER classes: PASS agreement 83091 of 83427"
@@ -53,6 +53,7 @@ LIFT = "RENDER lift: PASS correlation 1.0000"
 FLOW = "RENDER flow: PASS the ripples' shift in 0.25 s"
 TREES = "RENDER trees: PASS correlation 0.9380 over 20 trees"
 DISTANCE = "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px)"
+SURROUNDINGS = "RENDER surroundings: PASS cut=0/45698px lift_corr=1.0000"
 SCRIPT = "--rendering-method gl_compatibility --resolution 1280x720 -s res://tests/render/"
 FIXED = "--audio-driver Dummy --fixed-fps 60 --rendering-method"
 
@@ -87,9 +88,10 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
         "render_flow.gd",
         "render_trees.gd",
         "render_distance.gd",
+        "render_surroundings.gd",
     ]
-    photo, lift, flow, trees, distance = scripts
-    for script in (photo, lift, flow, trees, distance):
+    photo, lift, flow, trees, distance, surroundings = scripts
+    for script in (photo, lift, flow, trees, distance, surroundings):
         assert script.startswith("xvfb-run -a timeout --kill-after=10 180 "), script
         assert "--audio-driver Dummy" in script
     assert photo.endswith(SCRIPT + "render_photo.gd")
@@ -97,8 +99,10 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
     assert flow.endswith(SCRIPT + "render_flow.gd")
     assert trees.endswith(SCRIPT + "render_trees.gd")
     assert distance.endswith(SCRIPT + "render_distance.gd")
+    assert surroundings.endswith(SCRIPT + "render_surroundings.gd")
     assert PHOTO in done.stdout and CLASSES in done.stdout and LIFT in done.stdout
     assert FLOW in done.stdout and TREES in done.stdout and DISTANCE in done.stdout
+    assert SURROUNDINGS in done.stdout
 
 
 def test_every_script_runs_at_a_fixed_60_frames_per_second(tmp_path):
@@ -150,7 +154,7 @@ def test_only_the_value_1_skips(tmp_path, value):
 def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
     done = _gate(tmp_path / "passing", env={"MATTINI_SKIP_RENDER": "1"})
     _passes(done)
-    assert len(_scripts_run(tmp_path / "passing")) == 5
+    assert len(_scripts_run(tmp_path / "passing")) == 6
     assert "SKIPPED" not in done.stdout
     assert "MATTINI_SKIP_RENDER=1 is set but xvfb-run is here" in done.stdout
     failing = _gate(
@@ -185,6 +189,9 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
         ("render_distance", [], "distance"),
         ("render_distance", ["RENDER distance: PASSED"], "distance"),
         ("render_distance", [TREES], "distance"),
+        ("render_surroundings", [], "surroundings"),
+        ("render_surroundings", ["RENDER surroundings: PASSED"], "surroundings"),
+        ("render_surroundings", [DISTANCE], "surroundings"),
     ],
     ids=[
         "no-classes-line",
@@ -204,6 +211,9 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
         "distance-script-prints-nothing",
         "distance-near-miss-word",
         "distance-script-prints-trees-line",
+        "surroundings-script-prints-nothing",
+        "surroundings-near-miss-word",
+        "surroundings-script-prints-distance-line",
     ],
 )
 def test_a_check_that_printed_no_pass_line_fails(tmp_path, script, lines, missing):
