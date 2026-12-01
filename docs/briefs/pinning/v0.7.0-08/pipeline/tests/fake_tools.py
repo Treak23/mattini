@@ -239,6 +239,13 @@ RENDER_PASSING = {
     "render_distance": [
         "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px); shadow diff 24.5"
     ],
+    "render_surroundings": [
+        (
+            "RENDER surroundings: PASS cut=0/45698px lift_corr=1.0000 "
+            "alp_med=3.060/1.000 out_med=3.060/1.000 skirt_px=43218/63720 "
+            "skirt_med=3.040/1.000 rock_std=4.94(snow=0.00,flat=0.00)"
+        )
+    ],
 }
 
 
@@ -463,7 +470,8 @@ def run_gate(
 ):
     """tools/gate.sh in `root`, its GUT run printing `output` (bytes as given) and exiting
     `status`. Its render scripts print their PASS lines (RENDER_PASSING) or, for a script named
-    in `render` ("render_photo", "render_lift", "render_flow", "render_trees", "render_distance"),
+    in `render` ("render_photo", "render_lift", "render_flow", "render_trees",
+    "render_distance", "render_surroundings"),
     the lines given,
     and exit `render_status`; `xvfb=False` hides xvfb-run from PATH; `env` adds variables
     (MATTINI_SKIP_RENDER).
