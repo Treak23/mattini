@@ -1,28 +1,41 @@
 extends SceneTree
-## The gate's render check of TerrainLoader's 10-LOD clipmap reach and grid_rect border clamping
-## plus directional shadows (brief v0.7.0-04; SPEC §8, §12). Run by tools/gate.sh under xvfb-run,
-## Compatibility renderer (Mesa's llvmpipe), never in GUT.
+## The gate's render check of TerrainLoader's 10-LOD clipmap reach (mesh_size = 64), grid_rect
+## border clamping on negative coordinates, and > 3 km directional shadows across both
+## terrain_clay.gdshader and terrain_photo.gdshader (brief v0.7.0-04; SPEC §8, §12). Run by
+## tools/gate.sh under xvfb-run, Compatibility renderer (Mesa's llvmpipe), never in GUT.
 ##
-## Builds a synthetic 2 x 3 km flat TerrainGrid at 0.5 m spacing with TerrainLoader.create and
-## renders it under SkyRig from 2 km, 6 km and 25 km horizontal distance to verify pixels differ
-## from the hidden-terrain background (not clipped out or vanished into GROUND_COLOUR), plus a
-## shadow-casting box to verify directional shadows darken the ground when sun.shadow_enabled is
-## true vs false.
+## Builds a synthetic 2.04 x 3.06 km flat TerrainGrid at 0.5 m spacing placed at negative local
+## coordinates (x_min = -1020, z_min = -2040, y = 400 m) plus a PhotoGrid with a distinct inset
+## rectangle (-420, -1440, 840, 1860). Renders both clay (photo = null) and photo-shaded terrains
+## under SkyRig at 2 km, 6 km, and 27.5 km (> 25 km, beyond mesh_size = 48's 24.576 km reach),
+## verifying whole-grid coverage, non-background coverage along all four [g_min, g_max] border
+## strips within 1 * scale at 6 km (scale = 64 m) and 27.5 km (scale = 256 m), and near-zero
+## spill outside the clamped rectangle, plus directional shadows from ~4.8 km (> 3 km).
 ##
-## Proves reach and shadow activity in Compatibility on synthetic flat data, not visual look,
-## Forward+, or the owner's GPU.
+## Proves Compatibility render reach, border-strip draw, and ~4.8 km shadow activity on synthetic
+## flat data; does NOT prove visual look, 30 km shadow edge, Forward+, real Zermatt relief, or
+## unconditional vs 2.0 * scale clamping on flat terrain (pinned in shader unit tests).
 
 const Common := preload("res://tests/render/render_common.gd")
 
 const SPACING_M := 0.5
-const COLUMNS := 4001
-const ROWS := 6001
-const CENTRE := Vector3(1000.0, 0.0, 1500.0)
+const COLUMNS := 4081
+const ROWS := 6121
+const X_MIN := -1020.0
+const Z_MIN := -2040.0
+const X_MAX := X_MIN + (COLUMNS - 1) * SPACING_M
+const Z_MAX := Z_MIN + (ROWS - 1) * SPACING_M
+const H_LOCAL := 400.0
+const CENTRE := Vector3(0.0, H_LOCAL, -510.0)
 const THRESHOLD := 0.04
 const MIN_PIXELS_2KM := 1000
 const MIN_PIXELS_6KM := 300
-const MIN_PIXELS_25KM := 25
-const MIN_SHADOW_PIXELS := 100
+const MIN_PIXELS_FAR := 200
+const MIN_STRIP_6KM := 200
+const MIN_STRIP_FAR := 200
+const MAX_OUTSIDE_FAR := 10
+const OUTSIDE_MARGIN_M := 60.0
+const MIN_SHADOW_PIXELS := 1000
 const SHADOW_DIFF := 0.05
 
 
@@ -39,13 +52,26 @@ func _build_grid() -> TerrainGrid:
 	grid.spacing_m = SPACING_M
 	grid.columns = COLUMNS
 	grid.rows = ROWS
-	grid.x_min = 0.0
-	grid.z_min = 0.0
+	grid.x_min = X_MIN
+	grid.z_min = Z_MIN
 	grid.height_offset_m = 1600.0
 	grid.heights = PackedFloat32Array()
 	grid.heights.resize(COLUMNS * ROWS)
-	grid.heights.fill(0.0)
+	grid.heights.fill(H_LOCAL)
 	return grid
+
+
+func _build_photo() -> PhotoGrid:
+	var photo := PhotoGrid.new()
+	photo.area = "synthetic"
+	photo.x0 = -420.0
+	photo.z0 = -1440.0
+	photo.width_m = 840.0
+	photo.depth_m = 1860.0
+	var img := Image.create_empty(16, 16, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.65, 0.72, 0.55))
+	photo.texture = ImageTexture.create_from_image(img)
+	return photo
 
 
 func _diff_pixels(a: Image, b: Image, min_delta: float) -> int:
@@ -54,15 +80,76 @@ func _diff_pixels(a: Image, b: Image, min_delta: float) -> int:
 	var h := a.get_height()
 	for y in range(0, h, 2):
 		for x in range(0, w, 2):
-			var ca := a.get_pixel(x, y)
-			var cb := b.get_pixel(x, y)
-			var d := maxf(absf(ca.r - cb.r), maxf(absf(ca.g - cb.g), absf(ca.b - cb.b)))
-			if d >= min_delta:
+			if _pixel_delta(a, b, x, y) >= min_delta:
 				count += 1
 	return count
 
 
-func _measure_distance(camera: Camera3D, terrain: Terrain3D, eye: Vector3) -> int:
+func _pixel_delta(a: Image, b: Image, x: int, y: int) -> float:
+	var ca := a.get_pixel(x, y)
+	var cb := b.get_pixel(x, y)
+	return maxf(absf(ca.r - cb.r), maxf(absf(ca.g - cb.g), absf(ca.b - cb.b)))
+
+
+func _strip_pixels(
+	on_img: Image, off_img: Image, camera: Camera3D, x0: float, x1: float, z0: float, z1: float
+) -> int:
+	var w := on_img.get_width()
+	var h := on_img.get_height()
+	var min_px := Vector2(w, h)
+	var max_px := Vector2.ZERO
+	for cx in [x0, x1]:
+		for cz in [z0, z1]:
+			var pt := camera.unproject_position(Vector3(cx, H_LOCAL, cz))
+			min_px.x = minf(min_px.x, pt.x)
+			min_px.y = minf(min_px.y, pt.y)
+			max_px.x = maxf(max_px.x, pt.x)
+			max_px.y = maxf(max_px.y, pt.y)
+	var x_start := maxi(0, floori(min_px.x) - 8)
+	var x_end := mini(w - 1, ceili(max_px.x) + 8)
+	var y_start := maxi(0, floori(min_px.y) - 8)
+	var y_end := mini(h - 1, ceili(max_px.y) + 8)
+	var count := 0
+	for py in range(y_start, y_end + 1):
+		for px in range(x_start, x_end + 1):
+			var at := Vector2(px + 0.5, py + 0.5)
+			var origin := camera.project_ray_origin(at)
+			var direction := camera.project_ray_normal(at)
+			if direction.y >= -0.01:
+				continue
+			var p := origin + direction * ((H_LOCAL - origin.y) / direction.y)
+			if p.x >= x0 and p.x <= x1 and p.z >= z0 and p.z <= z1:
+				if _pixel_delta(on_img, off_img, px, py) >= THRESHOLD:
+					count += 1
+	return count
+
+
+func _outside_pixels(on_img: Image, off_img: Image, camera: Camera3D) -> int:
+	var w := on_img.get_width()
+	var h := on_img.get_height()
+	var count := 0
+	for py in range(0, h, 2):
+		for px in range(0, w, 2):
+			if _pixel_delta(on_img, off_img, px, py) < THRESHOLD:
+				continue
+			var at := Vector2(px + 0.5, py + 0.5)
+			var origin := camera.project_ray_origin(at)
+			var direction := camera.project_ray_normal(at)
+			if direction.y >= -0.01:
+				continue
+			var p := origin + direction * ((H_LOCAL - origin.y) / direction.y)
+			if (
+				p.x < X_MIN - OUTSIDE_MARGIN_M
+				or p.x > X_MAX + OUTSIDE_MARGIN_M
+				or p.z < Z_MIN - OUTSIDE_MARGIN_M
+				or p.z > Z_MAX + OUTSIDE_MARGIN_M
+			):
+				count += 1
+	return count
+
+
+func _capture_pair(camera: Camera3D, terrain: Terrain3D, eye: Vector3, fov: float) -> Array[Image]:
+	camera.fov = fov
 	camera.position = eye
 	camera.look_at(CENTRE, Vector3.UP)
 	terrain.visible = true
@@ -70,7 +157,108 @@ func _measure_distance(camera: Camera3D, terrain: Terrain3D, eye: Vector3) -> in
 	terrain.visible = false
 	var off_img := await Common.capture(self)
 	terrain.visible = true
-	return _diff_pixels(on_img, off_img, THRESHOLD)
+	return [on_img, off_img]
+
+
+func _measure_strips(
+	on_img: Image, off_img: Image, camera: Camera3D, depth_m: float, corner_pad_m: float
+) -> Dictionary:
+	return {
+		"west":
+		_strip_pixels(
+			on_img,
+			off_img,
+			camera,
+			X_MIN + 2.0,
+			X_MIN + depth_m,
+			Z_MIN + corner_pad_m,
+			Z_MAX - corner_pad_m
+		),
+		"east":
+		_strip_pixels(
+			on_img,
+			off_img,
+			camera,
+			X_MAX - depth_m,
+			X_MAX - 2.0,
+			Z_MIN + corner_pad_m,
+			Z_MAX - corner_pad_m
+		),
+		"north":
+		_strip_pixels(
+			on_img,
+			off_img,
+			camera,
+			X_MIN + corner_pad_m,
+			X_MAX - corner_pad_m,
+			Z_MIN + 2.0,
+			Z_MIN + depth_m
+		),
+		"south":
+		_strip_pixels(
+			on_img,
+			off_img,
+			camera,
+			X_MIN + corner_pad_m,
+			X_MAX - corner_pad_m,
+			Z_MAX - depth_m,
+			Z_MAX - 2.0
+		),
+	}
+
+
+func _check_shader_variant(
+	label: String, grid: TerrainGrid, photo: PhotoGrid, camera: Camera3D, reasons: PackedStringArray
+) -> Dictionary:
+	var terrain := TerrainLoader.create(grid, root, photo)
+	var pair_2km := await _capture_pair(
+		camera, terrain, Vector3(0.0, H_LOCAL + 700.0, CENTRE.z + 2000.0), 40.0
+	)
+	var px_2km := _diff_pixels(pair_2km[0], pair_2km[1], THRESHOLD)
+
+	var pair_6km := await _capture_pair(
+		camera, terrain, Vector3(0.0, H_LOCAL + 2800.0, CENTRE.z + 6000.0), 30.0
+	)
+	var px_6km := _diff_pixels(pair_6km[0], pair_6km[1], THRESHOLD)
+	var strips_6km := _measure_strips(pair_6km[0], pair_6km[1], camera, 48.0, 200.0)
+
+	var pair_far := await _capture_pair(
+		camera, terrain, Vector3(0.0, H_LOCAL + 10000.0, CENTRE.z + 27500.0), 14.0
+	)
+	var px_far := _diff_pixels(pair_far[0], pair_far[1], THRESHOLD)
+	var strips_far := _measure_strips(pair_far[0], pair_far[1], camera, 200.0, 300.0)
+	var outside_far := _outside_pixels(pair_far[0], pair_far[1], camera)
+
+	if px_2km < MIN_PIXELS_2KM:
+		reasons.append("%s 2 km %d below %d" % [label, px_2km, MIN_PIXELS_2KM])
+	if px_6km < MIN_PIXELS_6KM:
+		reasons.append("%s 6 km %d below %d" % [label, px_6km, MIN_PIXELS_6KM])
+	if px_far < MIN_PIXELS_FAR:
+		reasons.append("%s 27.5 km %d below %d" % [label, px_far, MIN_PIXELS_FAR])
+	for edge: String in strips_6km:
+		if strips_6km[edge] < MIN_STRIP_6KM:
+			reasons.append(
+				"%s 6 km %s strip %d below %d" % [label, edge, strips_6km[edge], MIN_STRIP_6KM]
+			)
+	for edge: String in strips_far:
+		if strips_far[edge] < MIN_STRIP_FAR:
+			reasons.append(
+				"%s 27.5 km %s strip %d below %d" % [label, edge, strips_far[edge], MIN_STRIP_FAR]
+			)
+	if outside_far > MAX_OUTSIDE_FAR:
+		reasons.append(
+			"%s 27.5 km outside spill %d above %d" % [label, outside_far, MAX_OUTSIDE_FAR]
+		)
+
+	return {
+		"terrain": terrain,
+		"px_2km": px_2km,
+		"px_6km": px_6km,
+		"px_far": px_far,
+		"strips_6km": strips_6km,
+		"strips_far": strips_far,
+		"outside_far": outside_far,
+	}
 
 
 func _check() -> bool:
@@ -88,16 +276,6 @@ func _check() -> bool:
 	var rig := SkyRig.create(sun, moon, env, frame, 46.0207)
 	rig.apply(Vector3(0.2, 0.65, 0.7), Vector3(0.0, -1.0, 0.0), 0.0, 0.0)
 
-	var grid := _build_grid()
-	var terrain := TerrainLoader.create(grid, root)
-
-	var caster := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(160.0, 220.0, 160.0)
-	caster.mesh = box
-	caster.position = Vector3(CENTRE.x, 110.0, CENTRE.z)
-	root.add_child(caster)
-
 	var camera := Camera3D.new()
 	camera.fov = 40.0
 	camera.near = 1.0
@@ -105,37 +283,67 @@ func _check() -> bool:
 	root.add_child(camera)
 	camera.make_current()
 
-	var px_2km := await _measure_distance(
-		camera, terrain, Vector3(CENTRE.x, 700.0, CENTRE.z + 2000.0)
-	)
-	var px_6km := await _measure_distance(
-		camera, terrain, Vector3(CENTRE.x, 2100.0, CENTRE.z + 6000.0)
-	)
-	var px_25km := await _measure_distance(
-		camera, terrain, Vector3(CENTRE.x, 8500.0, CENTRE.z + 25000.0)
-	)
-
-	camera.position = Vector3(CENTRE.x + 250.0, 220.0, CENTRE.z + 600.0)
-	camera.look_at(CENTRE, Vector3.UP)
-	sun.shadow_enabled = true
-	var lit_shadow := await Common.capture(self)
-	sun.shadow_enabled = false
-	var no_shadow := await Common.capture(self)
-	var shadow_px := _diff_pixels(lit_shadow, no_shadow, SHADOW_DIFF)
-
-	terrain.free()
+	var grid := _build_grid()
+	var photo := _build_photo()
 	var reasons := PackedStringArray()
-	if px_2km < MIN_PIXELS_2KM:
-		reasons.append("2 km %d below %d" % [px_2km, MIN_PIXELS_2KM])
-	if px_6km < MIN_PIXELS_6KM:
-		reasons.append("6 km %d below %d" % [px_6km, MIN_PIXELS_6KM])
-	if px_25km < MIN_PIXELS_25KM:
-		reasons.append("25 km %d below %d" % [px_25km, MIN_PIXELS_25KM])
+
+	var clay_res := await _check_shader_variant("clay", grid, null, camera, reasons)
+	var clay_terrain: Terrain3D = clay_res["terrain"]
+	clay_terrain.free()
+	await process_frame
+
+	var photo_res := await _check_shader_variant("photo", grid, photo, camera, reasons)
+	var photo_terrain: Terrain3D = photo_res["terrain"]
+
+	var caster := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(240.0, 400.0, 240.0)
+	caster.mesh = box
+	caster.position = Vector3(CENTRE.x, H_LOCAL + 200.0, CENTRE.z)
+	caster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	root.add_child(caster)
+
+	camera.fov = 20.0
+	camera.position = Vector3(CENTRE.x + 1500.0, H_LOCAL + 2200.0, CENTRE.z + 4000.0)
+	camera.look_at(CENTRE, Vector3.UP)
+	caster.visible = true
+	var lit_shadow := await Common.capture(self)
+	caster.visible = false
+	var no_shadow := await Common.capture(self)
+	caster.visible = true
+	var shadow_px := _diff_pixels(lit_shadow, no_shadow, SHADOW_DIFF)
 	if shadow_px < MIN_SHADOW_PIXELS:
-		reasons.append("shadow %d below %d" % [shadow_px, MIN_SHADOW_PIXELS])
+		reasons.append("shadow_4.8km %d below %d" % [shadow_px, MIN_SHADOW_PIXELS])
+
+	caster.free()
+	photo_terrain.free()
+	camera.free()
+	sun.free()
+	moon.free()
+	world_env.free()
 
 	var summary := (
-		"2 km %d px, 6 km %d px, 25 km %d px, shadow %d px" % [px_2km, px_6km, px_25km, shadow_px]
+		"clay(2km=%d,6km=%d,27.5km=%d,strips6=%s,strips27.5=%s,out=%d) "
+		% [
+			clay_res["px_2km"],
+			clay_res["px_6km"],
+			clay_res["px_far"],
+			clay_res["strips_6km"],
+			clay_res["strips_far"],
+			clay_res["outside_far"],
+		]
+	)
+	summary += (
+		"photo(2km=%d,6km=%d,27.5km=%d,strips6=%s,strips27.5=%s,out=%d) shadow_4.8km=%d px"
+		% [
+			photo_res["px_2km"],
+			photo_res["px_6km"],
+			photo_res["px_far"],
+			photo_res["strips_6km"],
+			photo_res["strips_far"],
+			photo_res["outside_far"],
+			shadow_px,
+		]
 	)
 	if reasons.is_empty():
 		print("RENDER distance: PASS " + summary)

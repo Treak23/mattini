@@ -29,15 +29,18 @@
 # under xvfb-run) and measure, by number, where the photo, the water class, the capture-shadow
 # lift and the crowns' colour land, whether the crowns are drawn, which way and how fast the
 # river's ripples drift against the flow (briefs v0.5.0-09 and v0.5.0-12), and distant terrain
-# reach (2 km, 6 km, 25 km) and directional shadows (brief v0.7.0-04), so that a flipped,
-# shifted, clipped or swapped placement in a shader or a loader fails the gate with the check's
-# own result line ("RENDER <check>: FAIL ..."). Of the classes only the water is checked: the
-# classes check reads the water only, and not rock, path or road. Every script runs at
-# --fixed-fps 60, so that shader TIME advances exactly 1/60 s per drawn frame whatever
-# llvmpipe's speed and the flow check's two frames are a known time apart (brain.md H29). It
-# proves where those land, the drift's direction and speed on three synthetic bands, and
-# synthetic flat-ground reach and shadow activity, never the look, Forward+, the colour encoding
-# or the owner's GPU. The flow check does not see where
+# reach (2 km, 6 km, 27.5 km), [g_min, g_max] border-strip clamping on negative local
+# coordinates for both clay and photo shaders, and ~4.8 km (> 3 km) directional shadows (brief
+# v0.7.0-04), so that a flipped, shifted, clipped or swapped placement in a shader or a loader
+# fails the gate with the check's own result line ("RENDER <check>: FAIL ..."). Of the classes
+# only the water is checked: the classes check reads the water only, and not rock, path or road.
+# Every script runs at --fixed-fps 60, so that shader TIME advances exactly 1/60 s per drawn
+# frame whatever llvmpipe's speed and the flow check's two frames are a known time apart (brain.md
+# H29). It proves where those land, the drift's direction and speed on three synthetic bands, and
+# synthetic flat-ground reach, border-strip coverage and ~4.8 km shadow activity, never the look,
+# 30 km shadow edge, real relief, Forward+, the colour encoding or the owner's GPU (nor can flat
+# terrain distinguish unconditional clamping without the 2 * scale guard, which shader tests pin).
+# The flow check does not see where
 # the flow is read from north to south (a northward shift of any size reads the clamped first
 # row, a band row, and a southward one under about 1.6 m keeps the direction), so a flow read
 # shifted north-south is not gated (brief v0.5.0-09 decision 5), and an east-west shift within
