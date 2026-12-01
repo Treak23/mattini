@@ -52,9 +52,9 @@ polled.
 **What the gate cannot see:** containers have no GPU. Nothing here proves that anything
 looks right or renders on a GPU; the owner's PC is the visual test (brain.md §Hazards). From
 brief M3-R1-fix-3 on, the gate's render step (Compatibility renderer, Mesa llvmpipe under
-Xvfb) proves by number, never by look, five checks (SPEC §12, §13 row 38): where the photo, the
-water class and the capture-shadow lift land, which way and how fast the ripples drift, and
-where the crowns' colour lands with the crowns drawn. It refuses where `xvfb-run` is
+Xvfb) proves by number, never by look, seven checks (SPEC §12, §13 rows 38, 60): where the photo, the
+water class and the capture-shadow lift land, which way and how fast the ripples drift,
+where the crowns' colour lands with the crowns drawn, clipmap distance reach and border strips (`distance`), and alpine/outer ring seam & rock/lift shading (`surroundings`). It refuses where `xvfb-run` is
 missing unless `MATTINI_SKIP_RENDER=1`, which it prints.
 
 ## Stack
@@ -80,6 +80,7 @@ config/buildings.json the expected building chunks per area (from M2-04)
 config/sky.json     the sun's site (latitude, longitude, grid convergence), design's data (from 0.4.0)
 config/shadows.json  the flight's sun and the capture-shadow mask's expected values, design's data (its step from 0.5.0)
 config/surroundings.json the far terrain's heights and colour: spacing, margin, expected values, design's data (the steps from 0.6.0)
+config/alpine.json   the inner 16 x 12 km alpine ring heights, 2 m colour, and 42 x 43 km far shadow mask (from 0.7.0)
 config/photo.json, roofs.json, surfaces.json, trees.json  the M3 steps' expected values,
                      design's data (the steps from M3-04 to M3-07)
 pipeline/            Python data pipeline (offline, re-runnable); package `mattini`
@@ -88,8 +89,8 @@ game/                Godot project (project.godot)
 game/addons/         vendored plugins (Terrain3D, GUT) — committed, SPEC §Storage
 game/textures/       CC0 detail textures from Poly Haven, with LICENSE.txt (from M3-10)
 game/assets/generated/  pipeline output: terrain, buildings + manifest (photo, roofs,
-                     surfaces, trees from M3-13; shadows, sky, and the far terrain's `surroundings/`
-                     heights and colour from 0.6.0) — git-ignored, regenerated
+                     surfaces, trees from M3-13; shadows, sky, `surroundings/` from 0.6.0;
+                     `alpine/` + `photo/<area>_alpine.jpg` from 0.7.0) — git-ignored, regenerated
 build/               exports made by tools/export.sh — git-ignored (from M1-06)
 tests/shared/        fixtures read by both pipeline and game tests (the seam)
 tools/gate.sh        the standard gate

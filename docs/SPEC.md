@@ -789,7 +789,7 @@ minus `height_offset_m`, area box cut as quiet NaN), 2 m colour (`photo/<area>_a
 packed in `mattini-photo.pck`), and a 10 m far capture-shadow mask (`alpine/<area>_shadows.png`, 4200 × 4300
 over `config/surroundings.json`'s box at `config/shadows.json`'s flight sun, zeroed on `absent` cells);
 when `alpine` is loaded, `SurroundingsLoader` draws `"Alpine"` (10 × 8 chunks of 160 × 160 squares plus inner
-skirt) and cuts `alpine.lv95_box` out of outer `"Surroundings"`, shading both rings with `surroundings.gdshader`
+and outer skirts) and cuts `alpine.lv95_box` out of outer `"Surroundings"`, shading both rings with `surroundings.gdshader`
 (3× capture-shadow lift, `roughness = 0.95` Schlick-GGX, and triplanar CC0 `rock_face_03` on steep non-snow
 faces). `TerrainLoader` uses 10 clipmap LODs of size 64 (32.7 km reach) with `grid_rect` `2 * scale` border
 clamping in both terrain shaders; `SkyRig` sets 30 km 4-split blended directional shadows in an 8192 32-bit
