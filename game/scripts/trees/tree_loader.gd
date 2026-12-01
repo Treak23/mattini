@@ -25,7 +25,7 @@ const CELL_M := 250.0
 ## The turn has this many steps about the vertical.
 const YAW_STEPS := 4096
 ## A tuning value: beyond this many metres a tree is not drawn.
-const VISIBILITY_END_M := 3000.0
+const VISIBILITY_END_M := 15000.0
 ## The credits' note (brief M3-14 shows it under "Placeholders"): the conifer is generic.
 const TREES_NOTE := (
 	"Trees: one generic conifer shape, placed and sized from swissSURFACE3D;"

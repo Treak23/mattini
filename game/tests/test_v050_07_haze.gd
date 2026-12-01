@@ -46,9 +46,9 @@ const RIG_PATH := "res://scripts/sky/sky_rig.gd"
 const EPS := 0.0001
 ## The tolerance for a fog value that must stay 0: below the haze's own density scale.
 const NONE_EPS := 1e-9
-## The density's bounds, per metre: 1 - exp(-DENSITY_MIN * 2000) = 0.039 and
-## 1 - exp(-DENSITY_MAX * 2000) = 0.259 at 2 km.
-const DENSITY_MIN := 2e-5
+## The density's bounds, per metre: 1 - exp(-DENSITY_MIN * 2000) = 0.020 and
+## 1 - exp(-DENSITY_MAX * 2000) = 0.259 at 2 km (v0.7.0-02 lowered HAZE_DENSITY to 1.8e-5).
+const DENSITY_MIN := 1e-5
 const DENSITY_MAX := 1.5e-4
 ## The render checks that draw the main scene, and the line each holds before its first capture.
 const RENDER_CHECKS: Array[String] = [

@@ -42,13 +42,14 @@ const EXPOSURE_DAY := 0.70
 const EXPOSURE_NIGHT := 4.0
 ## The moon light's energy at full phase and height.
 const MOON_ENERGY := 0.03
-## The haze's density, per metre (exponential fog; brief v0.5.0-07): design data, from
-## -ln(1 - 0.10) / 2000 m, so that ground 2 km away is about 10 % the sky's colour. Measured in
-## software Forward+ (the pin author's probe: a black unshaded wall under white fog at aerial
-## perspective 0, linear tone map, MSAA off): the share fogged at 1000 m 0.0513, at 2000 m 0.0999,
-## at 4000 m 0.1912, against 1 - exp(-density * D) 0.0513, 0.1000, 0.1901. Nothing here measures
-## the fog's colour or any GPU's.
-const HAZE_DENSITY := 5.27e-5
+## The haze's density, per metre (exponential fog; brief v0.5.0-07, lowered in v0.7.0-02):
+## design data (~3.5 % fogged at 2 km, ~13.9 % at 8.3 km).
+const HAZE_DENSITY := 1.8e-5
+## Directional shadow cascade reach and split fractions shared by sun and moon (v0.7.0-02).
+const SHADOW_MAX_DISTANCE_M := 30000.0
+const SHADOW_SPLIT_1 := 0.01
+const SHADOW_SPLIT_2 := 0.04
+const SHADOW_SPLIT_3 := 0.20
 
 ## The star image's size: an equirectangular image in celestial coordinates.
 const STAR_WIDTH := 4096
@@ -68,18 +69,19 @@ var _north := Vector3.FORWARD
 
 
 ## Makes a rig for [param sun], [param moon] and [param environment]. [param frame]'s columns are
-## the scene's local east, north and up. Sets what never changes: the sun's shadows on, their
-## maximum distance 3000 m and [code]light_angular_distance[/code] 0 (sharp shadows: the sky draws
-## the sun's disk from its own uniform); the moon's shadows on, its sky mode light only (so the
-## sun stays the sky's LIGHT0) and its colour; the environment's background the sky, whose
-## material is a ShaderMaterial of the physical sky (property [member sky_material]) with
-## [constant GROUND_COLOUR] as its ground, ambient light from the sky with contribution 0.25 and
-## Filmic tonemapping, and the haze (brief v0.5.0-07): exponential fog of density
-## [constant HAZE_DENSITY], aerial perspective 1.0 (its colour is the sky's radiance in that
-## direction, so it follows the sun and goes dark at night), the sky itself not fogged
-## (fog_sky_affect 0.0); every other fog property keeps Godot's default (no height fog, no sun
-## scatter, no volumetric fog). Set once here; [method apply] touches no fog property.
-## With [param stars], an ImageTexture of it is the material's night_sky.
+## the scene's local east, north and up. Sets what never changes: the sun's shadows on with 4-split
+## blended cascades out to [constant SHADOW_MAX_DISTANCE_M] and [code]light_angular_distance[/code]
+## 0 (sharp shadows: the sky draws the sun's disk from its own uniform); the moon's shadows on with
+## the same 4-split blended cascades, its sky mode light only (so the sun stays the sky's LIGHT0)
+## and its colour; the environment's background the sky, whose material is a ShaderMaterial of the
+## physical sky (property [member sky_material]) with [constant GROUND_COLOUR] as its ground,
+## ambient light from the sky with contribution 0.25 and Filmic tonemapping, and the haze (brief
+## v0.5.0-07, calibrated in v0.7.0-02): exponential fog of density [constant HAZE_DENSITY], aerial
+## perspective 1.0 (its colour is the sky's radiance in that direction, so it follows the sun and
+## goes dark at night), the sky itself not fogged (fog_sky_affect 0.0); every other fog property
+## keeps Godot's default (no height fog, no sun scatter, no volumetric fog). Set once here;
+## [method apply] touches no fog property. With [param stars], an ImageTexture of it is the
+## material's night_sky.
 static func create(
 	sun: DirectionalLight3D,
 	moon: DirectionalLight3D,
@@ -97,10 +99,9 @@ static func create(
 	rig._north = frame.y.normalized()
 	rig.latitude_deg = latitude_deg
 
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 3000.0
+	_configure_shadows(sun)
 	sun.light_angular_distance = 0.0
-	moon.shadow_enabled = true
+	_configure_shadows(moon)
 	moon.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	moon.light_color = MOON_COLOUR
 
@@ -123,6 +124,17 @@ static func create(
 	environment.fog_aerial_perspective = 1.0
 	environment.fog_sky_affect = 0.0
 	return rig
+
+
+## Configures 4-split blended directional shadow cascades out to [constant SHADOW_MAX_DISTANCE_M].
+static func _configure_shadows(light: DirectionalLight3D) -> void:
+	light.shadow_enabled = true
+	light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	light.directional_shadow_max_distance = SHADOW_MAX_DISTANCE_M
+	light.directional_shadow_split_1 = SHADOW_SPLIT_1
+	light.directional_shadow_split_2 = SHADOW_SPLIT_2
+	light.directional_shadow_split_3 = SHADOW_SPLIT_3
+	light.directional_shadow_blend_splits = true
 
 
 ## The star image (brief v0.4.0-06; M4-05 decision 8) of the table at [param path] (lines

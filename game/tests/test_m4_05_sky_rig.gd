@@ -12,10 +12,11 @@ extends GutTest
 ## measures each elevation against the frame's up, never the scene's y.
 ## - Sun: energy smoothstep(-1, 10, elevation): 1.0 at 10 degrees and above, 0 at -1; hidden
 ##   below -1; colour white at 10 and above, mixed linearly to (1.0, 0.72, 0.50) at 0 and kept
-##   below; shadows on, max distance 3000 m. The light shines along its -z, from the sun.
-## - Moon (a second DirectionalLight3D, sky mode light only, shadows on): energy 0.03 times the
-##   illuminated fraction times smoothstep(0, 5, elevation); colour (0.80, 0.85, 1.0); hidden
-##   below 0.
+##   below; shadows on, max distance 30000 m, 4-split cascade (0.01, 0.04, 0.20, blend splits on).
+##   The light shines along its -z, from the sun.
+## - Moon (a second DirectionalLight3D, sky mode light only, shadows on, same 4-split cascade):
+##   energy 0.03 times the illuminated fraction times smoothstep(0, 5, elevation); colour
+##   (0.80, 0.85, 1.0); hidden below 0.
 ## - Exposure 0.70 at a sun elevation of 10 degrees and above, 4.0 at -12 and below,
 ##   interpolated in log space against the elevation (at -1 degrees: sqrt(0.70 * 4.0) = 1.6733;
 ##   linear would be 2.35). 0.70, not m4-design §6's 0.54: design's rehearsal measured flat
@@ -244,8 +245,19 @@ func test_the_lights_point_from_the_sun_and_the_moon() -> void:
 	assert_almost_eq(sun_z.distance_to(to_sun), 0.0, EPS, "the sun shines from the sun (+z)")
 	assert_almost_eq(moon_z.distance_to(to_moon), 0.0, EPS, "the moon shines from the moon")
 	assert_true(_sun.shadow_enabled, "the sun casts shadows")
-	assert_almost_eq(_sun.directional_shadow_max_distance, 3000.0, EPS, "3000 m, as M3")
+	assert_almost_eq(_sun.directional_shadow_max_distance, 30000.0, EPS, "30 km far shadows")
+	assert_eq(_sun.directional_shadow_mode, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
+	assert_almost_eq(_sun.directional_shadow_split_1, 0.01, EPS)
+	assert_almost_eq(_sun.directional_shadow_split_2, 0.04, EPS)
+	assert_almost_eq(_sun.directional_shadow_split_3, 0.20, EPS)
+	assert_true(_sun.directional_shadow_blend_splits)
 	assert_true(_moon.shadow_enabled, "the moon casts shadows")
+	assert_almost_eq(_moon.directional_shadow_max_distance, 30000.0, EPS, "30 km moon shadows")
+	assert_eq(_moon.directional_shadow_mode, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
+	assert_almost_eq(_moon.directional_shadow_split_1, 0.01, EPS)
+	assert_almost_eq(_moon.directional_shadow_split_2, 0.04, EPS)
+	assert_almost_eq(_moon.directional_shadow_split_3, 0.20, EPS)
+	assert_true(_moon.directional_shadow_blend_splits)
 	assert_eq(_moon.sky_mode, DirectionalLight3D.SKY_MODE_LIGHT_ONLY, "the moon lights only")
 	assert_eq(_moon.light_color, Color(0.80, 0.85, 1.0), "the moon's colour")
 

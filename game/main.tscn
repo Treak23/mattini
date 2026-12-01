@@ -30,13 +30,24 @@ script = ExtResource("2_camera")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 shadow_enabled = true
-directional_shadow_max_distance = 3000.0
+directional_shadow_mode = 2
+directional_shadow_split_1 = 0.01
+directional_shadow_split_2 = 0.04
+directional_shadow_split_3 = 0.2
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 30000.0
 
 [node name="Moon" type="DirectionalLight3D" parent="."]
 visible = false
 light_color = Color(0.8, 0.85, 1, 1)
 light_energy = 0.0
 shadow_enabled = true
+directional_shadow_mode = 2
+directional_shadow_split_1 = 0.01
+directional_shadow_split_2 = 0.04
+directional_shadow_split_3 = 0.2
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 30000.0
 sky_mode = 1
 
 [node name="Environment" type="WorldEnvironment" parent="."]
