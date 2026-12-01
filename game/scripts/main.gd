@@ -1,19 +1,20 @@
 extends Node3D
 ## The main scene (docs/SPEC.md §10, M1's to M3's game; briefs M1-05, M2-05, M3-14, v0.3.1-05,
-## v0.6.0-09).
+## v0.6.0-09, v0.7.0-07).
 ## Reads the manifest at manifest_path and builds, in this order, its terrain (TerrainLoader,
 ## node "Terrain", the aerial photo on it with the surfaces drawn on the photo), its trees
 ## (TreeLoader, "Trees"), its buildings (BuildingLoader, "Buildings", each roof in its
-## measured colour) and the far terrain around the area (SurroundingsLoader, "Surroundings",
-## brief v0.6.0-09), beside each other, under a sun, a moon and a sky that follow the game's clock
-## (the sky rig, below). It starts the
+## measured colour), the far terrain around the area (SurroundingsLoader, "Surroundings",
+## cutting the alpine box and shaded with the far shaders when alpine is loaded, brief v0.7.0-07)
+## and the 10 m alpine ring (SurroundingsLoader.create_alpine, "Alpine"), beside each other, under
+## a sun, a moon and a sky that follow the game's clock (the sky rig, below). It starts the
 ## free-fly camera START_ABOVE_M above the ground at the grid's centre, facing
 ## START_BEARING_DEG, pitched START_PITCH_DOWN_DEG down. The pause action opens UI/PauseMenu:
 ## the version (shown nowhere else, owner 2026-09-25), the controls, the credits, Resume and
 ## Quit. While it is open the frame rate is capped at PAUSED_MAX_FPS (15); closing it, or the
 ## scene leaving the tree, gives back the project's cap (application/run/max_fps). A missing,
 ## refused or stale manifest or block (the terrain, buildings, photo, surfaces, trees, roofs, the
-## capture mask, the far terrain or the sky)
+## capture mask, the far terrain, the alpine terrain or the sky)
 ## opens UI/ErrorPanel: its first line names what cannot be shown, then each refusal with the
 ## commands that fix it, or in an exported build the release folder (Hard Rule 2). In an
 ## exported build (ReleaseBuild.is_exported()) the data packs missing beside the executable
@@ -27,6 +28,8 @@ extends Node3D
 ## TerrainLoader.create's fifth argument, brief v0.5.0-05; without a photo or a terrain it is
 ## still read, so its refusal is its own entry), without the far terrain no "Surroundings" (it is
 ## read after the mask, whatever else was read or refused, so its refusal is its own entry
+## too), without the alpine terrain no "Alpine" and "Surroundings" keeps StandardMaterial3D (it is
+## read after the far terrain, whatever else was read or refused, so its refusal is its own entry
 ## too); the terrain
 ## without its buildings, and the buildings without their terrain, the camera then starting
 ## START_ABOVE_M above the highest of their vertices, over the centre of their bounds, with
@@ -34,28 +37,30 @@ extends Node3D
 ## colours are not read: one cause, one entry. With nothing, the camera starts at the scene's
 ## origin. It flies either way. Each refusal is logged once, by the reader that refuses it
 ## (WorldConfig, TerrainGrid, BuildingChunks, PhotoGrid, SurfaceGrid, TreeChunks,
-## BuildingRoofs, CaptureShadowGrid, SurroundingsGrid, SkySite); the panel shows what they logged.
-## Every direction
+## BuildingRoofs, CaptureShadowGrid, SurroundingsGrid, AlpineGrid, SkySite); the panel shows what
+## they logged. Every direction
 ## (the start view, the sun and the moon) is measured through WorldConfig, never assumed, and the
-## buildings, the trees and the far terrain stand
+## buildings, the trees, the far terrain and the alpine ring stand
 ## where the pipeline placed them for the world config the manifest pins (Hard Rule 4): the
-## Buildings, Trees and Surroundings nodes and their meshes sit at the scene's origin, unturned and
-## unscaled (test_scene_placement.gd, test_v060_09_far_terrain.gd); nothing here sets their
+## Buildings, Trees, Surroundings and Alpine nodes and their meshes sit at the scene's origin,
+## unturned and unscaled (test_scene_placement.gd, test_v060_09_far_terrain.gd,
+## test_v070_07_alpine_in_scene.gd); nothing here sets their
 ## transform. From anywhere in the area box the camera's far plane (FreeFlyCamera, 40 km) reaches
 ## every corner of the far terrain (test_v060_09_far_terrain.gd computes it); from outside the
 ## box it may not (the village's far window is 42 km by 43 km). The camera's floor
-## (_ground_height, brief v0.6.0-12) is the near terrain's inside the area box and the far
-## terrain's outside it (SurroundingsGrid.height_at, the surface the far mesh draws): the camera
-## is kept FreeFlyCamera.clearance_m above it, lifted at the step where the two meet and never
-## lowered, and flies freely where neither has ground (the far terrain is read whatever else is
-## refused, so with the terrain refused the far floor still holds).
+## (_ground_height, briefs v0.6.0-12, v0.7.0-07) is the near terrain's inside the area box, then
+## the alpine ring's (AlpineGrid.height_at), then the far terrain's (SurroundingsGrid.height_at,
+## the surface the far mesh draws): the camera
+## is kept FreeFlyCamera.clearance_m above it, lifted at the step where two rings meet and never
+## lowered, and flies freely where none has ground (both rings are read whatever else is
+## refused, so with the terrain refused their floors still hold).
 ## Once everything is built, one startup line per block
 ## its reader accepted is printed, in the order terrain, buildings, photo, surfaces, trees,
-## roofs, shadows, surroundings (tools/export.sh checks them in an exported build).
+## roofs, shadows, surroundings, alpine (tools/export.sh checks them in an exported build).
 ## The pause screen's credits name every placeholder: the walls', the trees' and the streams'
-## notes always and, when the far terrain was read and any pixel of its colour was filled where
-## SWISSIMAGE has no image, one more note with the share of those pixels (FAR_COLOUR_NOTE, from
-## the block's filled_fraction: test_v060_09_gaps.gd).
+## notes always and, when the far terrain or alpine ring was read and any pixel of its colour was
+## filled where SWISSIMAGE has no image, one more note each with the share of those pixels
+## (FAR_COLOUR_NOTE and ALPINE_COLOUR_NOTE, from each block's filled_fraction).
 ##
 ## The sky (brief v0.4.0-08, from M4-10): the clock, time_unix, starts at SkyClock.START_UNIX (the
 ## photo's moment) and runs at 1x (SPEEDS), standing still while the pause screen is
@@ -123,6 +128,7 @@ const SHADOWS_FIX := [RUN + "download surface", RUN + "shadows"]
 const SURROUNDINGS_FIX := [
 	RUN + "download regio", RUN + "download farphoto", RUN + "surroundings", RUN + "farcolour"
 ]
+const ALPINE_FIX := [RUN + "download regio", RUN + "download farphoto", RUN + "alpine"]
 const SKY_FIX := [RUN + "sky"]
 ## What the error panel's first line names when it cannot be shown.
 const TERRAIN_WHAT := "the terrain"
@@ -133,6 +139,7 @@ const TREES_WHAT := "the trees"
 const ROOFS_WHAT := "the roof colours"
 const SHADOWS_WHAT := "the photo's softened shadows"
 const SURROUNDINGS_WHAT := "the far terrain"
+const ALPINE_WHAT := "the alpine terrain"
 const SKY_WHAT := "the sun's and the moon's course"
 ## The dataset name the far colour is credited under: SWISSIMAGE's, the photo's (design §2), never
 ## the dataset's key in config/datasets.json (swissimage_far). With the photo's edition and
@@ -148,6 +155,11 @@ const FAR_COLOUR_CREDIT := "swissimage"
 const FAR_COLOUR_NOTE := (
 	"Far colour: %s of its pixels are a placeholder, not SWISSIMAGE data: where swisstopo has no %s"
 	+ " image they are filled with the mean colour of the %s pixels at the same 100 m of altitude."
+)
+const ALPINE_COLOUR_NOTE := (
+	"Alpine colour: %s of its pixels are a placeholder, not SWISSIMAGE data: where swisstopo"
+	+ " has no %s image they are filled with the mean colour of the %s pixels at the same"
+	+ " 100 m of altitude."
 )
 ## In an exported build a player has no pipeline: every fix is the release folder.
 const EXPORTED_FIX := (
@@ -253,14 +265,20 @@ var _north := Vector3.ZERO
 var _up := Vector3.ZERO
 var _terrain: Terrain3D
 ## The far terrain's grid as read (null when it was refused or absent): the camera's floor outside
-## the area box is its height_at (_ground_height).
+## the alpine ring is its height_at (_ground_height).
 var _far: SurroundingsGrid
+## The alpine ring's grid as read (null when it was refused or absent): the camera's floor between
+## the near terrain and the far terrain is its height_at (_ground_height).
+var _alpine: AlpineGrid
 ## The messages of the data packs an exported build is missing, asked before the manifest is
 ## read; empty outside an exported build.
 var _missing_packs := PackedStringArray()
 ## The credits' note on the far colour's filled pixels (FAR_COLOUR_NOTE); empty until the far
 ## terrain was read, and when none of its pixels was filled.
 var _far_colour_note := ""
+## The credits' note on the alpine colour's filled pixels (ALPINE_COLOUR_NOTE); empty until the
+## alpine ring was read, and when none of its pixels was filled.
+var _alpine_note := ""
 ## The sun's place and the rig that lights the scene; null until made.
 var _site: SkySite
 var _rig: SkyRig
@@ -380,18 +398,20 @@ static func _project_max_fps() -> int:
 
 
 ## In an exported build it first asks which data packs are missing. Reads the manifest and every
-## block, then builds the terrain, the trees, the buildings and the far terrain, and prints one
-## startup line per block read. A refused manifest shows nothing; a refused block leaves the
-## others shown (see the file's comment). Every refusal, and in an exported build every missing
-## data pack, opens the error panel. Returns the credits' line of each dataset loaded, one per
-## distinct line, sorted. It starts with the missing packs, the far colour's note and the far grid
-## emptied, so a manifest refused here leaves none of an earlier call's (it runs once, from
-## _ready; test_v060_12_gaps.gd calls it again on a refused manifest to pin the three resets, and
+## block, then builds the terrain, the trees, the buildings, the far terrain and the alpine ring,
+## and prints one startup line per block read. A refused manifest shows nothing; a refused block
+## leaves the others shown (see the file's comment). Every refusal, and in an exported build every
+## missing data pack, opens the error panel. Returns the credits' line of each dataset loaded, one
+## per distinct line, sorted. It starts with the missing packs, the placeholder colour notes and the
+## ring grids emptied, so a manifest refused here leaves none of an earlier call's (it runs once,
+## from _ready; test_v060_12_gaps.gd calls it again on a refused manifest to pin the resets, and
 ## does not claim a second good read is safe: the nodes it adds are not removed).
 func _load_world() -> PackedStringArray:
 	_missing_packs = PackedStringArray()
 	_far_colour_note = ""
+	_alpine_note = ""
 	_far = null
+	_alpine = null
 	if ReleaseBuild.is_exported():
 		_missing_packs = DATA_PACKS.missing_pack_errors(OS.get_executable_path().get_base_dir())
 	var read_world := _caught(WorldConfig.from_manifest.bind(manifest_path))
@@ -406,6 +426,7 @@ func _load_world() -> PackedStringArray:
 			ROOFS_WHAT,
 			SHADOWS_WHAT,
 			SURROUNDINGS_WHAT,
+			ALPINE_WHAT,
 			SKY_WHAT
 		]
 		_show_error([[_names(every), read_world[1], MANIFEST_FIX]])
@@ -452,6 +473,12 @@ func _load_world() -> PackedStringArray:
 	_far = far
 	if far == null:
 		refusals.append([SURROUNDINGS_WHAT, read_far[1], SURROUNDINGS_FIX])
+	# The alpine ring is read whatever else was read or refused: its refusal is its own entry.
+	var read_alpine := _caught(AlpineGrid.from_manifest.bind(manifest_path, world))
+	var alpine: AlpineGrid = read_alpine[0]
+	_alpine = alpine
+	if alpine == null:
+		refusals.append([ALPINE_WHAT, read_alpine[1], ALPINE_FIX])
 	var read_sky := _caught(SkySite.from_manifest.bind(manifest_path, world))
 	_site = read_sky[0]
 	if _site == null:
@@ -468,12 +495,17 @@ func _load_world() -> PackedStringArray:
 		if grid == null:
 			_start_view_over(node)
 	if far != null:
-		_show_surroundings(far)
-		_far_colour_note = _far_note(far)
-	_print_startup_lines(grid, buildings, photo, surfaces, trees, roofs, shadows, far)
+		_show_surroundings(far, alpine)
+		_far_colour_note = _colour_note(FAR_COLOUR_NOTE, far.filled_fraction, far.colour_edition)
+	if alpine != null:
+		_show_alpine(alpine)
+		_alpine_note = _colour_note(
+			ALPINE_COLOUR_NOTE, alpine.filled_fraction, alpine.colour_edition
+		)
+	_print_startup_lines(grid, buildings, photo, surfaces, trees, roofs, shadows, far, alpine)
 	if not refusals.is_empty() or not _missing_packs.is_empty():
 		_show_error(refusals)
-	return _credited(grid, buildings, photo, surfaces, trees, roofs, shadows, far)
+	return _credited(grid, buildings, photo, surfaces, trees, roofs, shadows, far, alpine)
 
 
 ## Calls [param read] while an ErrorCatcher listens; returns [its result, the errors logged
@@ -514,32 +546,43 @@ func _show_buildings(chunks: BuildingChunks, roofs: BuildingRoofs) -> Node3D:
 	return node
 
 
-## Builds the far terrain around the area, on this thread. The node "Surroundings" stays at the
-## scene's origin, unturned and unscaled: the loader places every vertex through the WorldConfig
-## (the grid's x_min and z_min), so nothing here sets a transform or subtracts an origin (Hard
-## Rule 4). The camera's start does not depend on it, its floor does: the far terrain is ground
-## to the camera wherever it is drawn, whether or not a terrain was built (_ground_height).
-func _show_surroundings(far: SurroundingsGrid) -> void:
-	move_child(SurroundingsLoader.create(far, self), _ui.get_index())
+## Builds the far terrain around the area, on this thread, cutting the alpine box and using the
+## far shaders when [param alpine] is loaded. The node "Surroundings" stays at the scene's
+## origin, unturned and unscaled: the loader places every vertex through the WorldConfig (the
+## grid's x_min and z_min), so nothing here sets a transform or subtracts an origin (Hard Rule 4).
+## The camera's start does not depend on it, its floor does: the far terrain is ground to the
+## camera wherever it is drawn, whether or not a terrain was built (_ground_height).
+func _show_surroundings(far: SurroundingsGrid, alpine: AlpineGrid) -> void:
+	move_child(SurroundingsLoader.create(far, self, alpine), _ui.get_index())
 	_camera.height_at = _ground_height
 
 
-## The credits' note on the far colour's placeholder pixels (FAR_COLOUR_NOTE), naming their share
-## of the colour whole ("about 32 %", "less than 1 %" below one percent) and the colour's edition,
-## or an empty string when no pixel was filled: then nothing in the far colour is a placeholder.
-static func _far_note(far: SurroundingsGrid) -> String:
-	if far.filled_fraction <= 0.0:
+## Builds the 10 m alpine ring around the area, on this thread. The node "Alpine" stays at the
+## scene's origin, unturned and unscaled.
+func _show_alpine(alpine: AlpineGrid) -> void:
+	move_child(SurroundingsLoader.create_alpine(alpine, self), _ui.get_index())
+	_camera.height_at = _ground_height
+
+
+## The credits' note on a ring colour's placeholder pixels ([param template], FAR_COLOUR_NOTE or
+## ALPINE_COLOUR_NOTE), naming their share of the colour whole ("about 32 %", "less than 1 %"
+## below one percent) and the colour's edition, or an empty string when no pixel was filled.
+static func _colour_note(
+	template: String, filled_fraction: float, colour_edition: String
+) -> String:
+	if filled_fraction <= 0.0:
 		return ""
-	var percent := far.filled_fraction * 100.0
+	var percent := filled_fraction * 100.0
 	var share := "less than 1 %" if percent < 1.0 else "about %d %%" % roundi(percent)
-	return FAR_COLOUR_NOTE % [share, far.colour_edition, far.colour_edition]
+	return template % [share, colour_edition, colour_edition]
 
 
 ## Prints one startup line per block that was read, together, in the order terrain,
-## buildings, photo, surfaces, trees, roofs, shadows, surroundings: an exported build is checked by
-## them, headless (tools/export.sh step 6; briefs M1-06, M2-05, M3-14). The numbers are written as
-## _number writes them. The far terrain's line gives its heights' grid and its colour's:
-## "surroundings village loaded, 841 x 861 vertices at 50 m, colour 4200 x 4300 at 10 m".
+## buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine: an exported build is
+## checked by them, headless (tools/export.sh step 6; briefs M1-06, M2-05, M3-14, v0.7.0-07).
+## The numbers are written as _number writes them. Each ring's line gives its heights' grid and
+## its colour's: e.g. "surroundings village loaded, 841 x 861 vertices at 50 m, colour 4200 x 4300
+## at 10 m".
 func _print_startup_lines(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
@@ -548,7 +591,8 @@ func _print_startup_lines(
 	trees: TreeChunks,
 	roofs: BuildingRoofs,
 	shadows: CaptureShadowGrid,
-	far: SurroundingsGrid
+	far: SurroundingsGrid,
+	alpine: AlpineGrid
 ) -> void:
 	var v := _version()
 	if grid != null:
@@ -587,21 +631,22 @@ func _print_startup_lines(
 	if shadows != null:
 		var text := "mattini %s: shadows %s loaded, %d x %d cells at %s m"
 		print(text % [v, shadows.area, shadows.columns, shadows.rows, _number(shadows.cell_m)])
-	if far != null:
-		var text := (
-			"mattini %s: surroundings %s loaded, %d x %d vertices at %s m,"
-			+ " colour %d x %d at %s m"
-		)
-		var heights := [far.area, far.columns, far.rows, _number(far.spacing_m)]
-		var colour := [far.colour_columns, far.colour_rows, _number(far.colour_cell_m)]
-		print(text % ([v] + heights + colour))
+	for entry: Array in [["surroundings", far], ["alpine", alpine]]:
+		var ring: Variant = entry[1]
+		if ring != null:
+			var text := (
+				"mattini %s: %s %s loaded, %d x %d vertices at %s m," + " colour %d x %d at %s m"
+			)
+			var heights := [ring.area, ring.columns, ring.rows, _number(ring.spacing_m)]
+			var colour := [ring.colour_columns, ring.colour_rows, _number(ring.colour_cell_m)]
+			print(text % ([v, entry[0]] + heights + colour))
 
 
 ## The credits' line of each dataset a block that was read comes from, once each, sorted:
 ## the photo and the roof colours share one, and the capture mask's is the trees' when their
-## attribution agrees. The far terrain adds its heights' line, its source attribution whole, and
-## its colour's under the photo's dataset name (FAR_COLOUR_CREDIT): with the photo's edition and
-## attribution that is the photo's line, listed once.
+## attribution agrees. Each ring (far terrain, alpine) adds its heights' line, its source
+## attribution whole, and its colour's under the photo's dataset name (FAR_COLOUR_CREDIT): with
+## the photo's edition and attribution that is the photo's line, listed once.
 func _credited(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
@@ -610,7 +655,8 @@ func _credited(
 	trees: TreeChunks,
 	roofs: BuildingRoofs,
 	shadows: CaptureShadowGrid,
-	far: SurroundingsGrid
+	far: SurroundingsGrid,
+	alpine: AlpineGrid
 ) -> PackedStringArray:
 	var lines := {}
 	if grid != null:
@@ -626,10 +672,13 @@ func _credited(
 		if editions.size() > 1 and editions[editions.size() - 1] != edition:
 			edition += "-" + editions[editions.size() - 1]
 		lines[_dataset_line(shadows.dataset, edition, shadows.attribution)] = true
-	if far != null:
-		lines[_dataset_line(far.dataset, far.edition, far.attribution)] = true
-		var colour := _dataset_line(FAR_COLOUR_CREDIT, far.colour_edition, far.colour_attribution)
-		lines[colour] = true
+	for ring: Variant in [far, alpine]:
+		if ring != null:
+			lines[_dataset_line(ring.dataset, ring.edition, ring.attribution)] = true
+			var colour := _dataset_line(
+				FAR_COLOUR_CREDIT, ring.colour_edition, ring.colour_attribution
+			)
+			lines[colour] = true
 	var sorted := PackedStringArray(lines.keys())
 	sorted.sort()
 	return sorted
@@ -646,17 +695,19 @@ static func _dataset_line(dataset: Variant, edition: Variant, attribution: Strin
 
 ## The local height of the ground under (x, z) the camera rests on, or NaN where there is none: the
 ## near terrain's where that has a finite height (inside the area box; Terrain3D's is NaN outside
-## its grid, which is holes), else the far terrain's, the surface the far mesh draws
-## (SurroundingsGrid.height_at, NaN in the cut and outside the far box), else NaN: the camera then
-## flies freely. Either may be missing (null): the terrain refused, the far terrain refused or
-## absent. At the area box's edge the floor passes from the near terrain's to the far one's, which
-## may stand metres higher or lower; the camera is lifted there and never lowered (FreeFlyCamera
-## only raises), brief v0.6.0-12 decision 3.
+## its grid, which is holes), else the alpine ring's (AlpineGrid.height_at), else the far terrain's
+## (SurroundingsGrid.height_at), else NaN: the camera then flies freely. Any may be missing (null).
+## At a ring edge the camera is lifted and never lowered (FreeFlyCamera only raises), brief
+## v0.6.0-12 decision 3 and v0.7.0-07.
 func _ground_height(x: float, z: float) -> float:
 	if _terrain != null:
 		var near := _terrain.data.get_height(Vector3(x, 0.0, z))
 		if is_finite(near):
 			return near
+	if _alpine != null:
+		var alpine := _alpine.height_at(x, z)
+		if is_finite(alpine):
+			return alpine
 	if _far != null:
 		return _far.height_at(x, z)
 	return NAN
@@ -890,7 +941,7 @@ func _key_name(event: InputEventKey) -> String:
 ## The credits: under "Data" one line per dataset loaded ([param datasets], sorted, each
 ## once), then "Textures" with the CC0 textures' note whole, then "Placeholders" (the walls,
 ## the trees and the streams: they describe the build, so they are always listed; then, when the
-## far terrain was read and some of its colour was filled, the far colour's note, _far_note), then
+## far terrain or alpine ring was read and some of its colour was filled, its colour note), then
 ## "Sky" (the sun's and the moon's formulas, and the Hipparcos credit only when [param stars] is
 ## true: the stars were drawn, so the table res://sky/stars.csv exists), then the software's
 ## licences.
@@ -906,6 +957,8 @@ func _credits_text(datasets: PackedStringArray, stars: bool) -> String:
 	)
 	if not _far_colour_note.is_empty():
 		lines.append(_far_colour_note)
+	if not _alpine_note.is_empty():
+		lines.append(_alpine_note)
 	lines.append_array(["", "Sky", SUN_NOTE, MOON_NOTE])
 	if stars:
 		lines.append(STARS_NOTE)

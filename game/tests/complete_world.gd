@@ -57,6 +57,7 @@ const SURFACES_FIXTURE := "tests/shared/surfaces_fixture/generated/manifest.json
 const TREES_FIXTURE := "tests/shared/trees_fixture/generated/manifest.json"
 const SHADOWS_FIXTURE := "tests/shared/shadows_fixture/generated/shadows/fixture.json"
 const SURROUNDINGS_FIXTURE := "tests/shared/surroundings_fixture/generated/manifest.json"
+const ALPINE_FIXTURE := "tests/shared/alpine_fixture/generated/manifest.json"
 const TILE := "2601-1199"
 const CHUNK_FILE := "buildings/2601-1199.bin"
 ## The box's floor, local: at the fixture terrain's centre, 603 m (LN02 1603 m). The
@@ -91,6 +92,13 @@ const SURROUNDINGS_BOX := {
 ## inner vertices are the fixture's six NaN (columns 2 and 3, rows 2 to 4 of SURROUNDINGS_BOX).
 const SURROUNDINGS_CUT := {
 	"e_max": 2605500.0, "e_min": 2596500.0, "n_max": 1206000.0, "n_min": 1194000.0
+}
+## The alpine ring in LV95: the shared fixture's 3 km x 2 km (31 x 21 at 100 m), inside
+## SURROUNDINGS_CUT, with its 1 km x 1 km cut wrapping the terrain's area box.
+const ALPINE_BOX := {"e_max": 2602500.0, "e_min": 2599500.0, "n_max": 1200500.0, "n_min": 1198500.0}
+const ALPINE_CUT := {"e_max": 2601500.0, "e_min": 2600500.0, "n_max": 1200500.0, "n_min": 1199500.0}
+const ALPINE_SHADOWS_BOX := {
+	"e_max": 2602500.0, "e_min": 2599500.0, "n_max": 1201500.0, "n_min": 1198500.0
 }
 ## The trees, test data: [column, row, height_m, crown_radius_m] of the terrain grid's pixel
 ## (the cell between vertices column and column + 1, row and row + 1) each one stands on. No
@@ -128,7 +136,16 @@ static func terrain_fixture_path() -> String:
 ## capture shadows' mask and the far terrain, with [param change] (a Callable taking the manifest
 ## Dictionary) applied last. Returns the manifest's path.
 static func write(dir: String, change := Callable(), heights := PackedByteArray()) -> String:
-	for folder in ["terrain", "buildings", "photo", "surfaces", "trees", "shadows", "surroundings"]:
+	for folder in [
+		"terrain",
+		"buildings",
+		"photo",
+		"surfaces",
+		"trees",
+		"shadows",
+		"surroundings",
+		"alpine",
+	]:
 		DirAccess.make_dir_recursive_absolute(dir.path_join(folder))
 	var source := terrain_fixture_path()
 	var manifest := _parse(source)
@@ -170,6 +187,7 @@ static func write(dir: String, change := Callable(), heights := PackedByteArray(
 	manifest["surfaces"] = _moved(SURFACES_FIXTURE, "surfaces", dir, SURFACES_BOX, world_sha256)
 	manifest["shadows"] = _moved_description(SHADOWS_FIXTURE, dir, SHADOWS_BOX, world_sha256)
 	manifest["surroundings"] = _surroundings(dir, manifest, world_sha256)
+	manifest["alpine"] = _alpine(dir, world_sha256)
 	manifest["trees"] = _trees(dir, manifest, WorldConfig.from_manifest(source), heights)
 	manifest["roofs"] = {
 		"area": "fixture",
@@ -257,6 +275,23 @@ static func _surroundings(dir: String, _manifest: Dictionary, world_sha256: Stri
 		)
 	block["lv95_box"] = SURROUNDINGS_BOX.duplicate()
 	block["cut_box"] = SURROUNDINGS_CUT.duplicate()
+	block["world_sha256"] = world_sha256
+	return block
+
+
+## The shared alpine fixture's block, its heights, colour JPEG and far shadow PNG copied into
+## [param dir], moved into SURROUNDINGS_CUT around this world's area.
+static func _alpine(dir: String, world_sha256: String) -> Dictionary:
+	var source := repo_file(ALPINE_FIXTURE)
+	var block: Dictionary = _parse(source)["alpine"]
+	for key in ["file", "colour_file", "shadows_file"]:
+		var file: String = block[key]
+		_store(
+			dir.path_join(file), FileAccess.get_file_as_bytes(source.get_base_dir().path_join(file))
+		)
+	block["lv95_box"] = ALPINE_BOX.duplicate()
+	block["cut_box"] = ALPINE_CUT.duplicate()
+	block["shadows_box"] = ALPINE_SHADOWS_BOX.duplicate()
 	block["world_sha256"] = world_sha256
 	return block
 

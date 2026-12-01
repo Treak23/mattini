@@ -66,6 +66,7 @@ const ABSENT_BLOCKS := [
 	"BuildingRoofs: ",
 	"CaptureShadowGrid: ",
 	"SurroundingsGrid: ",
+	"AlpineGrid: ",
 	"SkySite: ",
 ]
 

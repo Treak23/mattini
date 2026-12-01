@@ -274,6 +274,13 @@ func test_the_startup_lines_name_every_block_in_order() -> void:
 			)
 			% version
 		),
+		(
+			(
+				"mattini %s: alpine fixture loaded, 31 x 21 vertices at 100 m, colour 150 x 100 at"
+				+ " 20 m"
+			)
+			% version
+		),
 	]
 	assert_gt(count, trees.size(), "the fixture's tree count differs from its chunk count")
 	# The same world with the box's roof uncoloured: "0 of 1".
@@ -296,7 +303,7 @@ func test_the_startup_lines_name_every_block_in_order() -> void:
 	for line in complete_lines:
 		if line.begins_with("mattini %s: " % version):
 			startup.append(line)
-	assert_eq(startup, PackedStringArray(expected), "the eight lines, exactly, in this order")
+	assert_eq(startup, PackedStringArray(expected), "the nine lines, exactly, in this order")
 	var roofs_line := "mattini %s: roofs fixture loaded, 0 of 1 buildings coloured" % version
 	assert_has(plain_lines, roofs_line, "a building without a colour is not counted")
 
@@ -417,6 +424,7 @@ func test_the_far_terrain_is_credited_its_heights_whole_and_its_colour_as_the_ph
 	# The colour with the photo's edition and attribution: the photo's line, listed once.
 	var photo_s := func(m: Dictionary) -> void:
 		m["surroundings"]["colour_source"]["attribution"] = "© swisstopo"
+		m["alpine"]["colour_source"]["attribution"] = "© swisstopo"
 	_cases += 1
 	path = CompleteWorld.write(SCRATCH_DIR.path_join("case_%d" % _cases), photo_s)
 	credits = _main_with(path).get_node("UI/PauseMenu/Credits").text
@@ -427,6 +435,7 @@ func test_the_far_terrain_is_credited_its_heights_whole_and_its_colour_as_the_ph
 	var older := func(m: Dictionary) -> void:
 		m["surroundings"]["colour_source"]["attribution"] = "© swisstopo"
 		m["surroundings"]["colour_source"]["edition"] = "2020"
+		m["alpine"]["colour_source"]["attribution"] = "© swisstopo"
 	_cases += 1
 	path = CompleteWorld.write(SCRATCH_DIR.path_join("case_%d" % _cases), older)
 	credits = _main_with(path).get_node("UI/PauseMenu/Credits").text

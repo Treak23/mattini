@@ -98,7 +98,12 @@ def test_the_export_ships_nine_blocks_in_the_startup_lines_order():
 def test_each_block_s_commands_are_the_game_s():
     fixes = _fixes()
     blocks = dict(_blocks())
-    assert set(blocks) == set(fixes) - {"manifest"}, (sorted(blocks), sorted(fixes))
+    # v0.7.0-07 adds ALPINE_FIX to main.gd; v0.7.0-08 adds alpine to tools/export.sh BLOCKS.
+    assert fixes.get("alpine") == ["download regio", "download farphoto", "alpine"]
+    assert set(blocks) == set(fixes) - {"manifest", "alpine"}, (
+        sorted(blocks),
+        sorted(fixes),
+    )
     for block, commands in blocks.items():
         assert commands == fixes[block], (block, commands, fixes[block])
     assert blocks["surroundings"] == [

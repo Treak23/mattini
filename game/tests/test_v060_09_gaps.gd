@@ -125,11 +125,15 @@ func _far_nodes(main: Node) -> Array[Node]:
 			var instance := part as MeshInstance3D
 			if instance == null:
 				continue
-			var material := instance.get_active_material(0) as StandardMaterial3D
-			if material != null and material.albedo_texture != null:
-				if material.albedo_texture.get_size() == Vector2(FAR_COLOUR_SIZE):
-					found.append(child)
-					break
+			var material := instance.get_active_material(0)
+			var tex: Texture2D = null
+			if material is ShaderMaterial:
+				tex = (material as ShaderMaterial).get_shader_parameter("albedo_texture")
+			elif material is StandardMaterial3D:
+				tex = (material as StandardMaterial3D).albedo_texture
+			if tex != null and tex.get_size() == Vector2(FAR_COLOUR_SIZE):
+				found.append(child)
+				break
 	return found
 
 
@@ -162,6 +166,17 @@ func _note(share: String, edition: String) -> String:
 	)
 
 
+func _alpine_note(share: String, edition: String) -> String:
+	return (
+		(
+			"Alpine colour: %s of its pixels are a placeholder, not SWISSIMAGE data: where swisstopo"
+			+ " has no %s image they are filled with the mean colour of the %s pixels at the same"
+			+ " 100 m of altitude."
+		)
+		% [share, edition, edition]
+	)
+
+
 func _startup_line() -> String:
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	return (
@@ -185,9 +200,11 @@ func _refusing(block: String) -> Callable:
 
 func test_the_far_colour_s_placeholder_share_is_a_note_in_the_credits() -> void:
 	var credits: String = _open()["credits"]
-	var expected := _build_notes() + [_note("about 20 %", "2023")]
+	var expected := (
+		_build_notes() + [_note("about 20 %", "2023"), _alpine_note("about 50 %", "2023")]
+	)
 	assert_eq(
-		_placeholders(credits), PackedStringArray(expected), "the three notes, then the far's"
+		_placeholders(credits), PackedStringArray(expected), "the three notes, then far and alpine"
 	)
 	assert_eq(credits.count("Far colour:"), 1, "listed once")
 	var data := credits.substr(0, credits.find("\nTextures\n"))
@@ -221,7 +238,9 @@ func test_the_note_gives_the_block_s_share_and_the_colour_s_edition() -> void:
 			m["surroundings"]["filled_fraction"] = fraction
 			m["surroundings"]["colour_source"]["edition"] = edition
 		var credits: String = _open(change)["credits"]
-		var expected := _build_notes() + [_note(one[1], edition)]
+		var expected := (
+			_build_notes() + [_note(one[1], edition), _alpine_note("about 50 %", "2023")]
+		)
 		var name := "filled_fraction %s, edition %s" % [fraction, edition]
 		assert_eq(_placeholders(credits), PackedStringArray(expected), name)
 	var edition_s := "\nswissimage 2020, © swisstopo (synthetic test colours, not SWISSIMAGE data)\n"
@@ -230,14 +249,18 @@ func test_the_note_gives_the_block_s_share_and_the_colour_s_edition() -> void:
 	)["credits"]
 	assert_string_contains(last, edition_s, "the heights' edition 2026-06 is not the colour's")
 	var notes := _placeholders(last)
-	assert_eq(notes.size(), 4, "the far colour's note is there")
-	assert_false(notes[notes.size() - 1].contains("2026"), "and never names the heights' edition")
+	assert_eq(notes.size(), 5, "the far and alpine colour notes are there")
+	assert_false(notes[notes.size() - 2].contains("2026"), "and never names the heights' edition")
 
 
 func test_with_no_filled_pixel_nothing_is_a_placeholder() -> void:
 	var none := func(m: Dictionary) -> void: m["surroundings"]["filled_fraction"] = 0.0
 	var opened := _open(none)
-	assert_eq(_placeholders(opened["credits"]), PackedStringArray(_build_notes()), "the three")
+	assert_eq(
+		_placeholders(opened["credits"]),
+		PackedStringArray(_build_notes() + [_alpine_note("about 50 %", "2023")]),
+		"no far colour note"
+	)
 	assert_false(opened["credits"].contains("Far colour"), "no far colour note")
 	assert_string_contains(opened["credits"], "\n" + FAR_COLOUR_LINE + "\n", "the colour credited")
 	assert_not_null(opened["main"].get_node_or_null("Surroundings"), "and the far terrain drawn")
@@ -248,7 +271,11 @@ func test_without_the_far_terrain_there_is_no_far_colour_note() -> void:
 	var gone := _open(func(m: Dictionary) -> void: m["surroundings"] = null)
 	assert_push_error("SurroundingsGrid: " + gone["path"], "SurroundingsGrid logs its refusal")
 	assert_push_error_count(1, "once, and nothing else is refused")
-	assert_eq(_placeholders(gone["credits"]), PackedStringArray(_build_notes()), "the three only")
+	assert_eq(
+		_placeholders(gone["credits"]),
+		PackedStringArray(_build_notes() + [_alpine_note("about 50 %", "2023")]),
+		"no far note"
+	)
 	assert_false(gone["credits"].contains("Far colour"), "no note for a colour never read")
 	var damaged := _open(
 		func(m: Dictionary) -> void: m["surroundings"]["colour_sha256"] = "0".repeat(64)
@@ -256,7 +283,9 @@ func test_without_the_far_terrain_there_is_no_far_colour_note() -> void:
 	assert_push_error("SurroundingsGrid: " + damaged["path"], "SurroundingsGrid logs its refusal")
 	assert_push_error_count(2, "once each (the count is the test's, both cases)")
 	assert_eq(
-		_placeholders(damaged["credits"]), PackedStringArray(_build_notes()), "the three only"
+		_placeholders(damaged["credits"]),
+		PackedStringArray(_build_notes() + [_alpine_note("about 50 %", "2023")]),
+		"no far note"
 	)
 	assert_false(damaged["credits"].contains("Far colour"), "no note for a colour refused")
 
@@ -301,7 +330,9 @@ func test_the_far_terrain_is_shown_whichever_other_block_was_refused() -> void:
 			if line.begins_with("mattini %s: " % version):
 				startup.append(line)
 		assert_eq(
-			startup[startup.size() - 1], _startup_line(), "%s refused: its line, last" % block
+			startup[startup.size() - 2],
+			_startup_line(),
+			"%s refused: surroundings before alpine" % block
 		)
 		var credits: String = opened["credits"]
 		var heights := "\n" + FAR_HEIGHTS_LINE + "\n"
@@ -309,7 +340,7 @@ func test_the_far_terrain_is_shown_whichever_other_block_was_refused() -> void:
 		var colour := "\n" + FAR_COLOUR_LINE + "\n"
 		assert_string_contains(credits, colour, "%s refused: the colour credited" % block)
 		var notes := _placeholders(credits)
-		assert_eq(notes[notes.size() - 1], _note("about 20 %", "2023"), "%s: the note" % block)
+		assert_eq(notes[notes.size() - 2], _note("about 20 %", "2023"), "%s: the far note" % block)
 		var message: String = opened["message"]
 		assert_ne(message, "", "%s refused: the panel is open" % block)
 		assert_false(message.contains("far terrain"), "%s refused: the far terrain is not" % block)

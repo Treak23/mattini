@@ -130,14 +130,16 @@ func test_the_far_terrain_is_built_in_the_main_scene_at_the_origin() -> void:
 	for child in far.get_children():
 		assert_eq((child as Node3D).global_transform, Transform3D.IDENTITY, "%s" % child.name)
 	for chunk in chunks:
-		var material := chunk.get_active_material(0) as StandardMaterial3D
-		assert_not_null(material, "%s: a StandardMaterial3D" % chunk.name)
-		if material == null or material.albedo_texture == null:
-			fail_test("%s: no far colour" % chunk.name)
+		var material := chunk.get_active_material(0)
+		var tex: Texture2D = null
+		if material is ShaderMaterial:
+			tex = (material as ShaderMaterial).get_shader_parameter("albedo_texture")
+		elif material is StandardMaterial3D:
+			tex = (material as StandardMaterial3D).albedo_texture
+		assert_not_null(tex, "%s: far colour texture set" % chunk.name)
+		if tex == null:
 			continue
-		assert_eq(
-			Vector2i(material.albedo_texture.get_size()), COLOUR_SIZE, "the far colour's pixels"
-		)
+		assert_eq(Vector2i(tex.get_size()), COLOUR_SIZE, "the far colour's pixels")
 
 
 func test_every_far_vertex_lies_where_the_world_config_puts_it() -> void:

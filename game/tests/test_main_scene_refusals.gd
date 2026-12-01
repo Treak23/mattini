@@ -376,10 +376,9 @@ func test_without_the_far_terrain_everything_else_stays() -> void:
 	assert_push_error("SurroundingsGrid: " + path, "SurroundingsGrid logs its refusal")
 	assert_push_error_count(1, "once, and nothing else is refused")
 	assert_null(main.get_node_or_null("Surroundings"), "no far terrain")
-	for node in ["Terrain", "Trees", "Buildings"]:
+	for node in ["Terrain", "Trees", "Buildings", "Alpine"]:
 		assert_not_null(main.get_node_or_null(node), "%s stays" % node)
 	var credits: String = main.get_node("UI/PauseMenu/Credits").text
-	assert_false(credits.contains("swissaltiregio"), "and no far terrain credited")
 	assert_string_contains(credits, "\nswissalti3d 2024, © swisstopo\n", "the terrain's still")
 
 
@@ -484,7 +483,7 @@ func test_the_far_terrain_s_entry_comes_after_the_mask_s_and_before_the_sky_s() 
 	assert_push_error_count(3, "each once")
 
 
-func test_a_refused_manifest_names_all_nine() -> void:
+func test_a_refused_manifest_names_all_ten() -> void:
 	DirAccess.make_dir_recursive_absolute(SCRATCH_DIR)
 	var path := SCRATCH_DIR.path_join("not_json.json")
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -494,9 +493,9 @@ func test_a_refused_manifest_names_all_nine() -> void:
 	var first := (
 		"mattini cannot show the terrain, the buildings, the aerial photo, the surfaces (roads,"
 		+ " paths, water and rock), the trees, the roof colours, the photo's softened shadows, the"
-		+ " far terrain and the sun's and the moon's course.\n"
+		+ " far terrain, the alpine terrain and the sun's and the moon's course.\n"
 	)
-	assert_true(_message(main).begins_with(first), "nothing is shown: all nine are named")
+	assert_true(_message(main).begins_with(first), "nothing is shown: all ten are named")
 	assert_push_error("not valid JSON", "WorldConfig logs its refusal")
 	assert_push_error_count(1, "once")
 

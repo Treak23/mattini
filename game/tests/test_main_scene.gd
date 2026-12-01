@@ -208,10 +208,11 @@ func test_a_manifest_that_is_not_json_shows_its_refusal_and_the_manifest_command
 			(
 				"mattini cannot show the terrain, the buildings, the aerial photo, the surfaces"
 				+ " (roads, paths, water and rock), the trees, the roof colours, the photo's"
-				+ " softened shadows, the far terrain and the sun's and the moon's course.\n"
+				+ " softened shadows, the far terrain, the alpine terrain and the sun's and the"
+				+ " moon's course.\n"
 			)
 		),
-		"a refused manifest shows nothing: all nine are named (M2-05 to v0.6.0-09)"
+		"a refused manifest shows nothing: all ten are named (M2-05 to v0.7.0-07)"
 	)
 	assert_null(main.get_node_or_null("Terrain"))
 	assert_null(main.get_node_or_null("Buildings"))

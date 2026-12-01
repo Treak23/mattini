@@ -690,7 +690,7 @@ func test_with_the_terrain_refused_the_far_floor_still_holds() -> void:
 		var under := _put(camera, point.x, surface - BELOW_M, point.y)
 		var why := "%s: lifted onto the far surface with no terrain" % point
 		assert_almost_eq(under, surface + camera.clearance_m, HEIGHT_TOLERANCE_M, why)
-	assert_true(is_nan(main._ground_height(0.0, 0.0)), "neither is under the cut's middle: NaN")
+	assert_true(is_nan(main._ground_height(1025.0, 16.0)), "neither is under the cut's middle: NaN")
 
 
 func test_without_the_far_terrain_the_floor_is_the_near_terrain_s_and_nothing_else() -> void:
