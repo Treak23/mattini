@@ -10,6 +10,7 @@ import shutil
 
 import numpy as np
 import pytest
+
 from mattini import alpine
 from mattini.shadows import load_shadows_config
 from mattini.surroundings import load_surroundings_config
@@ -60,9 +61,9 @@ def test_r1_d_alpine_refuses_margins_not_divisible_by_surroundings_spacing(tmp_p
     shd = load_shadows_config(FIXTURE / "shadows.json")
     datasets = json.loads((FIXTURE / "datasets.json").read_text("utf-8"))["datasets"]
 
-    # Fixture surroundings spacing_m is 500 m; shifting west margin by 10 m keeps 10 m
-    # divisibility and containment inside sur.box while misaligning with 500 m outer squares.
-    alp["areas"]["fixture"]["margins_m"]["west"] = 990
+    # Fixture surroundings spacing_m is 500 m; shifting west margin by 100 m keeps 100 m
+    # regio_res and 2 m far_res divisibility while misaligning with 500 m outer squares.
+    alp["areas"]["fixture"]["margins_m"]["west"] = 900
     with pytest.raises(alpine.AlpineError) as exc_info:
         alpine.build_alpine(
             world,
@@ -81,7 +82,7 @@ def test_r1_d_alpine_refuses_margins_not_divisible_by_surroundings_spacing(tmp_p
     ("field", "subfield", "bad_value"),
     [
         ("cut_box", "e_min", 2616000),
-        ("lv95_box", "n_max", 1097000),
+        ("lv95_box", "n_max", 1096000),
         ("shadows_box", "e_max", 2618000),
         ("sun", "elevation_deg", True),
     ],
