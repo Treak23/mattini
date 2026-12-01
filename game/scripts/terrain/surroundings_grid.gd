@@ -66,9 +66,10 @@ const BOX_KEYS := ["e_max", "e_min", "n_max", "n_min"]
 ## (b, d, c), so its diagonal runs from b to c; their front faces are clockwise seen from above
 ## (brain.md H16).
 const SQUARE_TRIANGLES := [[0, 1, 2], [1, 3, 2]]
-## How far, in squares, a point may lie off a grid line and still be on it: a point made as
-## x_min + c · spacing_m is not always exactly c squares from x_min in 64 bits.
-const LINE_TOLERANCE := 1e-9
+## How far, in squares, a point may lie off a grid line and still be on it: WorldConfig.to_local
+## returns 32-bit Vector3, so boundary coordinates >= 16384 m under fractional origins differ
+## from x_min + c · spacing_m by up to a few 1e-4 spacing units (shared with AlpineGrid).
+const LINE_TOLERANCE := 5e-4
 
 var area: String
 var columns: int

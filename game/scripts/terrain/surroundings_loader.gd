@@ -20,10 +20,12 @@ extends RefCounted
 ## the colour texture's edges (u east, v south).
 ##
 ## The skirt is a vertical quad of two triangles hung SKIRT_DEPTH_M down from each grid edge
-## between a drawn square and an undrawn one, inside the box: seen from inside the cut it covers
-## the crack where the outer edge lies above the inner ring or near terrain. Each quad has its
-## own four vertices, normals horizontal across the segment, facing the cut, and the UVs of the
-## grid vertex above them. It is drawn from both sides, with a material of its own.
+## between a drawn square and an undrawn one (plus the outer drawn perimeter when
+## [param outer_perimeter] is true, as for the alpine ring): seen from inside the cut or across
+## the outer ring boundary it covers the crack where one mesh lies above the other. Each quad
+## has its own four vertices, normals horizontal across the segment facing outward from the drawn
+## square, and the UVs of the grid vertex above them. It is drawn from both sides, with a
+## material of its own.
 
 const CHUNK_SQUARES := 80
 const ALPINE_CHUNK_SQUARES := 160
@@ -34,7 +36,7 @@ const SKIRT_NAME := "Skirt"
 const SHADER_PATH := "res://shaders/surroundings.gdshader"
 const SKIRT_SHADER_PATH := "res://shaders/surroundings_skirt.gdshader"
 const SHADOW_LIFT := 3.0
-const CUT_EDGE_TOLERANCE_M := 1e-3
+const CUT_EDGE_TOLERANCE_M := 0.02
 const ROCK_TEXTURES := {
 	"rock_albedo": "res://textures/rock_face_03_diff_2k.jpg",
 	"rock_normal": "res://textures/rock_face_03_nor_gl_2k.jpg",
@@ -72,7 +74,7 @@ static func create(grid: SurroundingsGrid, parent: Node, alpine: AlpineGrid = nu
 
 ## Builds the 10 m alpine ring of [param alpine] under a new "Alpine" Node3D, adds it to
 ## [param parent] and returns it, shaded with surroundings.gdshader and
-## surroundings_skirt.gdshader.
+## surroundings_skirt.gdshader, with both inner cut and outer perimeter skirts.
 static func create_alpine(alpine: AlpineGrid, parent: Node) -> Node3D:
 	var ring := _Ring.from_alpine(alpine)
 	return _build_ring(
@@ -81,7 +83,9 @@ static func create_alpine(alpine: AlpineGrid, parent: Node) -> Node3D:
 		ALPINE_ROOT_NAME,
 		ALPINE_CHUNK_SQUARES,
 		_shader_material(alpine.colour_texture, alpine, false),
-		_shader_material(alpine.colour_texture, alpine, true)
+		_shader_material(alpine.colour_texture, alpine, true),
+		{},
+		true
 	)
 
 
@@ -92,7 +96,8 @@ static func _build_ring(
 	chunk_squares: int,
 	chunk_material: Material,
 	skirt_material: Material,
-	cut_bounds := Vector4.ZERO
+	cut_bounds := {},
+	outer_perimeter := false
 ) -> Node3D:
 	var root := Node3D.new()
 	root.name = root_name
@@ -111,7 +116,7 @@ static func _build_ring(
 			chunk.mesh = mesh
 			chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			root.add_child(chunk)
-	var skirt_mesh := _skirt_mesh(ring, drawn)
+	var skirt_mesh := _skirt_mesh(ring, drawn, outer_perimeter)
 	if skirt_mesh != null:
 		skirt_mesh.surface_set_material(0, skirt_material)
 		var skirt := MeshInstance3D.new()
@@ -123,21 +128,23 @@ static func _build_ring(
 	return root
 
 
-static func _alpine_bounds(alpine: AlpineGrid) -> Vector4:
-	return Vector4(
-		alpine.x_min,
-		alpine.z_min,
-		(alpine.columns - 1) * alpine.spacing_m,
-		(alpine.rows - 1) * alpine.spacing_m
-	)
+static func _alpine_bounds(alpine: AlpineGrid) -> Dictionary:
+	var width := (alpine.columns - 1) * alpine.spacing_m
+	var depth := (alpine.rows - 1) * alpine.spacing_m
+	return {
+		"x_min": alpine.x_min,
+		"x_max": alpine.x_min + width,
+		"z_min": alpine.z_min,
+		"z_max": alpine.z_min + depth,
+	}
 
 
-static func _cut_heights(grid: SurroundingsGrid, bounds: Vector4) -> PackedFloat32Array:
+static func _cut_heights(grid: SurroundingsGrid, bounds: Dictionary) -> PackedFloat32Array:
 	var cut := grid.heights.duplicate()
-	var x_lo := bounds.x + CUT_EDGE_TOLERANCE_M
-	var x_hi := bounds.x + bounds.z - CUT_EDGE_TOLERANCE_M
-	var z_lo := bounds.y + CUT_EDGE_TOLERANCE_M
-	var z_hi := bounds.y + bounds.w - CUT_EDGE_TOLERANCE_M
+	var x_lo: float = bounds["x_min"] + CUT_EDGE_TOLERANCE_M
+	var x_hi: float = bounds["x_max"] - CUT_EDGE_TOLERANCE_M
+	var z_lo: float = bounds["z_min"] + CUT_EDGE_TOLERANCE_M
+	var z_hi: float = bounds["z_max"] - CUT_EDGE_TOLERANCE_M
 	var s := grid.spacing_m
 	var columns := grid.columns
 	var inside_columns := PackedByteArray()
@@ -159,15 +166,19 @@ static func _cut_heights(grid: SurroundingsGrid, bounds: Vector4) -> PackedFloat
 ## One byte per square, row-major over (columns − 1) × (rows − 1): 1 where the square's four
 ## corners are finite (and its centre does not lie strictly inside [param cut_bounds]), 0
 ## otherwise.
-static func _drawn_squares(ring: _Ring, cut_bounds := Vector4.ZERO) -> PackedByteArray:
+static func _drawn_squares(ring: _Ring, cut_bounds := {}) -> PackedByteArray:
 	var heights := ring.heights
 	var columns := ring.columns
 	var square_columns := columns - 1
-	var has_cut := cut_bounds.z > 0.0 and cut_bounds.w > 0.0
-	var x_lo := cut_bounds.x + CUT_EDGE_TOLERANCE_M
-	var x_hi := cut_bounds.x + cut_bounds.z - CUT_EDGE_TOLERANCE_M
-	var z_lo := cut_bounds.y + CUT_EDGE_TOLERANCE_M
-	var z_hi := cut_bounds.y + cut_bounds.w - CUT_EDGE_TOLERANCE_M
+	var has_cut := (
+		not cut_bounds.is_empty()
+		and float(cut_bounds["x_max"]) > float(cut_bounds["x_min"])
+		and float(cut_bounds["z_max"]) > float(cut_bounds["z_min"])
+	)
+	var x_lo: float = cut_bounds.get("x_min", 0.0) + CUT_EDGE_TOLERANCE_M
+	var x_hi: float = cut_bounds.get("x_max", 0.0) - CUT_EDGE_TOLERANCE_M
+	var z_lo: float = cut_bounds.get("z_min", 0.0) + CUT_EDGE_TOLERANCE_M
+	var z_hi: float = cut_bounds.get("z_max", 0.0) - CUT_EDGE_TOLERANCE_M
 	var s := ring.spacing_m
 	var drawn := PackedByteArray()
 	drawn.resize(square_columns * (ring.rows - 1))
@@ -385,20 +396,24 @@ static func _mesh(
 	return mesh
 
 
-## The skirt's mesh: for every grid edge between a drawn square and an undrawn one, both inside
-## the box (the box's own outer edge has none), a vertical quad down SKIRT_DEPTH_M from the
-## edge's two vertices. Null where the grid has no such edge.
-static func _skirt_mesh(ring: _Ring, drawn: PackedByteArray) -> ArrayMesh:
+## The skirt's mesh: for every grid edge between a drawn square and an undrawn one (and along
+## the outer boundary of drawn squares when [param outer_perimeter] is true), a vertical quad down
+## SKIRT_DEPTH_M from the edge's two vertices. Null where the grid has no such edge.
+static func _skirt_mesh(ring: _Ring, drawn: PackedByteArray, outer_perimeter := false) -> ArrayMesh:
 	var square_columns := ring.columns - 1
 	var square_rows := ring.rows - 1
+	var c_start := 0 if outer_perimeter else 1
+	var c_stop := square_columns + 1 if outer_perimeter else square_columns
+	var r_start := 0 if outer_perimeter else 1
+	var r_stop := square_rows + 1 if outer_perimeter else square_rows
 	var vertices := PackedVector3Array()
 	var vertex_normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 	for r in square_rows:
-		for c in range(1, square_columns):
-			var west := drawn[r * square_columns + c - 1]
-			var east := drawn[r * square_columns + c]
+		for c in range(c_start, c_stop):
+			var west := drawn[r * square_columns + c - 1] if c > 0 else 0
+			var east := drawn[r * square_columns + c] if c < square_columns else 0
 			if west == east:
 				continue
 			var toward := Vector3.RIGHT if east == 0 else Vector3.LEFT
@@ -409,10 +424,10 @@ static func _skirt_mesh(ring: _Ring, drawn: PackedByteArray) -> ArrayMesh:
 				east == 0,
 				[vertices, vertex_normals, uvs, indices]
 			)
-	for r in range(1, square_rows):
+	for r in range(r_start, r_stop):
 		for c in square_columns:
-			var north := drawn[(r - 1) * square_columns + c]
-			var south := drawn[r * square_columns + c]
+			var north := drawn[(r - 1) * square_columns + c] if r > 0 else 0
+			var south := drawn[r * square_columns + c] if r < square_rows else 0
 			if north == south:
 				continue
 			var toward := Vector3.FORWARD if south == 1 else Vector3.BACK

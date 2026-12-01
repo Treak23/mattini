@@ -513,6 +513,11 @@ def _checked(
             f"{ALPINE_CONFIG_NAME}: area {area!r} box {list(box)} must lie inside "
             f"{SURROUNDINGS_CONFIG_NAME} box {list(sur_grid.box)}"
         )
+    if any(corner % sur_grid.spacing for corner in box):
+        raise AlpineError(
+            f"{ALPINE_CONFIG_NAME}: area {area!r} box {list(box)} must align with "
+            f"{SURROUNDINGS_CONFIG_NAME} spacing_m {sur_grid.spacing}"
+        )
 
     regio = _regio_config(datasets)
     far = _far_config(datasets)
@@ -1170,6 +1175,8 @@ def _far_cast_shadow(
 def _far_own_shadow(
     heights: np.ndarray, azimuth_grid_deg: float, elevation_deg: float, step_m: float
 ) -> np.ndarray:
+    if heights.ndim != 2 or min(heights.shape) < 2:
+        raise AlpineError("the heights must be a two-dimensional array of two cells or more a side")
     gx = np.empty_like(heights)
     gx[:, 1:-1] = (heights[:, 2:] - heights[:, :-2]) / (2.0 * step_m)
     gx[:, 0] = (heights[:, 1] - heights[:, 0]) / step_m
@@ -1181,6 +1188,16 @@ def _far_own_shadow(
     a, e = math.radians(azimuth_grid_deg), math.radians(elevation_deg)
     ux, uy, uz = math.cos(e) * math.sin(a), math.cos(e) * math.cos(a), math.sin(e)
     return ((-gx) * ux - gy * uy) + uz <= 0
+
+
+def _exact_match(actual: object, expected: object) -> bool:
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return set(actual) == set(expected) and all(
+            _exact_match(actual[k], expected[k]) for k in expected
+        )
+    return actual == expected
 
 
 def _load_and_check_sidecar(
@@ -1227,7 +1244,7 @@ def _load_and_check_sidecar(
         "world_sha256": world_sha256,
     }
     for key, expected in wanted.items():
-        if block[key] != expected or type(block[key]) is not type(expected):
+        if not _exact_match(block[key], expected):
             raise fail(f"{key} is {block[key]!r}, expected {expected!r}")
     return block
 

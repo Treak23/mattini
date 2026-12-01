@@ -377,7 +377,7 @@ func test_non_planar_height_at_vs_create_alpine_triangles() -> void:
 	if alpine == null:
 		return
 	var root := SurroundingsLoader.create_alpine(alpine, _parent())
-	_check_alpine_mesh(root, alpine, world, _parse(path)["alpine"], 16)
+	_check_alpine_mesh(root, alpine, world, _parse(path)["alpine"], 46)
 	var signs := {}
 	for r in 7:
 		for c in 8:
@@ -766,7 +766,7 @@ func test_create_alpine_geometry_normals_uvs_winding_and_uniforms() -> void:
 		fix_alp,
 		fix_world,
 		_parse(path)["alpine"],
-		30
+		120
 	)
 
 

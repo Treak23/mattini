@@ -36,14 +36,15 @@ MAIN_GD = REPO / "game" / "scripts" / "main.gd"
 WALLS_GD = REPO / "game" / "scripts" / "buildings" / "building_loader.gd"
 TREES_GD = REPO / "game" / "scripts" / "trees" / "tree_loader.gd"
 SURROUNDINGS_CONFIG = REPO / "config" / "surroundings.json"
+ALPINE_CONFIG = REPO / "config" / "alpine.json"
 DATASETS_CONFIG = REPO / "config" / "datasets.json"
 WORLD_CONFIG = REPO / "config" / "world.json"
 SECTION_HEADING = "## Placeholders and limits"
 # The slow-start line, whole: its words are "far terrain" among others, which the limits' own
 # paragraph holds too, so a key word alone would pass with this sentence gone.
 START_SENTENCE = (
-    "At the start the window may stay blank for several seconds while the terrain and the far"
-    " terrain are built."
+    "At the start the window may stay blank for several seconds while the terrain, "
+    "the alpine ring and the far terrain are built."
 )
 # The notes the game always lists, and the file each const is in.
 FIXED_NOTES = {
@@ -134,16 +135,25 @@ def test_the_template_carries_the_far_colour_note_with_the_villages_values():
     assert edition == edition_again == far_edition, (edition, edition_again, far_edition)
 
 
-def test_the_credits_note_s_band_is_the_config_s_colour_band():
-    # A census: it reads the text of main.gd and of the config and proves the numbers agree.
-    bands = {area["colour"]["band_m"] for area in _json(SURROUNDINGS_CONFIG)["areas"].values()}
+def _assert_credits_note_band_matches_config(note_name, config_path):
+    """Assert `note_name` in main.gd names the same `colour.band_m` as `config_path`."""
+    bands = {area["colour"]["band_m"] for area in _json(config_path)["areas"].values()}
     assert len(bands) == 1, f"one colour band for every area, the note names one: {bands}"
     (band,) = bands
-    found = re.findall(r"(\d+) m of altitude", _const_text(MAIN_GD, "FAR_COLOUR_NOTE"))
+    found = re.findall(r"(\d+) m of altitude", _const_text(MAIN_GD, note_name))
     assert found == [str(band)], (
-        f"FAR_COLOUR_NOTE names the band {found} m; config/surroundings.json's colour.band_m is "
+        f"{note_name} names the band {found} m; {config_path.name}'s colour.band_m is "
         f"{band}: the literal in main.gd and the config must agree"
     )
+
+
+def test_the_credits_note_s_band_is_the_config_s_colour_band():
+    # A census: it reads the text of main.gd and of the config and proves the numbers agree.
+    _assert_credits_note_band_matches_config("FAR_COLOUR_NOTE", SURROUNDINGS_CONFIG)
+
+
+def test_the_alpine_credits_note_s_band_is_the_config_s_colour_band():
+    _assert_credits_note_band_matches_config("ALPINE_COLOUR_NOTE", ALPINE_CONFIG)
 
 
 def test_the_template_names_the_far_terrain_s_two_limits():

@@ -65,7 +65,7 @@ func _make_mask_image() -> Image:
 	return Image.create_from_data(SH_COLS, SH_ROWS, false, Image.FORMAT_L8, px)
 
 
-func _make_alpine(mask_img: Image) -> AlpineGrid:
+func _make_alpine(mask_img: Image, height := LEVEL) -> AlpineGrid:
 	var a := AlpineGrid.new()
 	a.area = "render_alp"
 	a.columns = 17
@@ -78,7 +78,7 @@ func _make_alpine(mask_img: Image) -> AlpineGrid:
 	for r in 17:
 		for c in 17:
 			var hole := c >= 7 and c <= 9 and r >= 7 and r <= 9
-			a.heights[r * 17 + c] = NAN if hole else LEVEL
+			a.heights[r * 17 + c] = NAN if hole else height
 	a.colour_texture = _solid_rgb(Color(GREY, GREY, GREY))
 	a.shadows_texture = ImageTexture.create_from_image(mask_img)
 	a.shadows_x0 = SH_X0
@@ -88,7 +88,7 @@ func _make_alpine(mask_img: Image) -> AlpineGrid:
 	return a
 
 
-func _make_outer() -> SurroundingsGrid:
+func _make_outer(height := LEVEL) -> SurroundingsGrid:
 	var g := SurroundingsGrid.new()
 	g.area = "render_outer"
 	g.columns = 15
@@ -98,7 +98,7 @@ func _make_outer() -> SurroundingsGrid:
 	g.z_min = OUTER_MIN
 	g.heights = PackedFloat32Array()
 	g.heights.resize(15 * 15)
-	g.heights.fill(LEVEL)
+	g.heights.fill(height)
 	g.cut_box = {"e_min": 0.0, "e_max": 1.0, "n_min": 0.0, "n_max": 1.0}
 	g.colour_texture = _solid_rgb(Color(GREY, GREY, GREY))
 	return g
@@ -337,8 +337,7 @@ func _check() -> bool:
 	_set_chunks_visible(alpine_node, false)
 	_set_chunks_visible(outer_node, false)
 	var skirt_counts := {}
-	var skirt_sh_med := NAN
-	var skirt_lit_med := NAN
+	var skirt_meds := {}
 	for cfg: Array in [
 		["outer_skirt", outer_node, alpine_node, -200.0, -400.0],
 		["alpine_skirt", alpine_node, outer_node, 60.0, -100.0]
@@ -377,20 +376,20 @@ func _check() -> bool:
 					elif px > 760:
 						sk_zero.append(r)
 		skirt_counts[cfg[0]] = drawn
+		var sh_med := _median(sk_one)
+		var lit_med := _median(sk_zero)
+		skirt_meds[cfg[0]] = [sh_med, lit_med]
 		if drawn < 2000:
 			failures.append("%s drew only %d pixels" % [cfg[0], drawn])
-		if cfg[0] == "alpine_skirt":
-			skirt_sh_med = _median(sk_one)
-			skirt_lit_med = _median(sk_zero)
-			if (
-				sk_one.size() < 200
-				or sk_zero.size() < 200
-				or absf(skirt_sh_med - LIFT) > LEVEL_TOL * LIFT
-				or absf(skirt_lit_med - 1.0) > LEVEL_TOL
-			):
-				failures.append(
-					"alpine_skirt lift one=%.3f zero=%.3f" % [skirt_sh_med, skirt_lit_med]
-				)
+		if (
+			sk_one.size() < 200
+			or sk_zero.size() < 200
+			or is_nan(sh_med)
+			or is_nan(lit_med)
+			or absf(sh_med - LIFT) > LEVEL_TOL * LIFT
+			or absf(lit_med - 1.0) > LEVEL_TOL
+		):
+			failures.append("%s lift one=%.3f zero=%.3f" % [cfg[0], sh_med, lit_med])
 	alpine_node.queue_free()
 	outer_node.queue_free()
 
@@ -443,11 +442,81 @@ func _check() -> bool:
 				% [rock_stats["std"], snow_stats["std"], flat_stats["std"]]
 			)
 		)
+	flat_node.queue_free()
 
+	# 5. Height-mismatched seams (h_inner > h_outer and h_outer > h_inner) at x = ALP_MIN (-400).
+	var seam_stats := {}
+	for scfg: Array in [
+		["inner_high", LEVEL + 60.0, LEVEL, -560.0],
+		["outer_high", LEVEL, LEVEL + 60.0, -240.0],
+	]:
+		var alp_s := _make_alpine(mask_img, float(scfg[1]))
+		var out_s := _make_outer(float(scfg[2]))
+		var alp_sn := SurroundingsLoader.create_alpine(alp_s, scene)
+		var out_sn := SurroundingsLoader.create(out_s, scene, alp_s)
+		cam.position = Vector3(float(scfg[3]), LEVEL + 30.0, 0.0)
+		cam.look_at(Vector3(ALP_MIN, LEVEL + 30.0, 0.0), Vector3.UP)
+		light.look_at_from_position(
+			cam.position + Vector3(0.0, 30.0, 0.0), Vector3(ALP_MIN, LEVEL + 30.0, 0.0), Vector3.UP
+		)
+		var s_lifted := await Common.capture(self)
+		Common.save(s_lifted, "render_surroundings_" + scfg[0])
+		_set_shadow_tex(alp_sn, none)
+		_set_shadow_tex(out_sn, none)
+		var s_unlifted := await Common.capture(self)
+		var total := 0
+		var gap_px := 0
+		var s_one := PackedFloat64Array()
+		var s_zero := PackedFloat64Array()
+		for py in range(180, 540, 2):
+			for px in range(100, 1180, 2):
+				var at := Vector2(px + 0.5, py + 0.5)
+				var dir := cam.project_ray_normal(at)
+				if absf(dir.x) < 1e-4:
+					continue
+				var orig := cam.project_ray_origin(at)
+				var t := (ALP_MIN - orig.x) / dir.x
+				if t <= 0.0:
+					continue
+				var p := orig + dir * t
+				if p.y < LEVEL + 8.0 or p.y > LEVEL + 52.0 or absf(p.z) >= 260.0:
+					continue
+				total += 1
+				var dl := Common.lum(s_unlifted.get_pixel(px, py))
+				if dl < MIN_LUM:
+					gap_px += 1
+					continue
+				var ratio := Common.lum(s_lifted.get_pixel(px, py)) / dl
+				if p.z > 20.0:
+					s_one.append(ratio)
+				elif p.z < -20.0:
+					s_zero.append(ratio)
+		var sm1 := _median(s_one)
+		var sm0 := _median(s_zero)
+		seam_stats[scfg[0]] = [gap_px, total, sm1, sm0]
+		if total < 400 or gap_px != 0:
+			failures.append("%s seam gap=%d/%dpx" % [scfg[0], gap_px, total])
+		if (
+			s_one.size() < 150
+			or s_zero.size() < 150
+			or is_nan(sm1)
+			or is_nan(sm0)
+			or absf(sm1 - LIFT) > LEVEL_TOL * LIFT
+			or absf(sm0 - 1.0) > LEVEL_TOL
+		):
+			failures.append("%s seam lift one=%.3f zero=%.3f" % [scfg[0], sm1, sm0])
+		alp_sn.queue_free()
+		out_sn.queue_free()
+
+	var alp_sk_m: Array = skirt_meds.get("alpine_skirt", [NAN, NAN])
+	var out_sk_m: Array = skirt_meds.get("outer_skirt", [NAN, NAN])
+	var in_hi: Array = seam_stats.get("inner_high", [-1, 0, NAN, NAN])
+	var out_hi: Array = seam_stats.get("outer_high", [-1, 0, NAN, NAN])
 	var summary := (
 		(
 			"cut=%d/%dpx lift_corr=%.4f alp_med=%.3f/%.3f out_med=%.3f/%.3f "
-			+ "skirt_px=%d/%d skirt_med=%.3f/%.3f rock_std=%.2f(snow=%.2f,flat=%.2f)"
+			+ "skirt_px=%d/%d alp_sk=%.3f/%.3f out_sk=%.3f/%.3f "
+			+ "seam_gap=%d/%d,%d/%d rock_std=%.2f(snow=%.2f,flat=%.2f)"
 		)
 		% [
 			hole_lit,
@@ -459,8 +528,14 @@ func _check() -> bool:
 			_median(out_zero),
 			int(skirt_counts.get("alpine_skirt", 0)),
 			int(skirt_counts.get("outer_skirt", 0)),
-			skirt_sh_med,
-			skirt_lit_med,
+			alp_sk_m[0],
+			alp_sk_m[1],
+			out_sk_m[0],
+			out_sk_m[1],
+			in_hi[0],
+			in_hi[1],
+			out_hi[0],
+			out_hi[1],
 			rock_stats["std"],
 			snow_stats["std"],
 			flat_stats["std"],

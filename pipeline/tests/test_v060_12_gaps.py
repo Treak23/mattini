@@ -51,6 +51,7 @@ from mattini import farcolour
 
 ALPINE_CONFIG = REPO / "config" / "alpine.json"
 PROJECT_GODOT = REPO / "game" / "project.godot"
+SKY_RIG_GD = REPO / "game" / "scripts" / "sky" / "sky_rig.gd"
 # KEY_ESCAPE in Godot's Key enum (the pause action's physical key).
 KEY_ESCAPE = 4194305
 # The simple fractions the notes may name a share by, with their words.
@@ -106,10 +107,24 @@ def _pieces():
     alpine_n = (alpine_box["n_max"] - alpine_box["n_min"]) / 1000
     alpine_spacing = alpine_village["spacing_m"]
     alpine_cell = alpine_village["colour"]["cell_m"]
+    shadow_km = (
+        float(
+            re.search(
+                r"^const SHADOW_MAX_DISTANCE_M := ([0-9.]+)$",
+                SKY_RIG_GD.read_text(encoding="utf-8"),
+                re.MULTILINE,
+            ).group(1)
+        )
+        / 1000
+    )
+    alpine_shadows = alpine_village["shadows"]
+    shadows_e = alpine_shadows["expected_columns"] * alpine_shadows["cell_m"] / 1000
+    shadows_n = alpine_shadows["expected_rows"] * alpine_shadows["cell_m"] / 1000
     alpine = (
         f"The inner alpine ring ({alpine_e:g} km x {alpine_n:g} km around the village) is drawn at "
-        f"{alpine_spacing:g} m height spacing with {alpine_cell:g} m colour, cast shadows to "
-        "30 km and far terrain capture shadows."
+        f"{alpine_spacing:g} m height spacing with {alpine_cell:g} m colour; directional shadows "
+        f"reach {shadow_km:g} km across the scene and far terrain capture shadows lift across "
+        f"{shadows_e:g} km x {shadows_n:g} km."
     )
     limits = (
         f"The far terrain, the outer mountains around the {east:g} km x {north:g} km area and "
@@ -129,7 +144,7 @@ def _pieces():
         alpine,  # the 0.7.0 inner alpine ring
         limits,  # the far terrain's two limits
         surface,
-        "And outside the area it is smooth up close, a smear and not the real ground.",
+        "And beyond the inner ring it is smooth up close, a smear and not the real ground.",
         START_SENTENCE,  # the slow start
     ]
 
