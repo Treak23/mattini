@@ -3,6 +3,30 @@
 Moved here from `INBOX.md` §Open by the design realm's drain, each with its disposition and
 version. Entries keep their original text; nothing is deleted.
 
+### FB-010 · 2026-11-30 · bug · Shadows and terrain / shadows move with camera and high-res box turns unicolour from far away
+Machine: linux (Wayland, NVIDIA GeForce RTX 4090, Vulkan 1.4.341, Forward+)
+Build: 0.6.0 (Release v0.6.0, main 8d4fa3f; Linux archive and all 5 files verified against SHA256SUMS)
+Impact: degraded
+Owner's words: "yes log it and also it seems like the shadow moves when i fly around, or more like only renders correctly when i get close? also the high res box becomes unicolor from very far away. see images, taken at same time, shadows very different"
+What happened: Viewing the Zermatt valley from high up over the surrounding ridges at a fixed in-game time and flying closer along the same view shows two distance artefacts: (1) cast shadows cut off beyond a fixed distance from the camera and sweep across the valley and mountainsides as the camera approaches; (2) from far away, the farther part of the 2 x 3 km high-resolution village box stops drawing its terrain and photo inside the far terrain's cut-out, leaving a flat olive-grey unicolour area (with the further buildings still visible against it) that fills in once the camera gets closer.
+Expected: Ridge and mountain shadows stay in place regardless of camera distance, and the 2 x 3 km village area remains drawn with terrain and colour from distant views rather than turning into a flat unicolour patch.
+Repro / where exactly: 0.6.0 Linux release build, free-fly high over the south-eastern ridges (Gornergrat side, guess) looking north-west across the village and valley; compare a distant view with a closer view along the same line of sight at the same in-game time.
+Screenshots: shots/FB-010-a.png (distant high oblique view looking north-west across the valley: the farther half of the 2 x 3 km village box shows as a flat olive-grey unicolour patch inside the far terrain's cut-out with buildings over it, and the valley floor and lower village are unshaded while foreground ridges are in shadow), shots/FB-010-b.png (closer view along the same line of sight at the same in-game time: the full 2 x 3 km village terrain and photo now render, and ridge shadows cover the foreground slopes and lower village that were lit in FB-010-a.png)
+Possibly same as: FB-009 (high-resolution box visibility, same test session)
+Disposition (0.7.0, 2026-12-01): shipped in 0.7.0 (`docs/releases/v0.7.0.md`): 8192 x 8192 32-bit directional shadow atlas and 30 km 4-split blended cascades (`0.01 / 0.04 / 0.20`) on Sun and Moon (`v0.7.0-02`), 15 km conifer visibility, and Terrain3D `mesh_lods = 10` / `mesh_size = 64` (32.7 km reach) with `2 * scale` `grid_rect` border clamping in `terrain_photo.gdshader` and `terrain_clay.gdshader` (`v0.7.0-04`), verified by `RENDER distance`. Owner PC verification pending in draft Release `v0.7.0`.
+
+### FB-009 · 2026-11-30 · design · Look / 0.6.0 owner test: daytime haze, high-res box seam, ugly Matterhorn
+Machine: linux (Wayland, NVIDIA GeForce RTX 4090, Vulkan 1.4.341, Forward+)
+Build: 0.6.0 (Release v0.6.0, main 8d4fa3f; Linux archive and all 5 files verified against SHA256SUMS)
+Impact: degraded
+Owner's words: "It looks pretty good, especially the moving light and the shadows. on Day, the air looks somehow a bit foggy. Sunset and sunrise colors are a bit overstated, but don't change that. I kind of like it. The high resolution box is clearly visible apart from the other lower resolution ones. But Terran seems good, otherwise the matterhorn is pretty ugly though."
+What happened: First look at 0.6.0 on the RTX 4090 PC. Moving light and shadows look good, terrain looks good overall, and sunrise/sunset colours are overstated in a way the owner explicitly wants kept ("don't change that"). Three visual issues reported: (1) by day the air looks somewhat foggy; (2) the 2 x 3 km high-resolution village box is clearly visible against the surrounding lower-resolution far terrain; (3) the Matterhorn looks ugly.
+Expected: Clearer daytime air; less visible transition between high-res and surrounding terrain; a better-looking Matterhorn; sunrise and sunset colours left unchanged.
+Repro / where exactly: 0.6.0 Linux release build, free-fly camera viewing the village, far mountains and Matterhorn by day and at sunrise/sunset.
+Screenshots: none (distant views from the same session filed under FB-010)
+Possibly same as: —
+Disposition (0.7.0, 2026-12-01): shipped in 0.7.0 (`docs/releases/v0.7.0.md`): `SkyRig.HAZE_DENSITY = 1.8e-5` with sunrise/sunset colours untouched (`v0.7.0-02`), plus the 16 x 12 km 10 m corner-mean alpine ring (`alpine/village.f32`, 2 m `photo/village_alpine.jpg`, 10 m `42 x 43 km` capture-shadow mask `alpine/village_shadows.png`), inner/outer skirts, and `surroundings.gdshader` (`shadow_lift = 3.0`, `roughness = 0.95` Schlick-GGX, triplanar CC0 `rock_face_03` on 35-55 deg non-snow slopes; `v0.7.0-03`, `-05`, `-06`, `-07`, `-08`, `-10`). Owner PC verification pending in draft Release `v0.7.0`.
+
 ### FB-008 · 2026-10-26 · bug · Ground / the river flows side to side, it needs a direction
 Machine: linux (the owner's laptop: RTX 3060 Laptop GPU 6 GB plus AMD Vega iGPU, EndeavourOS, KDE Plasma on Wayland, 1920x1080 at 300 Hz; as FB-003)
 Build: 0.3.1 (dist 5b51347; the owner's local session verified the five Linux files and the mattini-0.3.0/ rollback against the README's checksums)

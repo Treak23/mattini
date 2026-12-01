@@ -6,28 +6,6 @@ sequential across both files. Pull --rebase before every commit.
 
 ## Open
 
-### FB-010 · 2026-11-30 · bug · Shadows and terrain / shadows move with camera and high-res box turns unicolour from far away
-Machine: linux (Wayland, NVIDIA GeForce RTX 4090, Vulkan 1.4.341, Forward+)
-Build: 0.6.0 (Release v0.6.0, main 8d4fa3f; Linux archive and all 5 files verified against SHA256SUMS)
-Impact: degraded
-Owner's words: "yes log it and also it seems like the shadow moves when i fly around, or more like only renders correctly when i get close? also the high res box becomes unicolor from very far away. see images, taken at same time, shadows very different"
-What happened: Viewing the Zermatt valley from high up over the surrounding ridges at a fixed in-game time and flying closer along the same view shows two distance artefacts: (1) cast shadows cut off beyond a fixed distance from the camera and sweep across the valley and mountainsides as the camera approaches; (2) from far away, the farther part of the 2 x 3 km high-resolution village box stops drawing its terrain and photo inside the far terrain's cut-out, leaving a flat olive-grey unicolour area (with the further buildings still visible against it) that fills in once the camera gets closer.
-Expected: Ridge and mountain shadows stay in place regardless of camera distance, and the 2 x 3 km village area remains drawn with terrain and colour from distant views rather than turning into a flat unicolour patch.
-Repro / where exactly: 0.6.0 Linux release build, free-fly high over the south-eastern ridges (Gornergrat side, guess) looking north-west across the village and valley; compare a distant view with a closer view along the same line of sight at the same in-game time.
-Screenshots: shots/FB-010-a.png (distant high oblique view looking north-west across the valley: the farther half of the 2 x 3 km village box shows as a flat olive-grey unicolour patch inside the far terrain's cut-out with buildings over it, and the valley floor and lower village are unshaded while foreground ridges are in shadow), shots/FB-010-b.png (closer view along the same line of sight at the same in-game time: the full 2 x 3 km village terrain and photo now render, and ridge shadows cover the foreground slopes and lower village that were lit in FB-010-a.png)
-Possibly same as: FB-009 (high-resolution box visibility, same test session)
-
-### FB-009 · 2026-11-30 · design · Look / 0.6.0 owner test: daytime haze, high-res box seam, ugly Matterhorn
-Machine: linux (Wayland, NVIDIA GeForce RTX 4090, Vulkan 1.4.341, Forward+)
-Build: 0.6.0 (Release v0.6.0, main 8d4fa3f; Linux archive and all 5 files verified against SHA256SUMS)
-Impact: degraded
-Owner's words: "It looks pretty good, especially the moving light and the shadows. on Day, the air looks somehow a bit foggy. Sunset and sunrise colors are a bit overstated, but don't change that. I kind of like it. The high resolution box is clearly visible apart from the other lower resolution ones. But Terran seems good, otherwise the matterhorn is pretty ugly though."
-What happened: First look at 0.6.0 on the RTX 4090 PC. Moving light and shadows look good, terrain looks good overall, and sunrise/sunset colours are overstated in a way the owner explicitly wants kept ("don't change that"). Three visual issues reported: (1) by day the air looks somewhat foggy; (2) the 2 x 3 km high-resolution village box is clearly visible against the surrounding lower-resolution far terrain; (3) the Matterhorn looks ugly.
-Expected: Clearer daytime air; less visible transition between high-res and surrounding terrain; a better-looking Matterhorn; sunrise and sunset colours left unchanged.
-Repro / where exactly: 0.6.0 Linux release build, free-fly camera viewing the village, far mountains and Matterhorn by day and at sunrise/sunset.
-Screenshots: none (distant views from the same session filed under FB-010)
-Possibly same as: —
-
 ### FB-004 · 2026-10-17 · design · Whole game / 0.3.0 owner test results (the M3 release's test list)
 Machine: linux (the owner's laptop, not the RTX 4090 PC: RTX 3060 Laptop GPU 6 GB plus AMD Vega iGPU, game on the NVIDIA GPU via prime-run, Vulkan 1.4.341, Forward+; EndeavourOS, KDE Plasma on Wayland, NVIDIA driver 610.57.04, 15 GB RAM, 1920x1080 at 300 Hz, windowed, on AC, performance profile)
 Build: 0.3.0 (dist 5f08379, all 10 files match the README's SHA-256 block; pause screen shows "mattini 0.3.0")

@@ -6,8 +6,8 @@ Open items only. Shipped and answered items live in `docs/history/` and
 
 ## Open now
 
-**Release 0.7.0 ("The Alpine Ring & Far Shadows") — GO (`docs/briefs/v0.7.0-plan.md`); active
-work resolving `FB-009` and `FB-010` plus `0.6.0`'s P2.**
+**Release 0.7.0 ("The Alpine Ring & Far Shadows") — built, checked and recorded 2026-12-01 (`docs/releases/v0.7.0.md`); a draft GitHub Release waits for the owner
+to publish it: https://github.com/Treak23/mattini/releases.**
 
 **Release 0.6.0 — built, checked and recorded 2026-11-05 (`docs/releases/v0.6.0.md`); a draft GitHub Release waits for the owner
 to publish it: https://github.com/Treak23/mattini/releases.** The far mountains drawn from swissALTIRegio and SWISSIMAGE 2 m (SPEC §13
@@ -204,6 +204,10 @@ Round V1 (`docs/reviews/M3-V1.md`, the verification pass: every R1 fix verified,
 
 ## Shipped
 
+- **0.7.0** — 2026-12-01 — The Alpine Ring & Far Shadows (`FB-009`, `FB-010`, STAC retry, XDG isolation): 8192 32-bit 30 km
+  directional shadows, Terrain3D 32.7 km reach and border clamping, `HAZE_DENSITY = 1.8e-5` keeping sunrise/sunset colours,
+  15 km conifers, and the 16 x 12 km 10 m alpine ring with 2 m colour, inner/outer skirts, rock shading, and 42 x 43 km
+  far capture-shadow mask (`docs/releases/v0.7.0.md`).
 - **0.6.0** — 2026-11-05 — the far mountains drawn from swissALTIRegio and SWISSIMAGE 2 m, shading the village; the camera over
   them; the Release's pinned Python and sha-on-main check (`docs/releases/v0.6.0.md`).
 - **0.5.0** — 2026-10-30 — the photo's own shadows softened, the haze, the clock's note, the first GitHub Release

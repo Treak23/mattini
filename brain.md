@@ -1,9 +1,10 @@
 # brain.md — mattini, the whole picture in one file
 
-Orientation for any session. Current as of **2026-11-05 — version 0.6.0 (the far mountains drawn from swissALTIRegio and
-SWISSIMAGE 2 m around the village and shading it, the camera over them, the Release notes' placeholders, the Release build's
-pinned Python and sha-on-main check; built from `main` `8d4fa3f`, recorded in `docs/releases/v0.6.0.md`; no P0 or P1 open)
-waits as a draft Release for the owner to publish** (0.5.0 was published 2026-10-31 as `v0.5.0`, the rollback; `dist` holds
+Orientation for any session. Current as of **2026-12-01 — version 0.7.0 ("The Alpine Ring & Far Shadows": 8192 32-bit 30 km
+directional shadows, Terrain3D 32.7 km reach and border clamping, `HAZE_DENSITY = 1.8e-5` keeping sunrise/sunset colours,
+15 km conifers, 16 x 12 km 10 m alpine ring with 2 m colour, inner/outer skirts, rock shading, and 42 x 43 km far shadow
+mask; built from `main` `0b08728`, recorded in `docs/releases/v0.7.0.md`; no P0, P1 or P2 open) waits as a draft Release
+for the owner to publish** (0.5.0 was published 2026-10-31 as `v0.5.0`, and 0.6.0 waits as a draft Release; `dist` holds
 0.1.0 to 0.3.1) (update this header when a phase closes). `CLAUDE.md` (rules) and
 `docs/SPEC.md` (design) outrank this file.
 
@@ -33,15 +34,15 @@ copies it into the generated manifest, and the game learns the origin only from 
 ## 4. STACK
 Godot 4.6.3 (standard build, Forward+), GDScript, Terrain3D 1.0.2, GUT 9.6.1, gdtoolkit
 4.5.0; Python 3.13 via uv with a committed lockfile; pytest and ruff; rasterio and numpy
-from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the last gate (0.6.0's release gate
-from a fresh clone of `8d4fa3f`, 2026-11-05): pytest 4309 passed, 7 network tests deselected; GUT 78 scripts, 561 tests, 23084
-asserts; the gate's render step passes, five RENDER lines (RENDER trees 0.8637, 20 of 20 crowns drawn, repeating exactly).
+from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the last gate (0.7.0's release gate
+from a fresh clone of `0b08728`, 2026-12-01): pytest 4633 passed, 7 network tests deselected; GUT 87 scripts, 32344
+asserts; the gate's render step passes all seven RENDER checks (distance, surroundings, trees, photo, classes, lift, flow).
 
 ## 5. HISTORY
 Per-arc record: `docs/history/ARCS.md`. Releases: `docs/releases/` (0.1.0, 2026-09-25;
 0.2.0, 2026-09-26; 0.3.0, 2026-10-16, `dist` `5f08379`; 0.3.1, 2026-10-26, `dist` `5b51347`; 0.4.0, 2026-10-29,
 recorded, never delivered on its own; 0.5.0, 2026-10-31, GitHub Release `v0.5.0`; 0.6.0, 2026-11-05, a draft Release for the
-owner to publish).
+owner to publish; 0.7.0, 2026-12-01, a draft Release for the owner to publish).
 Lessons: `docs/LESSONS.md`. Ledger: `docs/history/LEDGER.md`.
 
 ## 6. NEXT
@@ -385,6 +386,7 @@ builders, and by its review (M0 R1, `docs/reviews/`).
   (lesson 52). `gh api` on a draft Release's assets works when the container's token is valid (it was this time); the session's
   GitHub tools list a Release but not its assets. A draft has no tag: `get_release_by_tag` 404s until it is published; use
   `list_releases`.
+- **H33 — Clean-clone `data/raw` symlinks and cross-batch pin invariants (measured 2026-12-01, 0.7.0).** (1) `test_repo_hygiene.py::test_raw_generated_and_caches_are_ignored` calls `git check-ignore data/raw/...`, which refuses (`is beyond a symbolic link`) if `data/raw` inside a release-gate clone is a symlink; remove or replace any `data/raw` symlink after pipeline regeneration before running `tools/gate.sh`. (2) `test_v060_10_export_far_terrain.py` enforces `set(blocks) == set(fixes) - {"manifest"}` between `tools/export.sh`'s `BLOCKS` and `game/scripts/main.gd`'s `<BLOCK>_FIX`, so a game batch adding a new `<BLOCK>_FIX` before an export batch updates `BLOCKS` needs a transitional bridge assertion until the export batch lands. (3) Host VPNs dropping IPv6 SYN packets hang `urllib` downloads unless IPv4 `AF_INET` is forced in a one-off runner.
 - Benign: GUT runs end with `WARNING: ObjectDB instances leaked at exit`, a warning line,
   not an error.
 
