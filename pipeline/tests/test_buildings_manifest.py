@@ -96,6 +96,7 @@ def test_a_built_block_is_copied_verbatim(tmp_path):
     assert path.read_bytes() == (GENERATED / "manifest.json").read_bytes()
     manifest = json.loads(path.read_bytes())
     assert set(manifest) == {
+        "alpine",
         "buildings",
         "photo",
         "roofs",
@@ -129,6 +130,7 @@ def test_without_a_description_the_block_is_null_whatever_the_buildings_config_s
 def test_the_real_config_without_buildings_gives_a_null_block(tmp_path):
     manifest = json.loads(write_manifest(tmp_path).read_bytes())
     assert set(manifest) == {
+        "alpine",
         "buildings",
         "photo",
         "roofs",

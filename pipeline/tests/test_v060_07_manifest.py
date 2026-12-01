@@ -62,6 +62,7 @@ from mattini.world import load_world
 REPO = Path(__file__).resolve().parents[2]
 SHARED = REPO / "tests" / "shared"
 TOP_LEVEL = {
+    "alpine",
     "buildings",
     "photo",
     "roofs",
@@ -100,48 +101,49 @@ COLOUR_KEYS = {
     "colour_source",
     "filled_fraction",
 }
+ALPINE_LINE = '  "alpine": null,'
 LINE = '  "surroundings": null,'
-# Each earlier fixture's committed manifest: v0.5.0-02's SHA-256 (before), this brief's (after).
+# Each earlier fixture's committed manifest: v0.5.0-02's SHA-256 (before), v0.7.0-05's (after).
 FIXTURES = {
     "terrain_fixture": (
         "3d5d9e353dec37c32a0e0f3aaef90871e5eebcad6f4ee6ffcc03594e44e24fab",
-        "7da6238dc7cad625ecab5039be762c7d9518b001f7c5ab5524597fca27f36cd1",
+        "458197be732546e03aca7e5c50c72dfbbcc66ec790b28edd19f21c2dd3e5cbb5",
     ),
     "terrain_fixture_nw": (
         "fd2481dffa88ebbc7be198fabc8758a7d7fb6c6a1502fb88c7d6aae91597ca84",
-        "d5b2566d7467cc9278bf6ab720869f288432e9947fea18ffbdd51b9a7a46ff97",
+        "be85bff93de7d250210a4159ee212adbbd3a9f6fe72d18bd3578632826abeb77",
     ),
     "buildings_fixture": (
         "5814d95c2af053eb1955b2762599fbacbe9aabe61859c03e7ebcf925ed67770d",
-        "e21c525b8d8c714fd92feec7e8945730a015e62879ded0f54ee697dccaa6e442",
+        "9c5c7a67b232198cc650de1abc7c40f2267ba96df14f5f368d6af188e9457dc3",
     ),
     "photo_fixture": (
         "252c92a7bc858aa0169cb6eaccc199719f86a46b36c54f6dd4c04cda92ac611f",
-        "72a550df79c733392eabbad4dfca3602b4d6e68fc3d73cb2bf78883f0414c1a7",
+        "afd18127a8eb9e118f9819f2c9b600c3070b25109597f88fc6c02869baed8c31",
     ),
     "roofs_fixture": (
         "f65abc0b7fc685fa53005bd1e37cc92fb57d24e2ab30a04ba209a18bcb47bea7",
-        "396e5b2b70165992d709762bfac7ae9412131df2de7aa14cf0e3a5f7550a3ee6",
+        "9392eae86bba4a6718a450aa401ad97c34d8fd10f52f5af64278508cbd759bb0",
     ),
     "surfaces_fixture": (
         "1df51af7602407115ddba5c990c6e02ca8aaabae902fe8f8de40fe12fb8843e5",
-        "6e9300dfccee77d47b2af3a087b0fc0b2f1eed14c6d98337922720fb7adeb22a",
+        "c1dc5637c74eff2dd6b593d04c5479684ed2ca8bcb930e4f684bf25f25d749d4",
     ),
     "trees_fixture": (
         "c9066f6d68ce27cc71c5db1ccb649ea5fa829c1f6d7968fb6b1e75b4dc885645",
-        "8bd7a99d986ab30aa98c2eaa8956108d7295ef6d2936ec682526f5ad99a8ff5b",
+        "e5ca4df06b450b7de86a9ef8fe99bbed3dfc57675bb7f2b7bbf1ba7c805815b9",
     ),
     "shadows_fixture": (
         "0ffcf8984de34e783aa301d270de6af004dfbb2d0ba74bfd493f6cc90c2b90ea",
-        "d4bceb8f9c77daf4cd5efa2355b4b4d90df555c98bb04c476bfc854483108993",
+        "7b88eed3a88c2d41ce07670bdfd862f55b443ba15da22487fc5381fbcd7bc1f5",
     ),
 }
 # The far colour fixture built by both steps: the manifest's SHA-256 and size.
-FARCOLOUR_MANIFEST = ("ae165f6142dfa85f0baa75bb4929cf34e0fd08162ac2225a8e5575fbfa81218a", 2219)
-# brief v0.6.0-08's committed manifest of the surroundings fixture (the game's design data)
+FARCOLOUR_MANIFEST = ("7b19d098e40184f1b8c9a52bf3452b40c30331dca65b4634e279c1f836044743", 2237)
+# brief v0.6.0-08's committed manifest of the surroundings fixture (updated in v0.7.0-05)
 SURROUNDINGS_FIXTURE_MANIFEST = (
-    "c75b7bd7ee0b98249b6cb1f8bdb2cf570da075ac1c48a291de3d71241b11f557",
-    2206,
+    "51cbcc553705d1171be7af2a0ded43c18f75c19b8e75201d793dde0d0e7a7a66",
+    2224,
 )
 
 
@@ -197,6 +199,8 @@ def test_an_earlier_fixture_s_manifest_is_its_previous_text_with_one_null_line(n
     before, after = FIXTURES[name]
     assert _sha(raw) == after, name
     lines = raw.decode("utf-8").split("\n")
+    assert lines.count(ALPINE_LINE) == 1, name
+    lines.remove(ALPINE_LINE)
     assert lines.count(LINE) == 1, name
     at = lines.index(LINE)
     assert lines[at + 1].startswith('  "terrain": '), name

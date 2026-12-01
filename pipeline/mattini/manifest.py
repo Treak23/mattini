@@ -1,6 +1,6 @@
 """The generated manifest: the game's only source of generated data (docs/SPEC.md §8).
 
-Its top level is exactly `buildings`, `photo`, `roofs`, `schema`, `shadows`, `sky`,
+Its top level is exactly `alpine`, `buildings`, `photo`, `roofs`, `schema`, `shadows`, `sky`,
 `surfaces`, `surroundings`, `terrain`, `trees`, `world` and `world_sha256`. Its `world` block is config/world.json verbatim, with
 the SHA-256 of the file's bytes, so the game learns the origin and axes only from here (Hard
 Rule 4). Every other block is the description its step wrote next to its files, copied
@@ -37,6 +37,13 @@ Each built half is checked as below, the heights first, in its own error class
 (`SurroundingsError`, `FarColourError`); the lock's fit is asked with the surroundings config
 this module was given, never the committed file.
 
+The `alpine` block (brief v0.7.0-05) is the alpine ring's 29-key description
+`alpine/<area>.json` for the one area config/alpine.json names, checked through
+`alpine.inspect_alpine` against config/alpine.json, config/surroundings.json, config/shadows.json,
+config/world.json, config/datasets.json, config/datasets.lock.json and the written heights, colour
+and shadow files, or null when absent; config/alpine.json is loaded and checked even when the
+step has not run.
+
 For a block that is built, the checks come in the steps' own order (briefs M3-01, M3-13).
 For the terrain and the buildings it is the steps': the expected values' `computed_for` is
 compared with the world config first; then the lock must fit the datasets config and the
@@ -72,6 +79,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from mattini import alpine
+from mattini.alpine import ALPINE_CONFIG_PATH, load_alpine_config
 from mattini.buildings import (
     BUILDINGS_CONFIG_PATH,
     built_buildings_block,
@@ -199,6 +208,7 @@ def build_manifest(
     trees_config_path: Path | str = TREES_CONFIG_PATH,
     shadows_config_path: Path | str = SHADOWS_CONFIG_PATH,
     surroundings_config_path: Path | str = SURROUNDINGS_CONFIG_PATH,
+    alpine_config_path: Path | str = ALPINE_CONFIG_PATH,
     sky_config_path: Path | str = SKY_CONFIG_PATH,
 ) -> dict:
     """The manifest's contents; refuses a world config the loader refuses and any built block
@@ -216,6 +226,7 @@ def build_manifest(
     trees_config = load_trees_config(trees_config_path)
     shadows_config = load_shadows_config(shadows_config_path)
     surroundings_config = load_surroundings_config(surroundings_config_path)
+    alpine_config = load_alpine_config(alpine_config_path)
     sky_config = load_sky_config(sky_config_path)
 
     @functools.cache
@@ -312,7 +323,18 @@ def build_manifest(
         colour = built_farcolour_block(
             out_dir, surroundings_config, world, world_sha256, datasets, lock()
         )
+    alpine_block = alpine.inspect_alpine(
+        out_dir,
+        alpine_config,
+        surroundings_config,
+        shadows_config,
+        world,
+        world_sha256,
+        datasets,
+        lock_path,
+    )
     return {
+        "alpine": alpine_block,
         "buildings": buildings,
         "photo": photo,
         "roofs": roofs,
@@ -344,6 +366,7 @@ def write_manifest(
     trees_config_path: Path | str = TREES_CONFIG_PATH,
     shadows_config_path: Path | str = SHADOWS_CONFIG_PATH,
     surroundings_config_path: Path | str = SURROUNDINGS_CONFIG_PATH,
+    alpine_config_path: Path | str = ALPINE_CONFIG_PATH,
     sky_config_path: Path | str = SKY_CONFIG_PATH,
 ) -> Path:
     """Write `<out_dir>/manifest.json` and return its path; a refusal writes nothing.
@@ -365,6 +388,7 @@ def write_manifest(
         trees_config_path=trees_config_path,
         shadows_config_path=shadows_config_path,
         surroundings_config_path=surroundings_config_path,
+        alpine_config_path=alpine_config_path,
         sky_config_path=sky_config_path,
     )
     text = json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False)

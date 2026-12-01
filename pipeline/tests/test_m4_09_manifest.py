@@ -52,6 +52,7 @@ REPO = Path(__file__).resolve().parents[2]
 SHARED = REPO / "tests" / "shared"
 SHADOWS_FIXTURE = SHARED / "shadows_fixture"
 TOP_LEVEL = {
+    "alpine",
     "buildings",
     "photo",
     "roofs",
@@ -66,6 +67,7 @@ TOP_LEVEL = {
     "world_sha256",
 }
 BLOCKS = sorted(TOP_LEVEL - {"schema", "world", "world_sha256"})
+ALPINE_LINE = '  "alpine": null,'
 SHADOWS_LINE = '  "shadows": null,'
 SURROUNDINGS_LINE = '  "surroundings": null,'  # brief v0.6.0-07's line, before `terrain`
 # Each M2 and M3 fixture's committed manifest before brief v0.5.0-02 (v0.4.0-07's, ten keys).
@@ -81,15 +83,14 @@ PREVIOUS = {
 # A folder holding only the fixture's sky description: the manifest's SHA-256 and size (brief
 # v0.6.0-07: v0.5.0-02's ff90b955… 907 and 136685fd… 908 with the surroundings line, two ways).
 SKY_FIXTURES = {
-    "shadows_fixture": ("8d6640a4db91f6d06ad4f2affae37c2cb3e2dd00273549b87cca0d52183b16d7", 931),
+    "shadows_fixture": ("f11eeb5245ef50acf8cef6bdd024f59befba2ba8fea3ca6a458e052e09d65035", 949),
     "surroundings_fixture": (
-        "d10677511f2ed1340784bd5dcba6f70f478a3b3289cf3619782b2696a0809cc0",
-        932,
+        "6bf9fe6f4335d5763327db29dff422bc5fa67bb53921dee426d229fff263350c",
+        950,
     ),
 }
-# The shadows fixture's committed manifest (new in brief v0.5.0-02, 0ffcf898…, 2077 bytes; brief
-# v0.6.0-07 added the surroundings line): its SHA-256 and size.
-SHADOWS_MANIFEST = ("d4bceb8f9c77daf4cd5efa2355b4b4d90df555c98bb04c476bfc854483108993", 2101)
+# The shadows fixture's committed manifest (v0.7.0-05 added the alpine line): its SHA-256 and size.
+SHADOWS_MANIFEST = ("7b88eed3a88c2d41ce07670bdfd862f55b443ba15da22487fc5381fbcd7bc1f5", 2119)
 
 
 def _sky_only(tmp_path, name: str) -> Path:
@@ -125,10 +126,13 @@ def _shadows_fixture_manifest(out: Path) -> Path:
 
 @pytest.mark.parametrize("name", sorted(PREVIOUS))
 def test_an_m3_fixture_s_manifest_is_its_previous_text_with_two_null_lines(name):
-    """The seven earlier fixtures change by exactly the two lines, nothing else (their blocks,
+    """The seven earlier fixtures change by exactly the null lines, nothing else (their blocks,
     the sky's null, world and world_sha256 stay byte for byte)."""
     raw = (SHARED / name / "generated" / "manifest.json").read_bytes()
     lines = raw.decode("utf-8").split("\n")
+    assert lines.count(ALPINE_LINE) == 1, name
+    assert lines[lines.index(ALPINE_LINE) + 1].startswith('  "buildings": '), name
+    lines.remove(ALPINE_LINE)
     assert lines.count(SURROUNDINGS_LINE) == 1, name
     assert lines[lines.index(SURROUNDINGS_LINE) + 1].startswith('  "terrain": '), name
     lines.remove(SURROUNDINGS_LINE)
@@ -138,7 +142,12 @@ def test_an_m3_fixture_s_manifest_is_its_previous_text_with_two_null_lines(name)
     previous = "\n".join(lines[:at] + lines[at + 1 :]).encode("utf-8")
     assert hashlib.sha256(previous).hexdigest() == PREVIOUS[name], name
     manifest = json.loads(raw)
-    assert set(manifest) == TOP_LEVEL and manifest["shadows"] is None and manifest["sky"] is None
+    assert (
+        set(manifest) == TOP_LEVEL
+        and manifest["alpine"] is None
+        and manifest["shadows"] is None
+        and manifest["sky"] is None
+    )
     assert manifest["surroundings"] is None
 
 

@@ -248,6 +248,7 @@ def test_the_fixture_is_what_its_files_say():
     text = (GENERATED / "manifest.json").read_bytes()
     manifest = json.loads(text.decode("utf-8"))
     assert set(manifest) == {
+        "alpine",
         "buildings",
         "photo",
         "roofs",
@@ -262,6 +263,7 @@ def test_the_fixture_is_what_its_files_say():
         "world_sha256",
     }
     assert [key for key in sorted(manifest) if manifest[key] is None] == [
+        "alpine",
         "photo",
         "shadows",
         "sky",

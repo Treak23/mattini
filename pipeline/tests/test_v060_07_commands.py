@@ -101,6 +101,7 @@ PIPELINE_ORDER = [
     "trees",
     "surroundings",
     "farcolour",
+    "alpine",
     "shadows",
     "sky",
     "manifest",

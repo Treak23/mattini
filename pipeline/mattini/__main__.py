@@ -28,6 +28,13 @@ farphoto` and `download regio`); both read config/surroundings.json through
 block is null until both are built (brief v0.6.0-07). A step without its downloads ends in one
 `mattini: error:` line naming the `download` command, and writes nothing.
 
+`alpine` builds the 10 m alpine ring heights, 2 m colour mosaic and 10 m far capture shadows
+for the configured area from the downloaded swissALTIRegio and SWISSIMAGE 2 m tiles
+(`download regio` and `download farphoto`), reading config/alpine.json through
+`alpine.load_alpine_config`, config/surroundings.json and config/shadows.json, then writes the
+manifest (brief v0.7.0-05). Missing downloads or a refused config end in one `mattini: error:`
+line and write nothing.
+
 `shadows` builds the capture shadows mask of the configured area from the downloaded
 swissSURFACE3D tiles and config/shadows.json, then writes the manifest (brief v0.5.0-02); a
 `shadows` without `download surface` ends in one `mattini: error:` line naming that command.
@@ -51,6 +58,7 @@ import threading
 from pathlib import Path
 
 from mattini import (
+    alpine,
     buildings,
     download,
     farcolour,
@@ -90,6 +98,7 @@ STEPS = {
     "trees": "find the trees in the surface model",
     "surroundings": "build the far terrain's heights from the swissALTIRegio tiles",
     "farcolour": "build the far terrain's colour from the 2 m aerial photo",
+    "alpine": "build the 10 m alpine ring heights, 2 m colour and 10 m far capture shadows",
     "shadows": "build the capture shadows mask from the surface model",
 }
 DATASETS_HELP = (
@@ -195,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         trees.TreesError,
         surroundings.SurroundingsError,
         farcolour.FarColourError,
+        alpine.AlpineError,
         shadows.ShadowsError,
         sky.SkyError,
         OSError,
@@ -415,6 +425,18 @@ def _build_step(step: str, raw_root: Path, out_dir: Path) -> Path:
             datasets,
             pinned,
             surroundings.load_surroundings_config(),
+            raw_root,
+            out_dir,
+            progress=progress,
+        )
+    elif step == "alpine":
+        alpine.build_alpine(
+            world,
+            datasets,
+            pinned,
+            alpine.load_alpine_config(),
+            surroundings.load_surroundings_config(),
+            shadows.load_shadows_config(),
             raw_root,
             out_dir,
             progress=progress,

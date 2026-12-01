@@ -48,7 +48,8 @@ FIXTURE = REPO / "tests" / "shared" / "surroundings_fixture"
 MANIFEST = FIXTURE / "generated" / "manifest.json"
 DESCRIPTION = FIXTURE / "generated" / "surroundings" / "fixture.json"
 COLOUR = FIXTURE / "generated" / "surroundings" / "fixture_colour.jpg"
-MANIFEST_SHA256 = "c75b7bd7ee0b98249b6cb1f8bdb2cf570da075ac1c48a291de3d71241b11f557"
+# Re-pinned in v0.7.0-05 when manifest gained the `"alpine": null` 13th block key.
+MANIFEST_SHA256 = "51cbcc553705d1171be7af2a0ded43c18f75c19b8e75201d793dde0d0e7a7a66"
 COLOUR_SHA256 = "c1d7cf77c72e23a70f650dce87e9027020353ff2cca63cfacdcebdcc64797781"
 COLOUR_KEYS = {
     "colour_cell_m",
