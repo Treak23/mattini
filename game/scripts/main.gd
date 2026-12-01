@@ -404,8 +404,9 @@ static func _project_max_fps() -> int:
 ## missing data pack, opens the error panel. Returns the credits' line of each dataset loaded, one
 ## per distinct line, sorted. It starts with the missing packs, the placeholder colour notes and the
 ## ring grids emptied, so a manifest refused here leaves none of an earlier call's (it runs once,
-## from _ready; test_v060_12_gaps.gd calls it again on a refused manifest to pin the resets, and
-## does not claim a second good read is safe: the nodes it adds are not removed).
+## from _ready; test_v060_12_gaps.gd pins the far resets and test_v070_07_gaps.gd pins the alpine
+## resets on a refused reload, and neither claims a second good read is safe: the nodes it adds are
+## not removed).
 func _load_world() -> PackedStringArray:
 	_missing_packs = PackedStringArray()
 	_far_colour_note = ""
