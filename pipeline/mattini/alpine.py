@@ -328,7 +328,6 @@ def build_alpine(
         alpine_config,
         surroundings_config,
         shadows_config,
-        AlpineError,
     )
 
     regio_entry = lock["datasets"][REGIO]
@@ -411,6 +410,7 @@ def built_alpine_block(
     def fail(message: str) -> AlpineError:
         return AlpineError(f"{path}: {message}; `{STEP_COMMAND}` rebuilds the alpine ring")
 
+    _check_world_refusals(area, world_sha256, alpine_config["areas"][area])
     try:
         tile_lock = read_lock(lock)
     except SurroundingsError as exc:
@@ -424,7 +424,6 @@ def built_alpine_block(
         alpine_config,
         surroundings_config,
         shadows_config,
-        fail,
     )
     block = _load_and_check_sidecar(path, plan, world_sha256, tile_lock, fail)
     _verify_built_files(out_dir, plan, block, fail)
@@ -432,6 +431,18 @@ def built_alpine_block(
 
 
 inspect_alpine = built_alpine_block
+
+
+def _check_world_refusals(area: str, world_sha256: str, settings: dict) -> None:
+    """Refuse a changed world before lock reads, geometry, or datasets checks."""
+    for label, block in (
+        ("heights", settings["computed_for"]),
+        ("colour", settings["colour"]["computed_for"]),
+        ("shadows", settings["shadows"]["computed_for"]),
+    ):
+        problem = world_refusal(ALPINE_CONFIG_NAME, block, world_sha256)
+        if problem:
+            raise AlpineError(f"area {area!r} ({label}): {problem}")
 
 
 def _check_companion_configs(surroundings_config: dict, shadows_config: dict) -> None:
@@ -453,24 +464,28 @@ def _checked(
     alpine_config: dict,
     surroundings_config: dict,
     shadows_config: dict,
-    fail: Callable[[str], AlpineError],
 ) -> _Plan:
     check_alpine_config(alpine_config, ALPINE_CONFIG_NAME)
     _check_companion_configs(surroundings_config, shadows_config)
     area = configured_area(alpine_config)
-    if configured_area(surroundings_config) != area:
-        raise fail(f"{SURROUNDINGS_CONFIG_NAME}: area must match {ALPINE_CONFIG_NAME}'s {area!r}")
-    if configured_area(shadows_config) != area:
-        raise fail(f"{SHADOWS_CONFIG_NAME}: area must match {ALPINE_CONFIG_NAME}'s {area!r}")
-    if world.mapping != OWNER_AXES:
-        raise fail(f"{world.path}: the alpine ring supports only the axes x = +e, y = +h, z = -n")
-    if area not in world.areas:
-        raise fail(f"{world.path}: no area named {area!r} for the alpine config's area")
-
     settings = alpine_config["areas"][area]
+    _check_world_refusals(area, world_sha256, settings)
+    if configured_area(surroundings_config) != area:
+        raise AlpineError(
+            f"{SURROUNDINGS_CONFIG_NAME}: area must match {ALPINE_CONFIG_NAME}'s {area!r}"
+        )
+    if configured_area(shadows_config) != area:
+        raise AlpineError(f"{SHADOWS_CONFIG_NAME}: area must match {ALPINE_CONFIG_NAME}'s {area!r}")
+    if world.mapping != OWNER_AXES:
+        raise AlpineError(
+            f"{world.path}: the alpine ring supports only the axes x = +e, y = +h, z = -n"
+        )
+    if area not in world.areas:
+        raise AlpineError(f"{world.path}: no area named {area!r} for the alpine config's area")
+
     sur_settings = surroundings_config["areas"][area]
     spacing = settings["spacing_m"]
-    cut = _area_box_on_lattice(world, area, spacing, fail)
+    cut = _area_box_on_lattice(world, area, spacing)
     margins = settings["margins_m"]
     box = (
         cut[0] - margins["west"],
@@ -499,8 +514,8 @@ def _checked(
             f"{SURROUNDINGS_CONFIG_NAME} box {list(sur_grid.box)}"
         )
 
-    regio = _regio_config(datasets, fail)
-    far = _far_config(datasets, fail)
+    regio = _regio_config(datasets)
+    far = _far_config(datasets)
 
     colour = settings["colour"]
     colour_cell = colour["cell_m"]
@@ -513,9 +528,8 @@ def _checked(
     shadows_columns = (sur_grid.box[1] - sur_grid.box[0]) // shadows_cell
     shadows_rows = (sur_grid.box[3] - sur_grid.box[2]) // shadows_cell
 
-    _check_world_and_expected(
+    _check_expected(
         area,
-        world_sha256,
         settings,
         box,
         columns,
@@ -555,13 +569,11 @@ def _checked(
     )
 
 
-def _area_box_on_lattice(
-    world: World, area: str, spacing: int, fail: Callable[[str], AlpineError]
-) -> Box:
+def _area_box_on_lattice(world: World, area: str, spacing: int) -> Box:
     corners = []
     for name, value in zip(("e_min", "e_max", "n_min", "n_max"), world.area(area), strict=True):
         if not (float(value).is_integer() and int(value) % spacing == 0):
-            raise fail(
+            raise AlpineError(
                 f"{world.path}: area {area!r}: {name} {value!r} is not a multiple of the "
                 f"{spacing} m spacing"
             )
@@ -569,25 +581,25 @@ def _area_box_on_lattice(
     return (corners[0], corners[1], corners[2], corners[3])
 
 
-def _regio_config(datasets: object, fail: Callable[[str], AlpineError]) -> dict:
+def _regio_config(datasets: object) -> dict:
     try:
         return regio_config(datasets, lambda message: AlpineError(message))
     except SurroundingsError as exc:
         raise AlpineError(str(exc)) from exc
 
 
-def _far_config(datasets: object, fail: Callable[[str], AlpineError]) -> dict:
+def _far_config(datasets: object) -> dict:
     config = datasets.get(DATASET) if isinstance(datasets, dict) else None
     if not isinstance(config, dict):
-        raise fail(f"{DATASETS_CONFIG_NAME} has no {DATASET!r} dataset")
+        raise AlpineError(f"{DATASETS_CONFIG_NAME} has no {DATASET!r} dataset")
     for key in ("attribution", "collection", "edition"):
         if not (isinstance(config.get(key), str) and config[key]):
-            raise fail(
+            raise AlpineError(
                 f"{DATASETS_CONFIG_NAME}: {DATASET} {key} must be a text, found {config.get(key)!r}"
             )
     resolution = config.get("resolution_m")
     if type(resolution) is not int or resolution < 1 or TILE_M % resolution:
-        raise fail(
+        raise AlpineError(
             f"{DATASETS_CONFIG_NAME}: {DATASET} resolution_m must be a positive integer dividing "
             f"{TILE_M}, found {resolution!r}"
         )
@@ -623,9 +635,8 @@ def _check_cell_alignment(
         )
 
 
-def _check_world_and_expected(
+def _check_expected(
     area: str,
-    world_sha256: str,
     settings: dict,
     box: Box,
     columns: int,
@@ -637,14 +648,6 @@ def _check_world_and_expected(
     sur_grid: Grid,
     sur_settings: dict,
 ) -> None:
-    for label, block in (
-        ("heights", settings["computed_for"]),
-        ("colour", settings["colour"]["computed_for"]),
-        ("shadows", settings["shadows"]["computed_for"]),
-    ):
-        problem = world_refusal(ALPINE_CONFIG_NAME, block, world_sha256)
-        if problem:
-            raise AlpineError(f"area {area!r} ({label}): {problem}")
 
     checks = (
         ("expected_lv95_box", _box_block(box), settings["expected_lv95_box"]),
