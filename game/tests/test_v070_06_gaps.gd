@@ -977,3 +977,24 @@ func test_outer_surroundings_3arg_cuts_seam_normals_skirt_and_edges() -> void:
 				var ix := v.x > syn.x_min + 1.0 and v.x < syn.x_min + 2399.0
 				assert_false(ix and v.z > syn.z_min + 1.0 and v.z < syn.z_min + 2399.0)
 			assert_not_null(res.get_node_or_null("Skirt"))
+	var w_frac := WorldConfig.from_manifest(path)
+	var syn_s := _hand_alpine(41, 3)
+	syn_s.spacing_m = 500.0
+	syn_s.x_min = w_frac.to_local(2584000.0, 1095500.0, 0.0).x
+	syn_s.z_min = w_frac.to_local(2584000.0, 1095500.0, 0.0).z
+	var out_s := SurroundingsGrid.new()
+	out_s.spacing_m = 500.0
+	out_s.columns = 81
+	out_s.rows = 5
+	out_s.x_min = w_frac.to_local(2570000.0, 1096000.0, 0.0).x
+	out_s.z_min = w_frac.to_local(2570000.0, 1096000.0, 0.0).z
+	out_s.heights = PackedFloat32Array()
+	out_s.heights.resize(405)
+	out_s.heights.fill(400.0)
+	out_s.colour_texture = outer.colour_texture
+	var ew := w_frac.to_local(2584000.0, 1095000.0, 0.0)
+	var has_ew := false
+	for ch_f in _chunks(SurroundingsLoader.create(out_s, _parent(), syn_s)):
+		for v: Vector3 in ch_f.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			has_ew = has_ew or (absf(v.x - ew.x) < 0.05 and absf(v.z - ew.z) < 0.05)
+	assert_true(has_ew, "west seam vertex on interior row must NOT be cut")
