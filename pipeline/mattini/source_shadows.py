@@ -74,6 +74,7 @@ BLOCK_KEYS = frozenset(
         "world_sha256",
     }
 )
+OPTIONAL_BLOCK_KEYS = frozenset({"nodata_pixels"})
 
 Box = tuple[float, float, float, float]
 Progress = Callable[[str], None]
@@ -343,8 +344,8 @@ def corridor_tiles(
     return sorted(kept)
 
 
-def _read_tile_cell_heights(path: Path, tile: str, expected_sha256: str) -> np.ndarray:
-    """Verify SHA-256 and GeoTIFF properties of `tile`, returning `1000 x 1000` float32 1 m heights."""
+def _read_tile_cell_heights(path: Path, tile: str, expected_sha256: str) -> tuple[np.ndarray, int]:
+    """Verify SHA-256 and GeoTIFF of `tile`; return `(1000 x 1000 float32 1 m heights, nodata_count)`."""
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -389,20 +390,27 @@ def _read_tile_cell_heights(path: Path, tile: str, expected_sha256: str) -> np.n
     bad = ~np.isfinite(data)
     if nodata is not None:
         bad |= data == np.float32(nodata)
-    if bad.any():
-        i, j = (int(v) for v in np.argwhere(bad)[0])
-        raise fail(
-            f"pixel (row {i}, column {j}) at LV95 ({west + j * CELL_M}, {north - i * CELL_M}) "
-            f"is {data[i, j]!r}, not a height (nodata {nodata!r})"
-        )
-    return cell_heights(data).astype(np.float32)
+    nodata_count = int(bad.sum())
+    if nodata_count:
+        data = data.copy()
+        data[bad] = np.nan
+    return cell_heights(data).astype(np.float32), nodata_count
+
+
+def _cells_bounds(cells: np.ndarray) -> tuple[float, float]:
+    """Return `(min_h, max_h)` over finite cells, or `(inf, -inf)` if all cells are NaN."""
+    finite = np.isfinite(cells)
+    if not finite.any():
+        return (math.inf, -math.inf)
+    valid_cells = cells[finite]
+    return (float(valid_cells.min()), float(valid_cells.max()))
 
 
 def _scan_tile_bounds(args: tuple[Path, str, str]) -> tuple[str, tuple[float, float]]:
     """Pre-pass worker: verify tile and return `(tile, (min_h, max_h))`."""
     path, tile, expected_sha = args
-    cells = _read_tile_cell_heights(path, tile, expected_sha)
-    return tile, (float(cells.min()), float(cells.max()))
+    cells, _ = _read_tile_cell_heights(path, tile, expected_sha)
+    return tile, _cells_bounds(cells)
 
 
 def _cast_shadow_slice(
@@ -633,9 +641,10 @@ def _sidecar_dict(
     threshold_m: float,
     entry_sha: str,
     world_sha256: str,
+    nodata_pixels: int = 0,
 ) -> dict:
     e_min, e_max, n_min, n_max = tile_box(tile)
-    return {
+    sidecar: dict = {
         "cell_m": float(CELL_M),
         "columns": TILE_PIXELS,
         "entry_sha256": entry_sha,
@@ -652,6 +661,22 @@ def _sidecar_dict(
         "tile": tile,
         "world_sha256": world_sha256,
     }
+    if nodata_pixels > 0:
+        sidecar["nodata_pixels"] = nodata_pixels
+    return sidecar
+
+
+def _has_valid_sidecar_keys(meta: object, *, is_absent: bool) -> bool:
+    if not isinstance(meta, dict):
+        return False
+    extra = set(meta) - BLOCK_KEYS
+    if not (BLOCK_KEYS <= set(meta)) or not (extra <= OPTIONAL_BLOCK_KEYS):
+        return False
+    if "nodata_pixels" in meta:
+        nodata_pixels = meta["nodata_pixels"]
+        if is_absent or type(nodata_pixels) is not int or nodata_pixels < 1:
+            return False
+    return True
 
 
 def _is_up_to_date(
@@ -674,7 +699,7 @@ def _is_up_to_date(
         meta = json.loads(json_path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
         return None
-    if not isinstance(meta, dict) or set(meta) != BLOCK_KEYS:
+    if not _has_valid_sidecar_keys(meta, is_absent=(source == "absent")):
         return None
     e_min, e_max, n_min, n_max = tile_box(tile)
     expected_box = {"e_max": e_max, "e_min": e_min, "n_max": n_max, "n_min": n_min}
@@ -709,7 +734,7 @@ def _is_up_to_date(
 def _build_tile_from_cache(
     tile: str,
     halo: list[str],
-    cache: OrderedDict[str, np.ndarray],
+    cache: OrderedDict[str, tuple[np.ndarray, int]],
     raw_dir: Path,
     pinned: dict[str, dict],
     shadows_dir: Path,
@@ -730,22 +755,27 @@ def _build_tile_from_cache(
     cols = (e_max_km - e_min_km + 1) * side
     heights = np.full((rows, cols), np.nan, dtype=np.float64)
     valid = np.zeros((rows, cols), dtype=bool)
+    tile_nodata_pixels = 0
 
     for htile in halo:
         if htile in cache:
             cache.move_to_end(htile)
-            cells = cache[htile]
+            cells, nodata_count = cache[htile]
         else:
             item = pinned[htile]
-            cells = _read_tile_cell_heights(raw_dir / item["file"], htile, item["sha256"])
-            cache[htile] = cells
+            cells, nodata_count = _read_tile_cell_heights(
+                raw_dir / item["file"], htile, item["sha256"]
+            )
+            cache[htile] = (cells, nodata_count)
             if len(cache) > WORKER_CACHE_TILES:
                 cache.popitem(last=False)
+        if htile == tile:
+            tile_nodata_pixels = nodata_count
         ue, un = coords[htile]
         r0 = (n_max_km - un) * side
         c0 = (ue - e_min_km) * side
         heights[r0 : r0 + side, c0 : c0 + side] = cells
-        valid[r0 : r0 + side, c0 : c0 + side] = True
+        valid[r0 : r0 + side, c0 : c0 + side] = np.isfinite(cells)
 
     te, tn = coords[tile]
     tr0 = (n_max_km - tn) * side
@@ -771,6 +801,7 @@ def _build_tile_from_cache(
         threshold_m=threshold_m,
         entry_sha=entry_sha,
         world_sha256=world_sha256,
+        nodata_pixels=tile_nodata_pixels,
     )
     _replace(shadows_dir / f"{tile}.png", png)
     _replace(shadows_dir / f"{tile}.json", _json_bytes(sidecar))
@@ -788,7 +819,7 @@ def _worker_batch(
     world_sha256: str,
 ) -> list[dict]:
     """Process a contiguous column chunk of Swiss tiles with a bounded per-worker LRU cache."""
-    cache: OrderedDict[str, np.ndarray] = OrderedDict()
+    cache: OrderedDict[str, tuple[np.ndarray, int]] = OrderedDict()
     results = []
     for tile, halo in batch:
         results.append(
@@ -962,14 +993,16 @@ def build_source_shadows(
         say(f"scanning {len(needed_raw)} surface tiles for {len(swiss_todo)} shadow masks")
 
         tile_bounds: dict[str, tuple[float, float]] = {}
-        cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        cache: OrderedDict[str, tuple[np.ndarray, int]] = OrderedDict()
         if resolved_workers == 1 or len(needed_raw) <= 2:
             for htile in needed_raw:
                 item = pinned[htile]
-                cells = _read_tile_cell_heights(raw_dir / item["file"], htile, item["sha256"])
-                tile_bounds[htile] = (float(cells.min()), float(cells.max()))
+                cells, nodata_count = _read_tile_cell_heights(
+                    raw_dir / item["file"], htile, item["sha256"]
+                )
+                tile_bounds[htile] = _cells_bounds(cells)
                 if resolved_workers == 1 and len(needed_raw) <= WORKER_CACHE_TILES:
-                    cache[htile] = cells
+                    cache[htile] = (cells, nodata_count)
         else:
             scan_args = [
                 (raw_dir / pinned[htile]["file"], htile, pinned[htile]["sha256"])
@@ -1049,8 +1082,13 @@ def read_source_shadow_tile(source_root: Path | str, tile: str) -> tuple[np.ndar
         raise ShadowsError(f"{json_path}: cannot read source shadow sidecar: {exc}") from exc
     except (UnicodeDecodeError, ValueError) as exc:
         raise ShadowsError(f"{json_path}: not valid JSON: {exc}") from exc
-    if not isinstance(meta, dict) or set(meta) != BLOCK_KEYS:
-        raise ShadowsError(f"{json_path}: sidecar must have keys {sorted(BLOCK_KEYS)}")
+    if not _has_valid_sidecar_keys(
+        meta, is_absent=(isinstance(meta, dict) and meta.get("source") == "absent")
+    ):
+        raise ShadowsError(
+            f"{json_path}: sidecar must have keys {sorted(BLOCK_KEYS)} "
+            f"(optional {sorted(OPTIONAL_BLOCK_KEYS)})"
+        )
     if meta["tile"] != tile or meta["file"] != f"shadows/{tile}.png":
         raise ShadowsError(
             f"{json_path}: unexpected tile {meta['tile']!r} or file {meta['file']!r}"

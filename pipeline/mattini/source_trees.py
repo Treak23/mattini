@@ -83,6 +83,7 @@ SIDECAR_KEYS = frozenset(
         "world_sha256",
     }
 )
+OPTIONAL_SIDECAR_KEYS = frozenset({"surface_nodata_filled"})
 BOX_KEYS = frozenset({"e_max", "e_min", "n_max", "n_min"})
 
 Box = tuple[float, float, float, float]
@@ -815,8 +816,10 @@ def _interpolate_regio_tile(
 # --------------------------------------------------------------- raster tile assembly
 
 
-def _read_geo_tile(path: Path, tile: str, sha256: str, dataset: str) -> np.ndarray:
-    """Verify SHA-256 and read one 1 km `2000 × 2000` float32 GeoTIFF."""
+def _read_geo_tile(
+    path: Path, tile: str, sha256: str, dataset: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Verify SHA-256 and read one 1 km `2000 × 2000` float32 GeoTIFF and its `bad` mask."""
     e_km, n_km = parse_tile_id(tile)
     west, north = float(e_km * TILE_M), float((n_km + 1) * TILE_M)
     raw = _verified_bytes(path, f"{dataset} tile {tile}", sha256, dataset)
@@ -850,13 +853,13 @@ def _read_geo_tile(path: Path, tile: str, sha256: str, dataset: str) -> np.ndarr
     bad = ~np.isfinite(data)
     if nodata is not None:
         bad |= data == np.float32(nodata)
-    if bad.any():
+    if bad.any() and dataset != "swisssurface3d":
         i, j = (int(v) for v in np.argwhere(bad)[0])
         raise fail(
             f"pixel (row {i}, column {j}) at LV95 ({west + j * SOURCE_M}, "
             f"{north - i * SOURCE_M}) is {data[i, j]!r}, not a height (nodata {nodata!r})"
         )
-    return data
+    return data, bad
 
 
 def _edge_clamp_dtm(grid: list[list[np.ndarray | None]]) -> None:
@@ -926,18 +929,19 @@ def _edge_clamp_dtm(grid: list[list[np.ndarray | None]]) -> None:
             grid[dr][dc] = np.full((TILE_PIXELS, TILE_PIXELS), fallback, dtype=np.float32)
 
 
-def _assemble_halo_rasters(task: _TileTask) -> tuple[np.ndarray, np.ndarray]:
-    """Assemble `(6000, 6000)` float32 `(dsm, dtm)` over `task.tile`'s 1-tile halo."""
+def _assemble_halo_rasters(task: _TileTask) -> tuple[np.ndarray, np.ndarray, int]:
+    """Assemble `(6000, 6000)` float32 `(dsm, dtm)` and center `surface_nodata_filled` count."""
     e_km, n_km = parse_tile_id(task.tile)
     dtm_slots: list[list[np.ndarray | None]] = [[None] * 3 for _ in range(3)]
     dsm_slots: list[list[np.ndarray | None]] = [[None] * 3 for _ in range(3)]
+    center_nodata_filled = 0
 
     for dr, dn in enumerate((1, 0, -1)):
         for dc, de in enumerate((-1, 0, 1)):
             nb = f"{e_km + de}-{n_km + dn}"
             alti_item = task.alti_items.get(nb)
             if alti_item is not None:
-                dtm_slots[dr][dc] = _read_geo_tile(
+                dtm_slots[dr][dc], _ = _read_geo_tile(
                     task.alti_dir / alti_item["file"],
                     nb,
                     alti_item["sha256"].lower(),
@@ -947,12 +951,28 @@ def _assemble_halo_rasters(task: _TileTask) -> tuple[np.ndarray, np.ndarray]:
                 dtm_slots[dr][dc] = _interpolate_regio_tile(e_km + de, n_km + dn, task.regio_window)
             surf_item = task.surface_items.get(nb)
             if surf_item is not None:
-                dsm_slots[dr][dc] = _read_geo_tile(
+                tile_dsm, bad = _read_geo_tile(
                     task.surface_dir / surf_item["file"],
                     nb,
                     surf_item["sha256"].lower(),
                     "swisssurface3d",
                 )
+                if bad.any():
+                    tile_dtm = dtm_slots[dr][dc]
+                    if (
+                        alti_item is None
+                        or tile_dtm is None
+                        or not np.isfinite(tile_dtm[bad]).all()
+                    ):
+                        raise SourceTreesError(
+                            f"swisssurface3d tile {nb}: {int(bad.sum())} nodata/non-finite "
+                            f"pixel(s) have no valid swissalti3d pixel to fill from"
+                        )
+                    tile_dsm = tile_dsm.copy()
+                    tile_dsm[bad] = tile_dtm[bad]
+                    if dr == 1 and dc == 1:
+                        center_nodata_filled = int(bad.sum())
+                dsm_slots[dr][dc] = tile_dsm
 
     if dtm_slots[1][1] is None:
         raise SourceTreesError(
@@ -976,7 +996,7 @@ def _assemble_halo_rasters(task: _TileTask) -> tuple[np.ndarray, np.ndarray]:
             dsm[rs, cs] = tile_dsm if tile_dsm is not None else tile_dtm
             dtm_slots[dr][dc] = None
             dsm_slots[dr][dc] = None
-    return dsm, dtm
+    return dsm, dtm, center_nodata_filled
 
 
 # --------------------------------------------------------------- sidecar & atomic writing
@@ -989,9 +1009,11 @@ def _make_sidecar(
     source_name: str,
     world_sha256: str,
     entry_sha256: str,
+    *,
+    surface_nodata_filled: int = 0,
 ) -> dict:
     e_min, e_max, n_min, n_max = tile_box(tile)
-    return {
+    sidecar: dict = {
         "entry_sha256": entry_sha256,
         "file": f"trees/{tile}.bin",
         "format": FORMAT,
@@ -1009,6 +1031,9 @@ def _make_sidecar(
         "trees": tree_records,
         "world_sha256": world_sha256,
     }
+    if surface_nodata_filled > 0:
+        sidecar["surface_nodata_filled"] = surface_nodata_filled
+    return sidecar
 
 
 def _json_bytes(data: dict) -> bytes:
@@ -1044,8 +1069,15 @@ def _existing_sidecar(
         sidecar = json.loads(sidecar_path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
         return None
-    if not isinstance(sidecar, dict) or set(sidecar) != SIDECAR_KEYS:
+    if not isinstance(sidecar, dict):
         return None
+    extra = set(sidecar) - SIDECAR_KEYS
+    if not (SIDECAR_KEYS <= set(sidecar)) or not (extra <= OPTIONAL_SIDECAR_KEYS):
+        return None
+    if "surface_nodata_filled" in sidecar:
+        filled = sidecar["surface_nodata_filled"]
+        if expected_source == "absent" or type(filled) is not int or filled < 1:
+            return None
     e_min, e_max, n_min, n_max = tile_box(tile)
     expected_box = {"e_max": e_max, "e_min": e_min, "n_max": n_max, "n_min": n_min}
     if (
@@ -1086,7 +1118,7 @@ def _existing_sidecar(
 
 def _process_tile_task(task: _TileTask) -> dict:
     """Worker entry point: compute and atomically write one tile's `.bin` and `.json`."""
-    dsm, dtm = _assemble_halo_rasters(task)
+    dsm, dtm, surface_nodata_filled = _assemble_halo_rasters(task)
     halo = halo_box_for_tile(task.tile)
     e_km, n_km = parse_tile_id(task.tile)
     data, tree_records = _place_tile_trees(
@@ -1108,6 +1140,7 @@ def _process_tile_task(task: _TileTask) -> dict:
         "swisssurface3d",
         task.world_sha256,
         task.entry_sha256,
+        surface_nodata_filled=surface_nodata_filled,
     )
     return _write_tile_outputs(task.source_root / "trees", task.tile, data, sidecar)
 

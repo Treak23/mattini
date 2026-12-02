@@ -18,12 +18,14 @@ from synthetic_regio import member_name, raw_regio, xyz_text
 from synthetic_sheets import raw_folder as raw_buildings_folder
 from synthetic_sheets import sheet_zip
 
+from mattini import derive
 from mattini import trees as trees_mod
 from mattini.download import SURFACE
 from mattini.lock import entries_sha256
 from mattini.sheets import sheets_near
 from mattini.source_trees import (
     FORMAT,
+    OPTIONAL_SIDECAR_KEYS,
     RECORD,
     SIDECAR_KEYS,
     SourceTreesError,
@@ -915,3 +917,107 @@ def test_corrupt_checksum_and_nodata_geotiff_refused(tmp_path):
     tif_path.write_bytes(b"corrupted")
     with pytest.raises(SourceTreesError, match="SHA-256"):
         build_source_trees(world, datasets, bad_lock, raw_root, source_root)
+
+
+def test_swisssurface3d_border_nodata_filled_from_swissalti3d_and_no_trees_on_nodata(tmp_path):
+    """swisssurface3d nodata pixels fall back to swissalti3d (0 trees there); missing ALTI refuses."""
+    raw_root = tmp_path / "raw"
+    source_root = tmp_path / "source"
+    datasets = _datasets_config()
+    world = _write_world(tmp_path / "cfg", 2623000.0, 2625000.0, 1095000.0, 1096000.0)
+
+    dtm_w = np.full((2000, 2000), 3127.75, dtype=np.float32)
+    dsm_w = dtm_w.copy()
+    _plant_conifer(dsm_w, dtm_w, 500, 500, 16.0)
+    # Plant a conifer at (1000, 1000) and punch its center pixel with nodata, plus extreme borders.
+    _plant_conifer(dsm_w, dtm_w, 1000, 1000, 18.0)
+    dsm_w[1000, 1000] = np.float32(-9999.0)
+    dsm_w[1999, 0] = np.float32(-9999.0)
+    dsm_w[1999, 1999] = np.float32(np.nan)
+
+    dtm_e = np.full((2000, 2000), 2834.25, dtype=np.float32)
+    dsm_e = dtm_e.copy()
+    _plant_conifer(dsm_e, dtm_e, 600, 600, 14.0)
+
+    alti_entry = _setup_raster_dataset(
+        raw_root, "swissalti3d", datasets["swissalti3d"], {"2623-1095": dtm_w, "2624-1095": dtm_e}
+    )
+    surf_entry = _setup_raster_dataset(
+        raw_root,
+        "swisssurface3d",
+        datasets["swisssurface3d"],
+        {"2623-1095": dsm_w, "2624-1095": dsm_e},
+    )
+    bg_dir = tmp_path / "bg"
+    bg_dir.mkdir(parents=True, exist_ok=True)
+    bldg_lock = raw_buildings_folder(raw_root, datasets, {"1348-11": sheet_zip(bg_dir, [])})
+    _, tlm_entry = _write_tlm_zip(raw_root / "swisstlm3d" / "2026-02", {})
+    lock = {
+        "schema": 1,
+        "datasets": {
+            "swissalti3d": alti_entry,
+            "swissbuildings3d": bldg_lock["datasets"]["swissbuildings3d"],
+            "swisssurface3d": surf_entry,
+            "swisstlm3d": tlm_entry,
+        },
+    }
+
+    res = build_source_trees(world, datasets, lock, raw_root, source_root, workers=1)
+    assert res["built"] == 2
+
+    west_sidecar = json.loads((source_root / "trees" / "2623-1095.json").read_text("utf-8"))
+    assert set(west_sidecar) == SIDECAR_KEYS | OPTIONAL_SIDECAR_KEYS
+    assert west_sidecar["surface_nodata_filled"] == 3
+    coords = {(t["row"], t["column"]) for t in west_sidecar["trees"]}
+    assert (500, 500) in coords
+    assert (1000, 1000) not in coords
+    assert (1999, 0) not in coords
+    assert (1999, 1999) not in coords
+
+    # Clean neighbor tile omits surface_nodata_filled.
+    east_sidecar = json.loads((source_root / "trees" / "2624-1095.json").read_text("utf-8"))
+    assert set(east_sidecar) == SIDECAR_KEYS
+    assert "surface_nodata_filled" not in east_sidecar
+
+    # derive.py accepts sidecar with surface_nodata_filled and rejects invalid count.
+    world_sha = hashlib.sha256(world.path.read_bytes()).hexdigest()
+    _, read_sc = derive._read_source_trees_tile(
+        source_root, "2623-1095", expected_world_sha256=world_sha
+    )
+    assert read_sc["surface_nodata_filled"] == 3
+
+    # Re-run skips cleanly with skip_existing=True.
+    res_skip = build_source_trees(world, datasets, lock, raw_root, source_root, workers=1)
+    assert res_skip["skipped"] == 2 and res_skip["built"] == 0
+
+    # Refuses if swissalti3d has no tile for the swisssurface3d tile with nodata.
+    regio_points = [
+        (2615000 + 5 + 10 * ix, 1094000 + 5 + 10 * iy, 312775)
+        for iy in range(1000)
+        for ix in range(1000)
+    ]
+    _, regio_lock = raw_regio(
+        raw_root,
+        {
+            "tiles": {
+                "2615-1094": {"member": member_name("2615-1094"), "text": xyz_text(regio_points)}
+            }
+        },
+        deflated=True,
+        datasets=datasets,
+    )
+    no_alti_entry = _setup_raster_dataset(
+        raw_root, "swissalti3d", datasets["swissalti3d"], {"2624-1095": dtm_e}, absent=["2623-1095"]
+    )
+    no_alti_lock = {
+        "schema": 1,
+        "datasets": {
+            **lock["datasets"],
+            "swissalti3d": no_alti_entry,
+            "swissaltiregio": regio_lock["datasets"]["swissaltiregio"],
+        },
+    }
+    with pytest.raises(SourceTreesError, match="no valid swissalti3d"):
+        build_source_trees(
+            world, datasets, no_alti_lock, raw_root, tmp_path / "src_no_alti", tiles=["2623-1095"]
+        )

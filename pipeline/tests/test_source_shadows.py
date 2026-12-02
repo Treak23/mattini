@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,8 @@ from mattini import source_shadows
 from mattini.shadows import ShadowsError, capture_mask, load_shadows_config, png_mask
 from mattini.source_shadows import (
     BLOCK_KEYS,
+    OPTIONAL_BLOCK_KEYS,
+    _cells_bounds,
     build_source_shadows,
     capture_mask_with_halo,
     corridor_tiles,
@@ -551,3 +555,84 @@ def test_error_refusals(tmp_path: Path):
     (raw_root / "swisssurface3d" / "2021-2022" / "provenance.json").unlink()
     with pytest.raises(ShadowsError, match="download surface"):
         build_source_shadows(DATASETS, lock, raw_root, source_root, shadows_config=cfg, workers=1)
+
+
+def test_swisssurface3d_border_nodata_propagates_nan_cleanly_and_records_count(tmp_path: Path):
+    """Border nodata pixels emit 0 shadow, cast no shadow, emit no NaN warnings, and record count."""
+    north_tile = np.full((2000, 2000), 1800.0, dtype=np.float32)
+    # Ridge in south of 2623-1095 casts shadow northward into rows ~1200..1800.
+    north_tile[1800:1840, 400:1600] = np.float32(2100.0)
+    # Border nodata (like real Zermatt border tiles) + nodata inside shadowed region at (1600, 800).
+    north_tile[1999, 0] = np.float32(-9999.0)
+    north_tile[1999, 1999] = np.float32(np.nan)
+    north_tile[1600, 800] = np.float32(-9999.0)
+
+    # Southern tile with a nodata pixel and a tall peak in the far south.
+    south_tile = np.full((2000, 2000), 1800.0, dtype=np.float32)
+    south_tile[1999, 0] = np.float32(-9999.0)
+    far_south = np.full((2000, 2000), 1800.0, dtype=np.float32)
+    far_south[100:120, 1200:1400] = np.float32(4800.0)
+
+    raw_root, src_seq, lock = _setup_case(
+        tmp_path / "seq",
+        {"2623-1095": north_tile, "2623-1094": south_tile, "2623-1093": far_south},
+    )
+    src_par = tmp_path / "par"
+    cfg = _make_shadows_config()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        build_source_shadows(DATASETS, lock, raw_root, src_seq, shadows_config=cfg, workers=1)
+        build_source_shadows(DATASETS, lock, raw_root, src_par, shadows_config=cfg, workers=2)
+
+    for tile in ("2623-1095", "2623-1094", "2623-1093"):
+        assert (src_seq / "shadows" / f"{tile}.png").read_bytes() == (
+            src_par / "shadows" / f"{tile}.png"
+        ).read_bytes()
+        assert (src_seq / "shadows" / f"{tile}.json").read_bytes() == (
+            src_par / "shadows" / f"{tile}.json"
+        ).read_bytes()
+
+    mask, meta = read_source_shadow_tile(src_seq, "2623-1095")
+    assert set(meta) == BLOCK_KEYS | OPTIONAL_BLOCK_KEYS
+    assert meta["nodata_pixels"] == 3
+    assert "2623-1093" in meta["halo_tiles"]  # nodata did not corrupt tile_bounds
+    assert np.isin(mask, (0, 255)).all()
+    assert mask[1999, 0] == 0
+    assert mask[1999, 1999] == 0
+    # Shadowed region around (1600, 800) has 255 nearby, while the nodata 1m cell itself is 0.
+    assert (mask[1580:1620, 780:820] == 255).any()
+    assert np.all(mask[1600:1602, 800:802] == 0)
+
+    clean_mask, clean_meta = read_source_shadow_tile(src_seq, "2623-1093")
+    assert set(clean_meta) == BLOCK_KEYS
+    assert "nodata_pixels" not in clean_meta
+    assert np.isin(clean_mask, (0, 255)).all()
+
+    # Re-run skips cleanly with nodata_pixels present in sidecar.
+    again = build_source_shadows(DATASETS, lock, raw_root, src_seq, shadows_config=cfg, workers=1)
+    assert len(again) == 3
+
+
+def test_all_nan_tile_bounds_and_mask_degenerate_edge(tmp_path: Path):
+    """An all-NaN degenerate tile produces finite-safe bounds and an all-zero mask without warnings."""
+    all_nan = np.full((1000, 1000), np.nan, dtype=np.float32)
+    assert _cells_bounds(all_nan) == (math.inf, -math.inf)
+
+    bad_tile = np.full((2000, 2000), -9999.0, dtype=np.float32)
+    clean_tile = np.full((2000, 2000), 1800.0, dtype=np.float32)
+    raw_root, source_root, lock = _setup_case(
+        tmp_path, {"2623-1095": bad_tile, "2624-1095": clean_tile}
+    )
+    cfg = _make_shadows_config()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        build_source_shadows(DATASETS, lock, raw_root, source_root, shadows_config=cfg, workers=2)
+
+    bad_mask, bad_meta = read_source_shadow_tile(source_root, "2623-1095")
+    assert (bad_mask == 0).all()
+    assert bad_meta["nodata_pixels"] == 4_000_000
+    clean_mask, clean_meta = read_source_shadow_tile(source_root, "2624-1095")
+    assert (clean_mask == 0).all()
+    assert "nodata_pixels" not in clean_meta

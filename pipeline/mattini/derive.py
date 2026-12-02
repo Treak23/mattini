@@ -397,11 +397,20 @@ def _read_source_trees_tile(
     json_path = trees_dir / f"{tile}.json"
     bin_path = trees_dir / f"{tile}.bin"
     sidecar = _read_json(json_path, f"source trees sidecar for {tile}")
-    if set(sidecar) != source_trees.SIDECAR_KEYS:
+    extra = set(sidecar) - source_trees.SIDECAR_KEYS
+    if not (source_trees.SIDECAR_KEYS <= set(sidecar)) or not (
+        extra <= source_trees.OPTIONAL_SIDECAR_KEYS
+    ):
         raise DeriveError(
             f"{json_path}: expected keys {sorted(source_trees.SIDECAR_KEYS)}, "
             f"found {sorted(sidecar)}"
         )
+    if "surface_nodata_filled" in sidecar:
+        filled = sidecar["surface_nodata_filled"]
+        if type(filled) is not int or filled < 1:
+            raise DeriveError(
+                f"{json_path}: surface_nodata_filled must be a positive integer, found {filled!r}"
+            )
     if sidecar["tile"] != tile or sidecar["format"] != source_trees.FORMAT:
         raise DeriveError(f"{json_path}: unexpected tile or format")
     if expected_world_sha256 is not None and sidecar["world_sha256"] != expected_world_sha256:
