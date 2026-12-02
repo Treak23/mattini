@@ -508,19 +508,83 @@ func _check() -> bool:
 		alp_sn.queue_free()
 		out_sn.queue_free()
 
+	# 6. Non-rectangular per-1 km-tile cut_tiles mode (municipality without Alpine).
+	var tile_grid := SurroundingsGrid.new()
+	tile_grid.area = "render_tiles"
+	tile_grid.columns = 21
+	tile_grid.rows = 21
+	tile_grid.spacing_m = 200.0
+	tile_grid.lv95_box = {
+		"e_min": 2610000.0, "e_max": 2614000.0, "n_min": 1090000.0, "n_max": 1094000.0
+	}
+	tile_grid.x_min = -2000.0
+	tile_grid.z_min = -2000.0
+	tile_grid.cut_tiles = PackedStringArray(["2611-1091", "2612-1091", "2611-1092"])
+	tile_grid.heights = PackedFloat32Array()
+	tile_grid.heights.resize(21 * 21)
+	for r in 21:
+		for c in 21:
+			var e := 2610000.0 + c * 200.0
+			var n := 1094000.0 - r * 200.0
+			var in_l := (
+				(e > 2611000.0 and e < 2613000.0 and n > 1091000.0 and n < 1092000.0)
+				or (e > 2611000.0 and e < 2612000.0 and n >= 1092000.0 and n < 1093000.0)
+			)
+			tile_grid.heights[r * 21 + c] = NAN if in_l else LEVEL
+	tile_grid.colour_texture = _solid_rgb(Color(GREY, GREY, GREY))
+	tile_grid.shadows_texture = ImageTexture.create_from_image(mask_img)
+	tile_grid.shadows_x0 = -2000.0
+	tile_grid.shadows_z0 = -2000.0
+	tile_grid.shadows_width_m = 4000.0
+	tile_grid.shadows_depth_m = 4000.0
+	var tile_node := SurroundingsLoader.create(tile_grid, scene)
+	cam.position = Vector3(0.0, LEVEL + 2400.0, 0.0)
+	cam.rotation = Vector3(-deg_to_rad(89.5), 0.0, 0.0)
+	light.rotation = Vector3(-deg_to_rad(90.0), 0.0, 0.0)
+	var tile_img := await Common.capture(self)
+	Common.save(tile_img, "render_surroundings_cut_tiles")
+	var t_hole := 0
+	var t_concave := 0
+	for py in range(0, tile_img.get_height(), STEP):
+		for px in range(0, tile_img.get_width(), STEP):
+			var at := Vector2(px + 0.5, py + 0.5)
+			var dir := cam.project_ray_normal(at)
+			if dir.y >= -0.01:
+				continue
+			var orig := cam.project_ray_origin(at)
+			var p := orig + dir * ((LEVEL - orig.y) / dir.y)
+			var lum := Common.lum(tile_img.get_pixel(px, py))
+			if lum < MIN_LUM:
+				continue
+			var in_l_cut := (
+				(p.x > -940.0 and p.x < 940.0 and p.z > 60.0 and p.z < 940.0)
+				or (p.x > -940.0 and p.x < -60.0 and p.z > -940.0 and p.z <= 60.0)
+			)
+			if in_l_cut:
+				t_hole += 1
+			elif p.x > 60.0 and p.x < 940.0 and p.z > -940.0 and p.z < -60.0:
+				t_concave += 1
+	if t_hole != 0:
+		failures.append("cut_tiles drew %d lit pixels inside L-cut" % t_hole)
+	if t_concave < 200:
+		failures.append("cut_tiles drew only %d lit pixels in concave uncut tile" % t_concave)
+	tile_node.queue_free()
+
 	var alp_sk_m: Array = skirt_meds.get("alpine_skirt", [NAN, NAN])
 	var out_sk_m: Array = skirt_meds.get("outer_skirt", [NAN, NAN])
 	var in_hi: Array = seam_stats.get("inner_high", [-1, 0, NAN, NAN])
 	var out_hi: Array = seam_stats.get("outer_high", [-1, 0, NAN, NAN])
 	var summary := (
 		(
-			"cut=%d/%dpx lift_corr=%.4f alp_med=%.3f/%.3f out_med=%.3f/%.3f "
+			"cut=%d/%dpx tile_cut=%d/%dpx lift_corr=%.4f alp_med=%.3f/%.3f out_med=%.3f/%.3f "
 			+ "skirt_px=%d/%d alp_sk=%.3f/%.3f out_sk=%.3f/%.3f "
 			+ "seam_gap=%d/%d,%d/%d rock_std=%.2f(snow=%.2f,flat=%.2f)"
 		)
 		% [
 			hole_lit,
 			outer_lit,
+			t_hole,
+			t_concave,
 			corr,
 			_median(alp_one),
 			_median(alp_zero),

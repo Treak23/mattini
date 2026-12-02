@@ -748,3 +748,132 @@ func test_one_material_textured_with_the_colour_the_skirt_its_own() -> void:
 	assert_eq(own.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED, "the skirt: opaque")
 	assert_eq(own.shading_mode, BaseMaterial3D.SHADING_MODE_PER_PIXEL, "the skirt: per pixel")
 	assert_false(own.disable_fog, "the skirt: the scene's fog applies")
+
+
+func _l_cut_grid(with_shadows := false) -> SurroundingsGrid:
+	var grid := SurroundingsGrid.new()
+	grid.area = "mun_syn"
+	grid.columns = 17
+	grid.rows = 17
+	grid.spacing_m = 250.0
+	grid.lv95_box = {"e_min": 2610000.0, "e_max": 2614000.0, "n_min": 1090000.0, "n_max": 1094000.0}
+	grid.x_min = -2000.0
+	grid.z_min = -2000.0
+	grid.cut_tiles = PackedStringArray(["2611-1091", "2612-1091", "2611-1092"])
+	grid.heights = PackedFloat32Array()
+	grid.heights.resize(17 * 17)
+	for r in 17:
+		for c in 17:
+			var e := 2610000.0 + c * 250.0
+			var n := 1094000.0 - r * 250.0
+			var in_l := (
+				(e > 2611000.0 and e < 2613000.0 and n > 1091000.0 and n < 1092000.0)
+				or (e > 2611000.0 and e < 2612000.0 and n >= 1092000.0 and n < 1093000.0)
+			)
+			grid.heights[r * 17 + c] = NAN if in_l else 1500.0 + 1.5 * c - 0.5 * r
+	var cimg := Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
+	cimg.fill(Color(0.3, 0.4, 0.3))
+	grid.colour_texture = ImageTexture.create_from_image(cimg)
+	if with_shadows:
+		var simg := Image.create_empty(4, 4, false, Image.FORMAT_L8)
+		simg.fill(Color(0.5, 0.5, 0.5, 1.0))
+		grid.shadows_texture = ImageTexture.create_from_image(simg)
+		grid.shadows_x0 = -2000.0
+		grid.shadows_z0 = -2000.0
+		grid.shadows_width_m = 4000.0
+		grid.shadows_depth_m = 4000.0
+	return grid
+
+
+func test_non_rectangular_cut_tiles_builds_mesh_skirt_and_height_at() -> void:
+	var grid := _l_cut_grid(false)
+	var parent := Node3D.new()
+	_built.append(parent)
+	var root := SurroundingsLoader.create(grid, parent)
+	var chunks := _chunks(root)
+	assert_eq(chunks.size(), 1, "4x4 km fits in one chunk")
+	var arrays := _arrays(chunks[0])
+	# 16 x 16 = 256 squares total; 3 cut tiles of 4 x 4 squares = 48 cut -> 208 drawn squares.
+	assert_eq(_triangle_indices(arrays).size(), 2 * 208, "exact non-rectangular drawn squares")
+	var skirt := _skirt(root)
+	assert_not_null(skirt, "L-shaped cut produces a skirt")
+	if skirt != null:
+		var sk_arrays := _arrays(skirt)
+		# L-shape perimeter: 8 tile sides * 4 segments/side = 32 segments = 64 triangles.
+		assert_eq(_triangle_indices(sk_arrays).size(), 64, "exact L-shaped skirt perimeter")
+	# Ground height queries: NaN inside cut tiles, finite in concave 2612-1092 and outer ring.
+	assert_true(is_nan(grid.height_at(-500.0, 500.0)), "2611-1091 is NaN")
+	assert_true(is_nan(SurroundingsLoader.height_at(grid, 500.0, 500.0)), "2612-1091 is NaN")
+	assert_true(is_nan(SurroundingsLoader.height_at(grid, -500.0, -500.0)), "2611-1092 is NaN")
+	assert_false(
+		is_nan(SurroundingsLoader.height_at(grid, 500.0, -500.0)),
+		"uncut concave tile 2612-1092 is finite"
+	)
+	assert_false(
+		is_nan(SurroundingsLoader.height_at(grid, -1500.0, -1500.0)), "outer tile is finite"
+	)
+	assert_true(is_nan(SurroundingsLoader.height_at(grid, -2500.0, 0.0)), "outside box is NaN")
+
+
+func test_municipality_shadows_uses_far_shader_without_alpine() -> void:
+	var grid := _l_cut_grid(true)
+	var parent := Node3D.new()
+	_built.append(parent)
+	var root := SurroundingsLoader.create(grid, parent)
+	var chunks := _chunks(root)
+	assert_eq(chunks.size(), 1)
+	var mat := chunks[0].get_active_material(0) as ShaderMaterial
+	assert_not_null(mat, "municipality shadows uses ShaderMaterial without Alpine")
+	if mat != null:
+		assert_eq(mat.shader.resource_path, SurroundingsLoader.SHADER_PATH)
+		assert_same(mat.get_shader_parameter("albedo_texture"), grid.colour_texture)
+		assert_same(mat.get_shader_parameter("capture_shadow"), grid.shadows_texture)
+		assert_eq(mat.get_shader_parameter("capture_shadow_rect"), grid.shadows_rect())
+		assert_eq(mat.get_shader_parameter("shadow_lift"), SurroundingsLoader.SHADOW_LIFT)
+	var skirt := _skirt(root)
+	assert_not_null(skirt)
+	if skirt != null:
+		var smat := skirt.get_active_material(0) as ShaderMaterial
+		assert_not_null(smat, "municipality skirt uses ShaderMaterial")
+		if smat != null:
+			assert_eq(smat.shader.resource_path, SurroundingsLoader.SKIRT_SHADER_PATH)
+			assert_same(smat.get_shader_parameter("capture_shadow"), grid.shadows_texture)
+
+
+func test_60x50km_municipality_footprint_scale_and_height_at() -> void:
+	# 60 x 50 km grid at 50 m (1201 x 1001 vertices, E 2595..2655, N 1070..1120) with a
+	# non-rectangular municipality footprint (~466 tiles inside E 2608..2639, N 1083..1104).
+	var grid := SurroundingsGrid.new()
+	grid.area = "municipality"
+	grid.columns = 1201
+	grid.rows = 1001
+	grid.spacing_m = 50.0
+	grid.lv95_box = {"e_min": 2595000.0, "e_max": 2655000.0, "n_min": 1070000.0, "n_max": 1120000.0}
+	grid.x_min = 2595000.0 - 2623000.0
+	grid.z_min = -(1120000.0 - 1096000.0)
+	var tiles := PackedStringArray()
+	for e_km in range(2608, 2639):
+		for n_km in range(1083, 1104):
+			if (e_km - 2623) * (e_km - 2623) + (n_km - 1093) * (n_km - 1093) <= 150:
+				tiles.append("%d-%d" % [e_km, n_km])
+	assert_gt(tiles.size(), 400, "municipality-sized tile mask")
+	grid.cut_tiles = tiles
+	grid.heights = PackedFloat32Array()
+	grid.heights.resize(1201 * 1001)
+	grid.heights.fill(2000.0)
+	var cimg := Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
+	grid.colour_texture = ImageTexture.create_from_image(cimg)
+	# Verify height_at returns NaN inside cut tiles and finite 2000.0 outside.
+	assert_true(
+		is_nan(SurroundingsLoader.height_at(grid, 500.0, 3500.0)), "inside 2623-1092 is NaN"
+	)
+	assert_eq(
+		SurroundingsLoader.height_at(grid, -25000.0, -20000.0),
+		2000.0,
+		"outside municipality in 60x50km surroundings is finite 50m surface"
+	)
+	var parent := Node3D.new()
+	_built.append(parent)
+	var root := SurroundingsLoader.create(grid, parent)
+	assert_gt(_chunks(root).size(), 100, "60x50km builds many chunks")
+	assert_not_null(_skirt(root), "60x50km municipality cutout builds skirt")

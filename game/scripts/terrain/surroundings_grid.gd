@@ -6,10 +6,11 @@ extends RefCounted
 ## Vertex (c, r) of the heights is the point of lv95_box at E = e_min + c·spacing_m and
 ## N = n_max − r·spacing_m: columns run west to east (+x), rows north to south (+z). The file
 ## holds one local height (h − height_offset_m) per vertex, row-major, NaN at the vertices
-## strictly inside cut_box, where the near terrain is. The grid is placed through the
-## WorldConfig it is given (to_local of the box's north-west corner), never by subtracting an
-## origin here. The colour covers lv95_box itself: image row 0 is its north edge, and its
-## columns × colour_cell_m and rows × colour_cell_m are the box's sides.
+## strictly inside cut_box (legacy rectangular cutout) or cut_tiles (per-1 km-tile cutout mask),
+## where the near terrain is. The grid is placed through the WorldConfig it is given (to_local of
+## the box's north-west corner), never by subtracting an origin here. The colour covers lv95_box
+## itself: image row 0 is its north edge, and its columns × colour_cell_m and rows ×
+## colour_cell_m are the box's sides.
 ##
 ## Every problem is refused with one push_error naming the manifest and a null result, never
 ## a plausible grid. The JPEG is decoded and given mipmaps here, uncompressed: an exported
@@ -23,6 +24,8 @@ const FORMAT := "f32-le"
 const DATASET := "swissaltiregio"
 const COLOUR_FORMAT := "jpeg"
 const COLOUR_DATASET := "swissimage_far"
+const SHADOWS_FORMAT := "png-l8"
+const SENTINEL_DATASET := "sentinel2_l2a"
 const DOWNLOAD_HEIGHTS_COMMAND := "python -m mattini download regio"
 const DOWNLOAD_COLOUR_COMMAND := "python -m mattini download farphoto"
 const HEIGHTS_COMMAND := "python -m mattini surroundings"
@@ -32,7 +35,10 @@ const COLOUR_COMMAND := "python -m mattini farcolour"
 const BOX_TOLERANCE_M := 0.001
 ## The widest and tallest texture the Compatibility renderer draws (brain.md H21).
 const MAX_TEXTURE_SIDE := 16384
+const TILE_M := 1000.0
+const CUT_TILE_EPS_M := 1e-6
 const HEX_DIGITS := "0123456789abcdefABCDEF"
+const DECIMAL_DIGITS := "0123456789"
 const KEYS := [
 	"area",
 	"colour_cell_m",
@@ -55,9 +61,21 @@ const KEYS := [
 	"spacing_m",
 	"world_sha256",
 ]
+const SHADOWS_KEYS := [
+	"shadows_box",
+	"shadows_cell_m",
+	"shadows_columns",
+	"shadows_file",
+	"shadows_format",
+	"shadows_pixels_sha256",
+	"shadows_rows",
+	"shadows_sha256",
+]
+const OPTIONAL_KEYS := ["cut_tiles", "sentinel_attribution", "sentinel_source", "sun"]
 const SOURCE_KEYS := ["attribution", "collection", "dataset", "edition", "entry_sha256"]
 const COLOUR_SOURCE_KEYS := ["attribution", "collection", "dataset", "edition"]
 const BOX_KEYS := ["e_max", "e_min", "n_max", "n_min"]
+const SUN_KEYS := ["azimuth_grid_deg", "elevation_deg", "note"]
 ## How every square of the heights is drawn: the one convention of SurroundingsLoader's mesh and
 ## of height_at, so that the surface the camera rests on is the surface that is drawn (brief
 ## v0.6.0-12). The corners of a square are numbered 0 the north-west one (a), 1 the north-east
@@ -80,8 +98,11 @@ var x_min: float
 var z_min: float
 ## Local heights (h − height_offset_m), row-major, rows north to south, NaN in the cut.
 var heights: PackedFloat32Array
+var lv95_box: Dictionary
 ## The area box the heights are cut around, LV95: {e_max, e_min, n_max, n_min}.
 var cut_box: Dictionary
+## Optional 1 km LV95 tile IDs ("<e_km>-<n_km>") cut out of the surroundings grid.
+var cut_tiles: PackedStringArray
 var dataset: String
 var edition: String
 var attribution: String
@@ -93,8 +114,31 @@ var filled_fraction: float
 var colour_dataset: String
 var colour_edition: String
 var colour_attribution: String
+## Optional Copernicus Sentinel-2 fill attribution metadata.
+var sentinel_dataset: String
+var sentinel_edition: String
+var sentinel_attribution: String
 ## The colour, RGB8, colour_columns × colour_rows, with mipmaps; image row 0 is the north edge.
 var colour_texture: ImageTexture
+## Optional far capture-shadow mask (municipality 60 x 50 km surroundings).
+var shadows_box: Dictionary
+var shadows_cell_m: float
+var shadows_columns: int
+var shadows_rows: int
+var shadows_x0: float
+var shadows_z0: float
+var shadows_width_m: float
+var shadows_depth_m: float
+var shadows_texture: ImageTexture
+
+var _uses_cut_tiles := false
+var _tile_e0_km := 0
+var _tile_n0_km := 0
+var _tile_cols := 0
+var _tile_rows := 0
+var _tile_x0 := 0.0
+var _tile_z0 := 0.0
+var _tile_mask := PackedByteArray()
 
 
 ## Reads the surroundings block of the manifest at [param path], its heights and its colour,
@@ -107,6 +151,31 @@ static func from_manifest(path: String, world: WorldConfig) -> SurroundingsGrid:
 		push_error("SurroundingsGrid: %s: %s" % [path, problem])
 		return null
 	return grid
+
+
+## Local rectangle of the optional far capture-shadow mask: (x0, z0, width_m, depth_m).
+func shadows_rect() -> Vector4:
+	if shadows_texture == null:
+		return Vector4.ZERO
+	return Vector4(shadows_x0, shadows_z0, shadows_width_m, shadows_depth_m)
+
+
+## True when the grid carries an explicit per-1 km-tile cutout mask.
+func has_cut_tiles() -> bool:
+	return _uses_cut_tiles or not cut_tiles.is_empty()
+
+
+## True when the local point ([param x], [param z]) lies inside any tile of [member cut_tiles].
+func is_local_in_cut_tiles(x: float, z: float) -> bool:
+	if cut_tiles.is_empty():
+		return false
+	if _tile_mask.is_empty() and not _ensure_local_tile_index():
+		return false
+	var tc := floori((x - _tile_x0) / TILE_M)
+	var tr := floori((_tile_z0 - z) / TILE_M)
+	if tc < 0 or tc >= _tile_cols or tr < 0 or tr >= _tile_rows:
+		return false
+	return _tile_mask[tr * _tile_cols + tc] == 1
 
 
 ## The height of the vertex at [param column], [param row]; NaN in the cut.
@@ -144,8 +213,15 @@ func height_at(x: float, z: float) -> float:
 
 ## The height at ([param u], [param v]) squares east and south of the north-west vertex of the
 ## square at [param column], [param row] (clamped to the square), or NaN when one of the square's
-## four corners is NaN.
+## four corners is NaN or its centre lies inside a cut-out tile.
 func _square_height(column: int, row: int, u: float, v: float) -> float:
+	if (
+		not cut_tiles.is_empty()
+		and is_local_in_cut_tiles(
+			x_min + (column + 0.5) * spacing_m, z_min + (row + 0.5) * spacing_m
+		)
+	):
+		return NAN
 	var at := row * columns + column
 	var corners := [heights[at], heights[at + 1], heights[at + columns], heights[at + columns + 1]]
 	for corner: float in corners:
@@ -202,12 +278,15 @@ func _read(path: String, world: WorldConfig) -> String:
 	problem = _read_block(block)
 	if problem.is_empty():
 		problem = _read_colour_block(block)
+	if problem.is_empty() and block.has("shadows_box"):
+		problem = _read_shadows_block(block)
 	if problem.is_empty():
-		problem = _place(block["lv95_box"], world)
-	if problem.is_empty():
+		_place(block, world)
 		problem = _read_heights(path.get_base_dir(), block)
 	if problem.is_empty():
 		problem = _read_colour(path.get_base_dir(), block)
+	if problem.is_empty() and block.has("shadows_box"):
+		problem = _read_shadows(path.get_base_dir(), block)
 	return problem
 
 
@@ -243,13 +322,10 @@ static func _check_built(manifest: Dictionary) -> String:
 	):
 		return (
 			(
-				"the surroundings were built for another world config (surroundings.world_sha256"
-				+ (
-					" %s, the manifest's %s)"
-					% [block.get("world_sha256"), manifest.get("world_sha256")]
-				)
+				"the surroundings were built for another world config (surroundings.world_sha256 %s,"
+				% [block.get("world_sha256")]
 			)
-			+ ": run %s" % HEIGHTS_COMMAND
+			+ " the manifest's %s): run %s" % [manifest.get("world_sha256"), HEIGHTS_COMMAND]
 		)
 	return ""
 
@@ -282,17 +358,44 @@ func _check_world(world: WorldConfig, block: Variant) -> String:
 	return ""
 
 
-## Checks the block's heights fields and fills area, spacing_m, columns, rows, cut_box,
-## dataset, edition and attribution.
-func _read_block(block: Dictionary) -> String:
-	if not _has_exactly(block, KEYS):
+## Validates the block's key set: legacy KEYS (cut_box optional when cut_tiles is given) plus
+## allowed OPTIONAL_KEYS, and all-or-none for SHADOWS_KEYS.
+static func _check_block_keys(block: Dictionary) -> String:
+	var keys_ok := block.has("cut_box") or block.has("cut_tiles")
+	for key in block:
+		keys_ok = keys_ok and (KEYS.has(key) or OPTIONAL_KEYS.has(key) or SHADOWS_KEYS.has(key))
+	for key: String in KEYS:
+		keys_ok = keys_ok and (key == "cut_box" or block.has(key))
+	if not keys_ok:
 		return "surroundings must hold exactly the keys %s, found %s" % [KEYS, _sorted_keys(block)]
-	var problem := _check_source(block["source"])
-	for name: String in ["lv95_box", "cut_box"]:
-		if problem.is_empty():
-			problem = _check_box(block, name)
+	var shadow_count := 0
+	for key: String in SHADOWS_KEYS:
+		if block.has(key):
+			shadow_count += 1
+	if shadow_count > 0 and shadow_count < SHADOWS_KEYS.size():
+		var smsg := "surroundings shadow fields must hold all of %s, found %s"
+		return smsg % [SHADOWS_KEYS, _sorted_keys(block)]
+	return ""
+
+
+## Checks the block's heights fields and fills area, spacing_m, columns, rows, lv95_box,
+## cut_box, cut_tiles, dataset, edition and attribution.
+func _read_block(block: Dictionary) -> String:
+	var problem := _check_block_keys(block)
+	if problem.is_empty():
+		var src_keys := ["attribution", "collection", "edition", "entry_sha256"]
+		problem = _check_source_dict(block["source"], "source", SOURCE_KEYS, src_keys, DATASET)
+	if problem.is_empty():
+		problem = _check_box(block, "lv95_box")
+	if problem.is_empty() and block.has("cut_box"):
+		problem = _check_box(block, "cut_box")
 	if problem.is_empty():
 		problem = _check_heights_fields(block)
+	var parsed_tiles := []
+	if problem.is_empty() and block.has("cut_tiles"):
+		var checked := _check_cut_tiles(block["cut_tiles"], block["lv95_box"])
+		problem = checked[1]
+		parsed_tiles = checked[0]
 	if problem.is_empty():
 		problem = _check_fit(block)
 	if not problem.is_empty():
@@ -302,28 +405,149 @@ func _read_block(block: Dictionary) -> String:
 	spacing_m = float(block["spacing_m"])
 	columns = int(block["columns"])
 	rows = int(block["rows"])
-	cut_box = {}
-	for key in BOX_KEYS:
-		cut_box[key] = float(block["cut_box"][key])
+	lv95_box = _copy_box(block["lv95_box"])
+	_uses_cut_tiles = block.has("cut_tiles")
+	if _uses_cut_tiles:
+		cut_tiles = PackedStringArray(block["cut_tiles"])
+		_build_tile_mask(parsed_tiles)
+		cut_box = (
+			_copy_box(block["cut_box"]) if block.has("cut_box") else _tiles_bounding_box(lv95_box)
+		)
+	else:
+		cut_tiles = PackedStringArray()
+		_tile_mask = PackedByteArray()
+		cut_box = _copy_box(block["cut_box"])
 	dataset = source["dataset"]
 	edition = source["edition"]
 	attribution = source["attribution"]
 	return ""
 
 
-## The heights' source: its five keys, the dataset and the texts.
-static func _check_source(source: Variant) -> String:
-	if typeof(source) != TYPE_DICTIONARY or not _has_exactly(source, SOURCE_KEYS):
-		return "surroundings.source must hold exactly the keys %s, found %s" % [SOURCE_KEYS, source]
-	for key in ["attribution", "collection", "edition", "entry_sha256"]:
+static func _copy_box(raw: Dictionary) -> Dictionary:
+	var out := {}
+	for key: String in BOX_KEYS:
+		out[key] = float(raw[key])
+	return out
+
+
+func _tiles_bounding_box(box: Dictionary) -> Dictionary:
+	if _tile_mask.is_empty():
+		var e0 := float(box["e_min"])
+		var n0 := float(box["n_min"])
+		return {"e_min": e0, "e_max": e0, "n_min": n0, "n_max": n0}
+	return {
+		"e_min": float(_tile_e0_km) * TILE_M,
+		"e_max": float(_tile_e0_km + _tile_cols) * TILE_M,
+		"n_min": float(_tile_n0_km) * TILE_M,
+		"n_max": float(_tile_n0_km + _tile_rows) * TILE_M,
+	}
+
+
+func _build_tile_mask(parsed_tiles: Array) -> void:
+	if parsed_tiles.is_empty():
+		_tile_cols = 0
+		_tile_rows = 0
+		_tile_mask = PackedByteArray()
+		return
+	var e0: int = parsed_tiles[0].x
+	var e1 := e0
+	var n0: int = parsed_tiles[0].y
+	var n1 := n0
+	for coords: Vector2i in parsed_tiles:
+		e0 = mini(e0, coords.x)
+		e1 = maxi(e1, coords.x)
+		n0 = mini(n0, coords.y)
+		n1 = maxi(n1, coords.y)
+	_tile_e0_km = e0
+	_tile_n0_km = n0
+	_tile_cols = e1 - e0 + 1
+	_tile_rows = n1 - n0 + 1
+	_tile_mask = PackedByteArray()
+	_tile_mask.resize(_tile_cols * _tile_rows)
+	for coords: Vector2i in parsed_tiles:
+		_tile_mask[(coords.y - n0) * _tile_cols + (coords.x - e0)] = 1
+
+
+func _ensure_local_tile_index() -> bool:
+	if cut_tiles.is_empty() or lv95_box.is_empty():
+		return false
+	var parsed := []
+	for tile: String in cut_tiles:
+		var coords := _parse_tile_id(tile)
+		if coords.x < 0:
+			return false
+		parsed.append(coords)
+	_build_tile_mask(parsed)
+	_tile_x0 = x_min + (_tile_e0_km * TILE_M - float(lv95_box["e_min"]))
+	_tile_z0 = z_min + (float(lv95_box["n_max"]) - _tile_n0_km * TILE_M)
+	return true
+
+
+func _tile_is_cut(e_km: int, n_km: int) -> bool:
+	var tc := e_km - _tile_e0_km
+	var tr := n_km - _tile_n0_km
+	if tc < 0 or tc >= _tile_cols or tr < 0 or tr >= _tile_rows:
+		return false
+	return _tile_mask[tr * _tile_cols + tc] == 1
+
+
+## Parses "<e_km>-<n_km>" into Vector2i(e_km, n_km), or Vector2i(-1, -1) if malformed.
+static func _parse_tile_id(value: Variant) -> Vector2i:
+	if typeof(value) != TYPE_STRING:
+		return Vector2i(-1, -1)
+	var parts := (value as String).split("-")
+	if parts.size() != 2 or parts[0].is_empty() or parts[1].is_empty():
+		return Vector2i(-1, -1)
+	for part in parts:
+		for ch in part:
+			if not DECIMAL_DIGITS.contains(ch):
+				return Vector2i(-1, -1)
+	return Vector2i(int(parts[0]), int(parts[1]))
+
+
+## Validates cut_tiles is an array of unique "<e_km>-<n_km>" ids inside lv95_box.
+static func _check_cut_tiles(raw: Variant, box: Dictionary) -> Array:
+	if typeof(raw) != TYPE_ARRAY:
+		return [[], "surroundings.cut_tiles must be a list of '<e>-<n>' tile ids, found %s" % [raw]]
+	var e_min := float(box["e_min"])
+	var e_max := float(box["e_max"])
+	var n_min := float(box["n_min"])
+	var n_max := float(box["n_max"])
+	var parsed := []
+	var seen := {}
+	for entry: Variant in raw:
+		var coords := _parse_tile_id(entry)
+		if coords.x < 0:
+			return [[], "surroundings.cut_tiles contains invalid tile id %s" % [entry]]
+		if seen.has(coords):
+			return [[], "surroundings.cut_tiles repeats tile %s" % [entry]]
+		seen[coords] = true
+		var te0 := float(coords.x) * TILE_M
+		var tn0 := float(coords.y) * TILE_M
+		if te0 < e_min or te0 + TILE_M > e_max or tn0 < n_min or tn0 + TILE_M > n_max:
+			return [
+				[], "surroundings.cut_tiles tile %s does not lie inside lv95_box %s" % [entry, box]
+			]
+		parsed.append(coords)
+	return [parsed, ""]
+
+
+## Checks a source dictionary with [param keys] and expected [param expected_dataset].
+static func _check_source_dict(
+	source: Variant, field: String, keys: Array, text_keys: Array, expected_dataset: String
+) -> String:
+	if typeof(source) != TYPE_DICTIONARY or not _has_exactly(source, keys):
+		return "surroundings.%s must hold exactly the keys %s, found %s" % [field, keys, source]
+	for key: String in text_keys:
 		if typeof(source[key]) != TYPE_STRING or source[key].is_empty():
-			return "surroundings.source.%s must be text, found %s" % [key, source[key]]
-	if ManifestValue.differs(source["dataset"], DATASET):
-		return "surroundings.source.dataset must be %s, found %s" % [DATASET, source["dataset"]]
+			return "surroundings.%s.%s must be text, found %s" % [field, key, source[key]]
+	if ManifestValue.differs(source["dataset"], expected_dataset):
+		var msg := "surroundings.%s.dataset must be %s, found %s"
+		return msg % [field, expected_dataset, source["dataset"]]
 	return ""
 
 
-## [param name] (lv95_box or cut_box): exactly four finite numbers.
+## [param name] (lv95_box, cut_box, or shadows_box): exactly four finite numbers.
 static func _check_box(block: Dictionary, name: String) -> String:
 	var box: Variant = block[name]
 	if typeof(box) != TYPE_DICTIONARY or not _has_exactly(box, BOX_KEYS):
@@ -350,15 +574,16 @@ static func _check_heights_fields(block: Dictionary) -> String:
 			return "surroundings.%s must be a whole number of at least 2, found %s" % [key, count]
 	if not _is_digest(block["sha256"]):
 		return "surroundings.sha256 must be 64 hex digits, found %s" % [block["sha256"]]
-	var box: Dictionary = block["lv95_box"]
-	var cut: Dictionary = block["cut_box"]
-	if (
-		float(cut["e_min"]) < float(box["e_min"])
-		or float(cut["e_max"]) > float(box["e_max"])
-		or float(cut["n_min"]) < float(box["n_min"])
-		or float(cut["n_max"]) > float(box["n_max"])
-	):
-		return "surroundings.cut_box %s does not lie inside lv95_box %s" % [cut, box]
+	if block.has("cut_box"):
+		var box: Dictionary = block["lv95_box"]
+		var cut: Dictionary = block["cut_box"]
+		if (
+			float(cut["e_min"]) < float(box["e_min"])
+			or float(cut["e_max"]) > float(box["e_max"])
+			or float(cut["n_min"]) < float(box["n_min"])
+			or float(cut["n_max"]) > float(box["n_max"])
+		):
+			return "surroundings.cut_box %s does not lie inside lv95_box %s" % [cut, box]
 	return ""
 
 
@@ -382,132 +607,205 @@ static func _check_fit(block: Dictionary) -> String:
 	return ""
 
 
-## Checks the colour's own fields (design §2) and fills colour_cell_m, colour_columns,
-## colour_rows, filled_fraction, colour_dataset, colour_edition and colour_attribution.
-func _read_colour_block(block: Dictionary) -> String:
-	if ManifestValue.differs(block["colour_format"], COLOUR_FORMAT):
-		return (
-			"surroundings.colour_format must be %s, found %s"
-			% [COLOUR_FORMAT, block["colour_format"]]
-		)
-	var cell: Variant = block["colour_cell_m"]
+## Validates a raster grid block (colour or shadows): format, cell_m, dimensions fitting box_key
+## within BOX_TOLERANCE_M and <= MAX_TEXTURE_SIDE, and both SHA-256 digests.
+static func _check_raster_grid(
+	block: Dictionary, prefix: String, expected_format: String, box_key: String
+) -> String:
+	var fmt_key := prefix + "_format"
+	if ManifestValue.differs(block[fmt_key], expected_format):
+		return "surroundings.%s must be %s, found %s" % [fmt_key, expected_format, block[fmt_key]]
+	var cell_key := prefix + "_cell_m"
+	var cell: Variant = block[cell_key]
 	if not _is_number(cell) or not is_finite(float(cell)) or float(cell) <= 0.0:
-		return "surroundings.colour_cell_m must be a positive finite number, found %s" % [cell]
-	var problem := _check_colour_size(block, "colour_columns", "e_min", "e_max")
+		return "surroundings.%s must be a positive finite number, found %s" % [cell_key, cell]
+	var box: Dictionary = block[box_key]
+	for pair: Array in [
+		[prefix + "_columns", "e_min", "e_max"], [prefix + "_rows", "n_min", "n_max"]
+	]:
+		var key: String = pair[0]
+		var count: Variant = block[key]
+		if not _is_number(count) or float(count) != floorf(count) or count < 1:
+			return "surroundings.%s must be a whole number of at least 1, found %s" % [key, count]
+		var side := float(box[pair[2]]) - float(box[pair[1]])
+		if absf(float(count) * float(cell) - side) > BOX_TOLERANCE_M:
+			return (
+				"surroundings.%s (%s) at %s %s m (%s m) does not fit the box's side (%s m)"
+				% [key, count, cell_key, cell, float(count) * float(cell), side]
+			)
+		if count > MAX_TEXTURE_SIDE:
+			return (
+				"surroundings.%s is %s, above %d:" % [key, count, MAX_TEXTURE_SIDE]
+				+ " the Compatibility renderer draws a wider or taller texture black"
+			)
+	for suffix: String in ["_sha256", "_pixels_sha256"]:
+		var dkey := prefix + suffix
+		if not _is_digest(block[dkey]):
+			return "surroundings.%s must be 64 hex digits, found %s" % [dkey, block[dkey]]
+	return ""
+
+
+## Checks the colour's own fields (design §2) and optional Sentinel-2 metadata.
+func _read_colour_block(block: Dictionary) -> String:
+	var problem := _check_raster_grid(block, "colour", COLOUR_FORMAT, "lv95_box")
 	if problem.is_empty():
-		problem = _check_colour_size(block, "colour_rows", "n_min", "n_max")
-	if problem.is_empty():
-		problem = _check_colour_digests_and_source(block)
+		problem = _check_colour_and_sentinel(block)
 	if not problem.is_empty():
 		return problem
 	var source: Dictionary = block["colour_source"]
-	colour_cell_m = float(cell)
+	colour_cell_m = float(block["colour_cell_m"])
 	colour_columns = int(block["colour_columns"])
 	colour_rows = int(block["colour_rows"])
 	filled_fraction = float(block["filled_fraction"])
 	colour_dataset = source["dataset"]
 	colour_edition = source["edition"]
 	colour_attribution = source["attribution"]
+	sentinel_dataset = ""
+	sentinel_edition = ""
+	sentinel_attribution = ""
+	if block.has("sentinel_source"):
+		var ssrc: Dictionary = block["sentinel_source"]
+		sentinel_dataset = ssrc["dataset"]
+		sentinel_edition = ssrc["edition"]
+		sentinel_attribution = ssrc["attribution"]
+	if block.has("sentinel_attribution"):
+		sentinel_attribution = block["sentinel_attribution"]
 	return ""
 
 
-## [param key] (colour_columns or colour_rows) is a whole number of at least 1 whose pixels of
-## colour_cell_m fill the box's side from [param low] to [param high], and no more than the
-## renderer draws.
-static func _check_colour_size(block: Dictionary, key: String, low: String, high: String) -> String:
-	var count: Variant = block[key]
-	if not _is_number(count) or float(count) != floorf(count) or count < 1:
-		return "surroundings.%s must be a whole number of at least 1, found %s" % [key, count]
-	var box: Dictionary = block["lv95_box"]
-	var side := float(box[high]) - float(box[low])
-	var cell := float(block["colour_cell_m"])
-	if absf(float(count) * cell - side) > BOX_TOLERANCE_M:
-		return (
-			"surroundings.%s (%s) at colour_cell_m %s m (%s m) does not fit the box's side (%s m)"
-			% [key, count, cell, float(count) * cell, side]
-		)
-	if count > MAX_TEXTURE_SIDE:
-		return (
-			"surroundings.%s is %s, above %d:" % [key, count, MAX_TEXTURE_SIDE]
-			+ " the Compatibility renderer draws a wider or taller texture black"
-		)
-	return ""
-
-
-## The colour's two digests, its source and its placeholder share.
-static func _check_colour_digests_and_source(block: Dictionary) -> String:
-	for key in ["colour_sha256", "colour_pixels_sha256"]:
-		if not _is_digest(block[key]):
-			return "surroundings.%s must be 64 hex digits, found %s" % [key, block[key]]
-	var source: Variant = block["colour_source"]
-	if typeof(source) != TYPE_DICTIONARY or not _has_exactly(source, COLOUR_SOURCE_KEYS):
-		return (
-			"surroundings.colour_source must hold exactly the keys %s, found %s"
-			% [COLOUR_SOURCE_KEYS, source]
-		)
-	for key in ["attribution", "collection", "edition"]:
-		if typeof(source[key]) != TYPE_STRING or source[key].is_empty():
-			return "surroundings.colour_source.%s must be text, found %s" % [key, source[key]]
-	if ManifestValue.differs(source["dataset"], COLOUR_DATASET):
-		return (
-			"surroundings.colour_source.dataset must be %s, found %s"
-			% [COLOUR_DATASET, source["dataset"]]
-		)
+static func _check_colour_and_sentinel(block: Dictionary) -> String:
+	var text_keys := ["attribution", "collection", "edition"]
+	var problem := _check_source_dict(
+		block["colour_source"], "colour_source", COLOUR_SOURCE_KEYS, text_keys, COLOUR_DATASET
+	)
+	if not problem.is_empty():
+		return problem
 	var fraction: Variant = block["filled_fraction"]
-	if (
-		not _is_number(fraction)
-		or not is_finite(float(fraction))
-		or float(fraction) < 0.0
-		or float(fraction) > 1.0
-	):
+	if not _is_finite_number(fraction) or float(fraction) < 0.0 or float(fraction) > 1.0:
 		return "surroundings.filled_fraction must be a number from 0 to 1, found %s" % [fraction]
+	if block.has("sentinel_source"):
+		var ssrc: Variant = block["sentinel_source"]
+		problem = _check_source_dict(
+			ssrc, "sentinel_source", COLOUR_SOURCE_KEYS, text_keys, SENTINEL_DATASET
+		)
+		if not problem.is_empty():
+			return problem
+	if block.has("sentinel_attribution"):
+		var attr: Variant = block["sentinel_attribution"]
+		if typeof(attr) != TYPE_STRING or attr.is_empty():
+			return "surroundings.sentinel_attribution must be text, found %s" % [attr]
+	return ""
+
+
+## Optional far capture-shadow block (60 x 50 km municipality surroundings).
+func _read_shadows_block(block: Dictionary) -> String:
+	var problem := _check_box(block, "shadows_box")
+	if problem.is_empty():
+		var sbox: Dictionary = block["shadows_box"]
+		var empty_box := (
+			float(sbox["e_min"]) >= float(sbox["e_max"])
+			or float(sbox["n_min"]) >= float(sbox["n_max"])
+		)
+		if empty_box:
+			problem = "surroundings.shadows_box %s must have min < max on both axes" % [sbox]
+	if problem.is_empty():
+		problem = _check_raster_grid(block, "shadows", SHADOWS_FORMAT, "shadows_box")
+	if problem.is_empty() and block.has("sun"):
+		problem = _check_sun(block["sun"])
+	if not problem.is_empty():
+		return problem
+	shadows_box = _copy_box(block["shadows_box"])
+	shadows_cell_m = float(block["shadows_cell_m"])
+	shadows_columns = int(block["shadows_columns"])
+	shadows_rows = int(block["shadows_rows"])
+	return ""
+
+
+static func _check_sun(sun: Variant) -> String:
+	if typeof(sun) != TYPE_DICTIONARY or not _has_exactly(sun, SUN_KEYS):
+		return "surroundings.sun must hold exactly the keys %s, found %s" % [SUN_KEYS, sun]
+	for key in ["azimuth_grid_deg", "elevation_deg"]:
+		if not _is_number(sun[key]) or not is_finite(float(sun[key])):
+			return "surroundings.sun.%s must be a finite number, found %s" % [key, sun[key]]
+	if typeof(sun["note"]) != TYPE_STRING:
+		return "surroundings.sun.note must be text, found %s" % [sun["note"]]
 	return ""
 
 
 ## Places the grid through the world: column 0, row 0 at the box's north-west corner.
-func _place(box: Dictionary, world: WorldConfig) -> String:
+func _place(block: Dictionary, world: WorldConfig) -> void:
+	var box: Dictionary = block["lv95_box"]
 	var north_west := world.to_local(box["e_min"], box["n_max"], world.height_offset)
 	x_min = north_west.x
 	z_min = north_west.z
-	return ""
+	if _uses_cut_tiles and not _tile_mask.is_empty():
+		var tile_sw := world.to_local(
+			_tile_e0_km * TILE_M, _tile_n0_km * TILE_M, world.height_offset
+		)
+		_tile_x0 = tile_sw.x
+		_tile_z0 = tile_sw.z
+	if block.has("shadows_box"):
+		var sbox: Dictionary = block["shadows_box"]
+		var snw := world.to_local(sbox["e_min"], sbox["n_max"], world.height_offset)
+		shadows_x0 = snw.x
+		shadows_z0 = snw.z
+		shadows_width_m = shadows_columns * shadows_cell_m
+		shadows_depth_m = shadows_rows * shadows_cell_m
+
+
+## Reads a plain relative file inside [param folder], checking size (if non-empty) and SHA-256.
+static func _read_verified_file(
+	folder: String,
+	block: Dictionary,
+	file_key: String,
+	sha_key: String,
+	label: String,
+	command: String,
+	expected_size: int = -1,
+	size_note: String = ""
+) -> Array:
+	var file: Variant = block[file_key]
+	var empty := PackedByteArray()
+	if not _is_plain_relative_path(file):
+		var msg := "surroundings.%s must be a plain relative path inside the manifest's folder, found %s"
+		return [empty, "", msg % [file_key, file]]
+	var path := folder.path_join(file)
+	var rebuild := ReleaseBuild.file_hint(command)
+	if not FileAccess.file_exists(path):
+		return [empty, "", "the %s %s is missing%s" % [label, path, rebuild]]
+	var data := FileAccess.get_file_as_bytes(path)
+	if expected_size >= 0 and data.size() != expected_size:
+		var msg := "the %s %s holds %d bytes, not %d%s%s"
+		return [empty, "", msg % [label, path, data.size(), expected_size, size_note, rebuild]]
+	var found := _sha256(data)
+	if found != block[sha_key].to_lower():
+		var msg := "the %s %s has SHA-256 %s, not surroundings.%s %s%s"
+		return [empty, "", msg % [label, path, found, sha_key, block[sha_key], rebuild]]
+	return [data, path, ""]
 
 
 ## Checks the heights file's path, presence, size and SHA-256, reads it, and checks that its
-## NaN are exactly the vertices strictly inside cut_box.
+## NaN are exactly the vertices strictly inside the cut.
 func _read_heights(folder: String, block: Dictionary) -> String:
-	var file: Variant = block["file"]
-	if not _is_plain_relative_path(file):
-		return (
-			"surroundings.file must be a plain relative path inside the manifest's folder, found %s"
-			% [file]
-		)
-	var heights_path := folder.path_join(file)
-	var rebuild := ReleaseBuild.file_hint(HEIGHTS_COMMAND)
-	if not FileAccess.file_exists(heights_path):
-		return "the heights file %s is missing%s" % [heights_path, rebuild]
-	var expected_size := columns * rows * 4
-	var data := FileAccess.get_file_as_bytes(heights_path)
-	if data.size() != expected_size:
-		return (
-			"the heights file %s holds %d bytes, not %d (%d × %d float32)%s"
-			% [heights_path, data.size(), expected_size, columns, rows, rebuild]
-		)
-	var found := _sha256(data)
-	if found != block["sha256"].to_lower():
-		return (
-			"the heights file %s has SHA-256 %s, not surroundings.sha256 %s%s"
-			% [heights_path, found, block["sha256"], rebuild]
-		)
+	var note := " (%d × %d float32)" % [columns, rows]
+	var res := _read_verified_file(
+		folder, block, "file", "sha256", "heights file", HEIGHTS_COMMAND, columns * rows * 4, note
+	)
+	if not res[2].is_empty():
+		return res[2]
 	# float32-le: every platform mattini builds for (x86_64) is little-endian.
-	heights = data.to_float32_array()
-	return _check_cut(block["lv95_box"], heights_path, rebuild)
+	heights = (res[0] as PackedByteArray).to_float32_array()
+	return _check_cut(block["lv95_box"], res[1], ReleaseBuild.file_hint(HEIGHTS_COMMAND))
 
 
-## The heights are NaN at the vertices strictly inside cut_box and nowhere else (the edge of
-## the cut is kept): vertex (c, r) is at E = e_min + c·s, N = n_max − r·s.
+## The heights are NaN at the vertices strictly inside the cut (cut_tiles when given, otherwise
+## cut_box) and nowhere else (the outer edge of the cut is kept).
 func _check_cut(box: Dictionary, heights_path: String, rebuild: String) -> String:
 	var e_min := float(box["e_min"])
 	var n_max := float(box["n_max"])
+	var values := heights
+	if _uses_cut_tiles:
+		return _check_cut_tiles_heights(e_min, n_max, values, heights_path, rebuild)
 	var cut_e_min := float(cut_box["e_min"])
 	var cut_e_max := float(cut_box["e_max"])
 	var cut_n_min := float(cut_box["n_min"])
@@ -517,7 +815,6 @@ func _check_cut(box: Dictionary, heights_path: String, rebuild: String) -> Strin
 	for c in columns:
 		var e := e_min + c * spacing_m
 		inside_columns[c] = 1 if e > cut_e_min and e < cut_e_max else 0
-	var values := heights
 	for r in rows:
 		var n := n_max - r * spacing_m
 		var row_inside: bool = n > cut_n_min and n < cut_n_max
@@ -525,81 +822,132 @@ func _check_cut(box: Dictionary, heights_path: String, rebuild: String) -> Strin
 		for c in columns:
 			var in_cut: bool = row_inside and inside_columns[c] == 1
 			var value := values[row_start + c]
-			if is_nan(value) == in_cut:
-				continue
-			var what := (
-				"row %d, column %d is finite (%s), inside cut_box" % [r, c, value]
-				if in_cut
-				else "row %d, column %d is NaN, outside cut_box" % [r, c]
-			)
-			return (
-				"the heights file %s must hold NaN exactly at the vertices strictly inside cut_box: %s%s"
-				% [heights_path, what, rebuild]
-			)
+			if is_nan(value) != in_cut:
+				return _cut_mismatch(heights_path, r, c, value, in_cut, "cut_box", rebuild)
 	return ""
+
+
+func _check_cut_tiles_heights(
+	e_min: float, n_max: float, values: PackedFloat32Array, heights_path: String, rebuild: String
+) -> String:
+	var col_e_lo := PackedInt32Array()
+	var col_e_hi := PackedInt32Array()
+	col_e_lo.resize(columns)
+	col_e_hi.resize(columns)
+	for c in columns:
+		var e := e_min + c * spacing_m
+		col_e_lo[c] = floori((e - CUT_TILE_EPS_M) / TILE_M)
+		col_e_hi[c] = floori((e + CUT_TILE_EPS_M) / TILE_M)
+	for r in rows:
+		var n := n_max - r * spacing_m
+		var n_lo := floori((n - CUT_TILE_EPS_M) / TILE_M)
+		var n_hi := floori((n + CUT_TILE_EPS_M) / TILE_M)
+		var row_start := r * columns
+		for c in columns:
+			var e_lo := col_e_lo[c]
+			var e_hi := col_e_hi[c]
+			var in_cut := (
+				_tile_is_cut(e_lo, n_lo)
+				and _tile_is_cut(e_hi, n_lo)
+				and _tile_is_cut(e_lo, n_hi)
+				and _tile_is_cut(e_hi, n_hi)
+			)
+			var value := values[row_start + c]
+			if is_nan(value) != in_cut:
+				return _cut_mismatch(heights_path, r, c, value, in_cut, "cut_tiles", rebuild)
+	return ""
+
+
+static func _cut_mismatch(
+	heights_path: String,
+	r: int,
+	c: int,
+	value: float,
+	in_cut: bool,
+	cut_name: String,
+	rebuild: String
+) -> String:
+	var what := (
+		"row %d, column %d is finite (%s), inside %s" % [r, c, value, cut_name]
+		if in_cut
+		else "row %d, column %d is NaN, outside %s" % [r, c, cut_name]
+	)
+	var msg := "the heights file %s must hold NaN exactly at the vertices strictly inside %s: %s%s"
+	return msg % [heights_path, cut_name, what, rebuild]
 
 
 ## Checks the colour's path, presence and SHA-256, then decodes it into the texture.
 func _read_colour(folder: String, block: Dictionary) -> String:
-	var file: Variant = block["colour_file"]
-	if not _is_plain_relative_path(file):
-		return (
-			"surroundings.colour_file must be a plain relative path inside the manifest's folder, found %s"
-			% [file]
-		)
-	var colour_path := folder.path_join(file)
-	var rebuild := ReleaseBuild.file_hint(COLOUR_COMMAND)
-	if not FileAccess.file_exists(colour_path):
-		return "the colour %s is missing%s" % [colour_path, rebuild]
-	var data := FileAccess.get_file_as_bytes(colour_path)
-	var found := _sha256(data)
-	if found != block["colour_sha256"].to_lower():
-		return (
-			"the colour %s has SHA-256 %s, not surroundings.colour_sha256 %s%s"
-			% [colour_path, found, block["colour_sha256"], rebuild]
-		)
-	return _make_texture(data, colour_path)
+	var res := _read_verified_file(
+		folder, block, "colour_file", "colour_sha256", "colour", COLOUR_COMMAND
+	)
+	if not res[2].is_empty():
+		return res[2]
+	var fmt_label := "RGB8 (%d)" % Image.FORMAT_RGB8
+	var dec := _decode_texture(res[0], res[1], Image.FORMAT_RGB8, fmt_label, COLOUR_COMMAND, block)
+	colour_texture = dec[0]
+	return dec[1]
 
 
-## Decodes the JPEG (its SHA-256 already checked), checks its size and format, and makes the
-## texture with mipmaps.
-func _make_texture(data: PackedByteArray, colour_path: String) -> String:
-	var rebuild := ReleaseBuild.file_hint(COLOUR_COMMAND)
+## Checks and decodes the optional far capture-shadow PNG-L8 mask into shadows_texture.
+func _read_shadows(folder: String, block: Dictionary) -> String:
+	var res := _read_verified_file(
+		folder, block, "shadows_file", "shadows_sha256", "shadows mask", HEIGHTS_COMMAND
+	)
+	if not res[2].is_empty():
+		return res[2]
+	var dec := _decode_texture(res[0], res[1], Image.FORMAT_L8, "L8", HEIGHTS_COMMAND, block)
+	shadows_texture = dec[0]
+	return dec[1]
+
+
+## Decodes a verified JPEG or PNG buffer, checks dimensions, format and optional pixels SHA-256,
+## generates mipmaps, and returns [ImageTexture, error_string].
+func _decode_texture(
+	data: PackedByteArray,
+	img_path: String,
+	fmt: Image.Format,
+	fmt_label: String,
+	command: String,
+	block: Dictionary
+) -> Array:
+	var is_png := fmt == Image.FORMAT_L8
+	var cols := shadows_columns if is_png else colour_columns
+	var rows_count := shadows_rows if is_png else colour_rows
+	var label := "shadows mask" if is_png else "colour"
+	var pixels_sha: String = block["shadows_pixels_sha256"].to_lower() if is_png else ""
+	var rebuild := ReleaseBuild.file_hint(command)
 	var image := Image.new()
-	var decode_error := image.load_jpg_from_buffer(data)
-	if decode_error != OK:
-		return (
-			"the colour %s cannot be decoded (%s)%s"
-			% [colour_path, error_string(decode_error), rebuild]
-		)
-	if (
-		image.get_format() != Image.FORMAT_RGB8
-		or image.get_size() != Vector2i(colour_columns, colour_rows)
-	):
-		return (
-			"the colour %s decodes to %d × %d pixels of image format %d, not %d × %d of RGB8 (%d)%s"
-			% [
-				colour_path,
-				image.get_width(),
-				image.get_height(),
-				image.get_format(),
-				colour_columns,
-				colour_rows,
-				Image.FORMAT_RGB8,
-				rebuild
-			]
-		)
+	var err := ERR_INVALID_DATA
+	if not data.is_empty():
+		err = image.load_png_from_buffer(data) if is_png else image.load_jpg_from_buffer(data)
+	if err != OK:
+		return [
+			null,
+			"the %s %s cannot be decoded (%s)%s" % [label, img_path, error_string(err), rebuild]
+		]
+	if image.get_format() != fmt or image.get_size() != Vector2i(cols, rows_count):
+		var sz := [image.get_width(), image.get_height(), image.get_format(), cols, rows_count]
+		var msg := "the %s %s decodes to %d × %d pixels of image format %d, not %d × %d of %s%s"
+		return [null, msg % ([label, img_path] + sz + [fmt_label, rebuild])]
+	if not pixels_sha.is_empty():
+		var actual := _sha256(image.get_data())
+		if actual != pixels_sha:
+			var smsg := "the %s %s decodes to SHA-256 %s, not shadows_pixels_sha256 %s%s"
+			return [null, smsg % [label, img_path, actual, pixels_sha, rebuild]]
 	image.generate_mipmaps()
-	colour_texture = ImageTexture.create_from_image(image)
-	if colour_texture == null:
-		return "the colour %s could not be made into a texture" % colour_path
-	return ""
+	var tex := ImageTexture.create_from_image(image)
+	var t_msg := (
+		"the %s %s could not be made into a texture" % [label, img_path] if tex == null else ""
+	)
+	return [tex, t_msg]
 
 
 static func _sha256(data: PackedByteArray) -> String:
 	var context := HashingContext.new()
 	context.start(HashingContext.HASH_SHA256)
-	context.update(data)
+	if not data.is_empty():
+		context.update(data)
 	return context.finish().hex_encode()
 
 
@@ -645,3 +993,7 @@ static func _is_plain_relative_path(value: Variant) -> bool:
 
 static func _is_number(value: Variant) -> bool:
 	return typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT
+
+
+static func _is_finite_number(value: Variant) -> bool:
+	return _is_number(value) and is_finite(float(value))

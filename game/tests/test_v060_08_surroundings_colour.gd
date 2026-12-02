@@ -303,3 +303,46 @@ func test_the_file_messages_end_with_the_release_hint_in_an_export() -> void:
 		problem = SurroundingsGrid.new()._read(path, world)
 		assert_true(problem.ends_with(RELEASE_HINT), "%s, exported: %s" % [why, problem])
 		assert_false(problem.contains("rebuilds it"), "%s, exported: no pipeline hint" % why)
+
+
+func test_sentinel_attribution_metadata_is_accepted_and_checked() -> void:
+	var combined := "© swisstopo; Contains modified Copernicus Sentinel data [2023]"
+	var path := _write_case(
+		func(m: Dictionary) -> void: m["surroundings"]["colour_source"]["attribution"] = combined
+	)
+	var grid := SurroundingsGrid.from_manifest(path, WorldConfig.from_manifest(path))
+	assert_not_null(grid, "combined swisstopo + Copernicus Sentinel-2 attribution accepted")
+	if grid != null:
+		assert_eq(grid.colour_attribution, combined)
+	var with_sentinel_src := func(m: Dictionary) -> void:
+		m["surroundings"]["colour_source"]["attribution"] = combined
+		m["surroundings"]["sentinel_source"] = {
+			"attribution": "Contains modified Copernicus Sentinel data [2023]",
+			"collection": "sentinel-2-l2a",
+			"dataset": "sentinel2_l2a",
+			"edition": "2023-09",
+		}
+	var spath := _write_case(with_sentinel_src)
+	var sgrid := SurroundingsGrid.from_manifest(spath, WorldConfig.from_manifest(spath))
+	assert_not_null(sgrid, "optional sentinel_source metadata accepted")
+	if sgrid != null:
+		assert_eq(sgrid.sentinel_dataset, "sentinel2_l2a")
+		assert_eq(sgrid.sentinel_edition, "2023-09")
+		assert_eq(sgrid.sentinel_attribution, "Contains modified Copernicus Sentinel data [2023]")
+	var with_attr := _write_case(
+		func(m: Dictionary) -> void:
+			m["surroundings"]["sentinel_attribution"] = ("Contains modified Copernicus Sentinel data [2023]")
+	)
+	var agrid := SurroundingsGrid.from_manifest(with_attr, WorldConfig.from_manifest(with_attr))
+	assert_not_null(agrid, "optional sentinel_attribution string accepted")
+	if agrid != null:
+		assert_eq(agrid.sentinel_attribution, "Contains modified Copernicus Sentinel data [2023]")
+	var bad_ds := func(m: Dictionary) -> void:
+		with_sentinel_src.call(m)
+		m["surroundings"]["sentinel_source"]["dataset"] = "landsat"
+	_assert_refused(_write_case(bad_ds), "wrong sentinel_source dataset", ["sentinel2_l2a"])
+	_assert_refused(
+		_write_case(func(m: Dictionary) -> void: m["surroundings"]["sentinel_attribution"] = ""),
+		"empty sentinel_attribution",
+		["sentinel_attribution"]
+	)

@@ -31,6 +31,8 @@ func test_starting_values() -> void:
 	assert_eq(_camera.max_speed_mps, 1000.0)
 	assert_eq(_camera.wheel_factor, 1.25)
 	assert_eq(_camera.clearance_m, 1.5)
+	assert_almost_eq(_camera.near, 0.1, 0.00001)
+	assert_almost_eq(_camera.far, 90000.0, 0.001)
 
 
 func test_forward_flies_along_the_view() -> void:

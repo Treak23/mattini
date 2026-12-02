@@ -283,3 +283,164 @@ func test_heights_not_nan_exactly_in_the_cut_are_refused() -> void:
 	var holed := heights.to_byte_array()
 	path = _write_case(_set_key("sha256", _sha256(holed)), holed)
 	_assert_refused(path, "a NaN outside the cut", "cut_box")
+	_check_cut_tiles_mask_and_refusals()
+	_check_optional_shadows_and_refusals()
+
+
+func _write_tile_case(
+	cut_tiles: Variant,
+	include_cut_box: bool,
+	mutator := Callable(),
+	heights_override := PackedFloat32Array(),
+	extra_files := {}
+) -> String:
+	_cases += 1
+	var dir := SCRATCH_DIR.path_join("case_%d" % _cases)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("surroundings"))
+	var manifest := _parse(_manifest_path())
+	var cols := 17
+	var rows := 17
+	var spacing := 250.0
+	var e_min := 2610000.0
+	var n_max := 1094000.0
+	var l_tiles := ["2611-1091", "2612-1091", "2611-1092"]
+	var heights := heights_override.duplicate()
+	if heights.is_empty():
+		heights.resize(cols * rows)
+		for r in rows:
+			for c in cols:
+				var e := e_min + c * spacing
+				var n := n_max - r * spacing
+				var in_l := (
+					(e > 2611000.0 and e < 2613000.0 and n > 1091000.0 and n < 1092000.0)
+					or (e > 2611000.0 and e < 2612000.0 and n >= 1092000.0 and n < 1093000.0)
+				)
+				heights[r * cols + c] = NAN if in_l else 1500.0 + c * 2.0 - r
+	var f32 := heights.to_byte_array()
+	var block: Dictionary = manifest["surroundings"]
+	block["columns"] = float(cols)
+	block["rows"] = float(rows)
+	block["spacing_m"] = spacing
+	block["lv95_box"] = {
+		"e_min": e_min, "e_max": e_min + 4000.0, "n_min": n_max - 4000.0, "n_max": n_max
+	}
+	if include_cut_box:
+		block["cut_box"] = {
+			"e_min": 2611000.0, "e_max": 2613000.0, "n_min": 1091000.0, "n_max": 1093000.0
+		}
+	else:
+		block.erase("cut_box")
+	block["cut_tiles"] = cut_tiles if cut_tiles != null else l_tiles
+	block["sha256"] = _sha256(f32)
+	block["colour_cell_m"] = spacing
+	block["colour_columns"] = float(cols - 1)
+	block["colour_rows"] = float(rows - 1)
+	var img := Image.create(cols - 1, rows - 1, false, Image.FORMAT_RGB8)
+	img.fill(Color8(100, 120, 140))
+	var jpg := img.save_jpg_to_buffer(0.92)
+	block["colour_sha256"] = _sha256(jpg)
+	block["colour_pixels_sha256"] = _sha256(img.get_data())
+	if mutator.is_valid():
+		mutator.call(manifest)
+	var out := FileAccess.open(dir.path_join("manifest.json"), FileAccess.WRITE)
+	out.store_string(JSON.stringify(manifest, "  ", true, true))
+	out.close()
+	for pair: Array in [[F32, f32], ["surroundings/fixture_colour.jpg", jpg]]:
+		var file := FileAccess.open(dir.path_join(pair[0]), FileAccess.WRITE)
+		file.store_buffer(pair[1])
+		file.close()
+	for rel: String in extra_files:
+		var ef := FileAccess.open(dir.path_join(rel), FileAccess.WRITE)
+		ef.store_buffer(extra_files[rel])
+		ef.close()
+	return dir.path_join("manifest.json")
+
+
+func _check_cut_tiles_mask_and_refusals() -> void:
+	for include_box: bool in [false, true]:
+		var p := _write_tile_case(null, include_box)
+		var g := SurroundingsGrid.from_manifest(p, WorldConfig.from_manifest(p))
+		assert_not_null(g, "L-shaped cut_tiles read (include_cut_box=%s)" % include_box)
+		if g == null:
+			continue
+		assert_true(g.has_cut_tiles(), "has_cut_tiles is true")
+		assert_eq(g.cut_tiles.size(), 3, "3 cut tiles stored")
+		# Shared interior edge (E=2612000, N=1091500 -> col 8, row 10) must be NaN.
+		assert_true(is_nan(g.height(8, 10)), "shared interior cut_tiles edge is NaN")
+		# Concave corner (E=2612000, N=1092000 -> col 8, row 8) touches uncut 2612-1092 -> finite.
+		assert_false(is_nan(g.height(8, 8)), "concave corner touching uncut tile stays finite")
+		# Uncut tile 2612-1092 interior (E=2612500, N=1092500 -> col 10, row 6) stays finite.
+		assert_false(is_nan(g.height(10, 6)), "uncut tile inside bounding cut_box stays finite")
+		var w := WorldConfig.from_manifest(p)
+		var in_cut := w.to_local(2611500.0, 1091500.0, 0.0)
+		assert_true(is_nan(g.height_at(in_cut.x, in_cut.z)), "height_at inside cut_tiles is NaN")
+		var in_concave := w.to_local(2612500.0, 1092500.0, 0.0)
+		assert_false(
+			is_nan(g.height_at(in_concave.x, in_concave.z)),
+			"height_at inside uncut concave tile is finite"
+		)
+	_assert_refused(_write_tile_case("bad", false), "non-array cut_tiles", "cut_tiles")
+	_assert_refused(_write_tile_case(["2611_1091"], false), "bad tile id", "cut_tiles")
+	_assert_refused(
+		_write_tile_case(["2611-1091", "2611-1091"], false), "duplicate tile", "cut_tiles"
+	)
+	_assert_refused(_write_tile_case(["2609-1091"], false), "out-of-box tile", "cut_tiles")
+	# Finite vertex on shared interior edge (col 8, row 10) -> refused naming NaN and cut_tiles.
+	var p_ok := _write_tile_case(null, false)
+	var g_ok := SurroundingsGrid.from_manifest(p_ok, WorldConfig.from_manifest(p_ok))
+	var h_bad := g_ok.heights.duplicate()
+	h_bad[10 * 17 + 8] = 1500.0
+	_assert_refused(
+		_write_tile_case(null, false, Callable(), h_bad),
+		"finite on shared interior edge",
+		"cut_tiles"
+	)
+	var h_extra := g_ok.heights.duplicate()
+	h_extra[6 * 17 + 10] = NAN
+	_assert_refused(
+		_write_tile_case(null, false, Callable(), h_extra), "NaN in uncut concave tile", "cut_tiles"
+	)
+
+
+func _check_optional_shadows_and_refusals() -> void:
+	var sh_img := Image.create_empty(8, 8, false, Image.FORMAT_L8)
+	sh_img.fill(Color(0.5, 0.5, 0.5, 1.0))
+	var sh_png := sh_img.save_png_to_buffer()
+	var add_sh := func(m: Dictionary) -> void:
+		var b: Dictionary = m["surroundings"]
+		b["shadows_box"] = b["lv95_box"].duplicate()
+		b["shadows_cell_m"] = 500.0
+		b["shadows_columns"] = 8.0
+		b["shadows_rows"] = 8.0
+		b["shadows_file"] = "surroundings/sh.png"
+		b["shadows_format"] = "png-l8"
+		b["shadows_sha256"] = _sha256(sh_png)
+		b["shadows_pixels_sha256"] = _sha256(sh_img.get_data())
+	var p := _write_tile_case(
+		null, false, add_sh, PackedFloat32Array(), {"surroundings/sh.png": sh_png}
+	)
+	var g := SurroundingsGrid.from_manifest(p, WorldConfig.from_manifest(p))
+	assert_not_null(g, "surroundings with optional shadows_texture reads")
+	if g != null:
+		assert_not_null(g.shadows_texture, "shadows_texture decoded")
+		assert_eq(g.shadows_rect(), Vector4(g.x_min, g.z_min, 4000.0, 4000.0), "shadows_rect")
+	var partial := func(m: Dictionary) -> void:
+		add_sh.call(m)
+		m["surroundings"].erase("shadows_sha256")
+	_assert_refused(
+		_write_tile_case(
+			null, false, partial, PackedFloat32Array(), {"surroundings/sh.png": sh_png}
+		),
+		"partial shadow keys",
+		"shadows"
+	)
+	var bad_pix := func(m: Dictionary) -> void:
+		add_sh.call(m)
+		m["surroundings"]["shadows_pixels_sha256"] = "0".repeat(64)
+	_assert_refused(
+		_write_tile_case(
+			null, false, bad_pix, PackedFloat32Array(), {"surroundings/sh.png": sh_png}
+		),
+		"wrong shadows_pixels_sha256",
+		"shadows_pixels_sha256"
+	)

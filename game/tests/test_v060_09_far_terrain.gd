@@ -40,8 +40,14 @@ const COLOUR_SIZE := Vector2i(15, 18)
 ## The fixture's squares with four finite corners (brief v0.6.0-08's FINITE_SQUARES).
 const DRAWN_SQUARES := 18
 const TOLERANCE_M := 0.001
-const FAR_M := 40000.0
+const FAR_M := 90000.0
 const NEAR_M := 0.1
+const MUNICIPALITY_SURROUNDINGS_BOX := {
+	"e_min": 2595000.0, "e_max": 2655000.0, "n_min": 1070000.0, "n_max": 1120000.0
+}
+const MUNICIPALITY_BOX := {
+	"e_min": 2608000.0, "e_max": 2639000.0, "n_min": 1083000.0, "n_max": 1104000.0
+}
 ## How far above or below the area the camera is allowed for, in metres (the window's heights lie
 ## from 860 to 4611 m, design §0).
 const HEIGHT_ALLOWANCE_M := 5000.0
@@ -208,7 +214,7 @@ func test_no_far_triangle_reaches_into_the_terrain_s_area() -> void:
 func test_the_camera_s_far_plane_reaches_every_corner_of_the_window() -> void:
 	var main := _main_with(_write())
 	var camera: Camera3D = main.get_node("Camera")
-	assert_almost_eq(camera.far, FAR_M, 0.001, "the main scene's camera: far 40 km")
+	assert_almost_eq(camera.far, FAR_M, 0.001, "the main scene's camera: far 90 km")
 	assert_almost_eq(camera.near, NEAR_M, 0.00001, "near 0.1 m, which sets the depth precision")
 	var own := FreeFlyCamera.new()
 	assert_almost_eq(own.far, FAR_M, 0.001, "FreeFlyCamera's own far")
@@ -229,3 +235,28 @@ func test_the_camera_s_far_plane_reaches_every_corner_of_the_window() -> void:
 		var reach := sqrt(farthest * farthest + HEIGHT_ALLOWANCE_M * HEIGHT_ALLOWANCE_M)
 		assert_lt(reach, camera.far, "%s: every corner within the far plane" % name)
 		assert_gt(reach, 20000.0, "%s: which the old 20 km did not reach (design §0)" % name)
+	# Municipality 31 x 21 km (E 2608..2639, N 1083..1104) to 60 x 50 km Surroundings
+	# (E 2595..2655, N 1070..1120) and the full 60 x 50 km diagonal (~78.3 km with 5 km height):
+	# both exceed the old 40 km far plane and stay well inside 90000.0.
+	var mun_farthest := 0.0
+	for e: float in [MUNICIPALITY_BOX["e_min"], MUNICIPALITY_BOX["e_max"]]:
+		for n: float in [MUNICIPALITY_BOX["n_min"], MUNICIPALITY_BOX["n_max"]]:
+			for corner_e: float in [
+				MUNICIPALITY_SURROUNDINGS_BOX["e_min"], MUNICIPALITY_SURROUNDINGS_BOX["e_max"]
+			]:
+				for corner_n: float in [
+					MUNICIPALITY_SURROUNDINGS_BOX["n_min"], MUNICIPALITY_SURROUNDINGS_BOX["n_max"]
+				]:
+					mun_farthest = maxf(mun_farthest, Vector2(corner_e - e, corner_n - n).length())
+	var mun_reach := sqrt(mun_farthest * mun_farthest + HEIGHT_ALLOWANCE_M * HEIGHT_ALLOWANCE_M)
+	assert_gt(mun_reach, 40000.0, "municipality corner-to-corner exceeds old 40 km far plane")
+	assert_lt(mun_reach, camera.far, "municipality corners fit inside 90 km far plane")
+	var full_diag := (
+		Vector2(
+			MUNICIPALITY_SURROUNDINGS_BOX["e_max"] - MUNICIPALITY_SURROUNDINGS_BOX["e_min"],
+			MUNICIPALITY_SURROUNDINGS_BOX["n_max"] - MUNICIPALITY_SURROUNDINGS_BOX["n_min"]
+		)
+		. length()
+	)
+	var full_reach := sqrt(full_diag * full_diag + HEIGHT_ALLOWANCE_M * HEIGHT_ALLOWANCE_M)
+	assert_lt(full_reach, camera.far, "full 60 x 50 km surroundings diagonal fits inside 90 km")

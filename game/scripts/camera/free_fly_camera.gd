@@ -38,11 +38,11 @@ var _looking := false
 
 func _init() -> void:
 	near = 0.1
-	# 40 km: the far terrain's window (the area's box grown by config/surroundings.json's margin_m)
-	# has corners up to 31.8 km from the village's area box, 32.2 km with 5'000 m of height between;
-	# 20'000 m clipped three corner chunks and 30'000 m would too (brief v0.6.0-09 decision 4,
-	# test_v060_09_far_terrain.gd computes it). The depth precision near the camera is set by near.
-	far = 40000.0
+	# 90 km: reaches every corner of the 60 x 50 km surroundings (E 2595..2655, N 1070..1120)
+	# from any corner of the 31 x 21 km municipality (~60 km horizontal + 5 km vertical) and even
+	# across the full 60 x 50 km diagonal (~78.3 km), while keeping village corners (32.2 km) well
+	# inside the frustum. The depth precision near the camera is set by near.
+	far = 90000.0
 	fov = 70.0
 
 

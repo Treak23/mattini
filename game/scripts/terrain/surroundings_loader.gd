@@ -44,13 +44,35 @@ const ROCK_TEXTURES := {
 }
 
 
+## Local height of [param grid] under local ([param x], [param z]), or NaN inside the cut or
+## outside the grid.
+static func height_at(grid: SurroundingsGrid, x: float, z: float) -> float:
+	if grid == null:
+		return NAN
+	return grid.height_at(x, z)
+
+
 ## Builds the far terrain of [param grid] under a new "Surroundings" Node3D, adds it to
 ## [param parent] and returns it. With [param alpine] null, keeps 2-arg StandardMaterial3D
-## shading; when [param alpine] is given, cuts alpine's box out of a duplicate of grid's heights
-## (leaving [param grid] untouched) and shades both chunks and skirt with the far shaders.
+## shading unless [param grid] carries its own shadows_texture (municipality mode); when
+## [param alpine] is given, cuts alpine's box out of a duplicate of grid's heights (leaving
+## [param grid] untouched) and shades both chunks and skirt with the far shaders.
 static func create(grid: SurroundingsGrid, parent: Node, alpine: AlpineGrid = null) -> Node3D:
 	if alpine == null:
 		var plain_ring := _Ring.from_grid(grid, grid.heights)
+		if grid.shadows_texture != null:
+			return _build_ring(
+				plain_ring,
+				parent,
+				ROOT_NAME,
+				CHUNK_SQUARES,
+				_shader_material(
+					grid.colour_texture, grid.shadows_texture, grid.shadows_rect(), false
+				),
+				_shader_material(
+					grid.colour_texture, grid.shadows_texture, grid.shadows_rect(), true
+				)
+			)
 		return _build_ring(
 			plain_ring,
 			parent,
@@ -66,8 +88,8 @@ static func create(grid: SurroundingsGrid, parent: Node, alpine: AlpineGrid = nu
 		parent,
 		ROOT_NAME,
 		CHUNK_SQUARES,
-		_shader_material(grid.colour_texture, alpine, false),
-		_shader_material(grid.colour_texture, alpine, true),
+		_shader_material(grid.colour_texture, alpine.shadows_texture, alpine.shadows_rect(), false),
+		_shader_material(grid.colour_texture, alpine.shadows_texture, alpine.shadows_rect(), true),
 		cut_bounds
 	)
 
@@ -82,8 +104,12 @@ static func create_alpine(alpine: AlpineGrid, parent: Node) -> Node3D:
 		parent,
 		ALPINE_ROOT_NAME,
 		ALPINE_CHUNK_SQUARES,
-		_shader_material(alpine.colour_texture, alpine, false),
-		_shader_material(alpine.colour_texture, alpine, true),
+		_shader_material(
+			alpine.colour_texture, alpine.shadows_texture, alpine.shadows_rect(), false
+		),
+		_shader_material(
+			alpine.colour_texture, alpine.shadows_texture, alpine.shadows_rect(), true
+		),
 		{},
 		true
 	)
@@ -164,8 +190,8 @@ static func _cut_heights(grid: SurroundingsGrid, bounds: Dictionary) -> PackedFl
 
 
 ## One byte per square, row-major over (columns − 1) × (rows − 1): 1 where the square's four
-## corners are finite (and its centre does not lie strictly inside [param cut_bounds]), 0
-## otherwise.
+## corners are finite (and its centre does not lie strictly inside [param cut_bounds] or a
+## cut-out tile of [member _Ring.source_grid]), 0 otherwise.
 static func _drawn_squares(ring: _Ring, cut_bounds := {}) -> PackedByteArray:
 	var heights := ring.heights
 	var columns := ring.columns
@@ -175,6 +201,7 @@ static func _drawn_squares(ring: _Ring, cut_bounds := {}) -> PackedByteArray:
 		and float(cut_bounds["x_max"]) > float(cut_bounds["x_min"])
 		and float(cut_bounds["z_max"]) > float(cut_bounds["z_min"])
 	)
+	var has_tile_cut := ring.source_grid != null and not ring.source_grid.cut_tiles.is_empty()
 	var x_lo: float = cut_bounds.get("x_min", 0.0) + CUT_EDGE_TOLERANCE_M
 	var x_hi: float = cut_bounds.get("x_max", 0.0) - CUT_EDGE_TOLERANCE_M
 	var z_lo: float = cut_bounds.get("z_min", 0.0) + CUT_EDGE_TOLERANCE_M
@@ -189,9 +216,11 @@ static func _drawn_squares(ring: _Ring, cut_bounds := {}) -> PackedByteArray:
 		var south := north + columns
 		var row := r * square_columns
 		for c in square_columns:
-			if row_in_cut:
+			if row_in_cut or has_tile_cut:
 				var x_mid := ring.x_min + (c + 0.5) * s
-				if x_mid > x_lo and x_mid < x_hi:
+				if row_in_cut and x_mid > x_lo and x_mid < x_hi:
+					continue
+				if has_tile_cut and ring.source_grid.is_local_in_cut_tiles(x_mid, z_mid):
 					continue
 			if (
 				not is_nan(heights[north + c])
@@ -263,14 +292,14 @@ static func _material(
 
 
 static func _shader_material(
-	colour_texture: Texture2D, alpine: AlpineGrid, is_skirt: bool
+	colour_texture: Texture2D, shadows_texture: Texture2D, shadows_rect: Vector4, is_skirt: bool
 ) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = load(SKIRT_SHADER_PATH if is_skirt else SHADER_PATH)
 	material.set_shader_parameter("albedo_texture", colour_texture)
-	if alpine.shadows_texture != null:
-		material.set_shader_parameter("capture_shadow", alpine.shadows_texture)
-		material.set_shader_parameter("capture_shadow_rect", alpine.shadows_rect())
+	if shadows_texture != null:
+		material.set_shader_parameter("capture_shadow", shadows_texture)
+		material.set_shader_parameter("capture_shadow_rect", shadows_rect)
 	material.set_shader_parameter("shadow_lift", SHADOW_LIFT)
 	if not is_skirt:
 		for uniform: String in ROCK_TEXTURES:
@@ -486,6 +515,7 @@ class _Ring:
 	var x_min: float
 	var z_min: float
 	var heights: PackedFloat32Array
+	var source_grid: SurroundingsGrid
 
 	static func from_grid(grid: SurroundingsGrid, grid_heights: PackedFloat32Array) -> _Ring:
 		var ring := _Ring.new()
@@ -495,6 +525,7 @@ class _Ring:
 		ring.x_min = grid.x_min
 		ring.z_min = grid.z_min
 		ring.heights = grid_heights
+		ring.source_grid = grid
 		return ring
 
 	static func from_alpine(alpine: AlpineGrid) -> _Ring:
@@ -505,4 +536,5 @@ class _Ring:
 		ring.x_min = alpine.x_min
 		ring.z_min = alpine.z_min
 		ring.heights = alpine.heights
+		ring.source_grid = null
 		return ring

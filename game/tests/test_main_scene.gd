@@ -133,7 +133,7 @@ func test_the_camera_is_current_and_sees_far() -> void:
 	var camera: FreeFlyCamera = main.get_node("Camera")
 	assert_true(camera.current, "the free-fly camera is the viewport's camera")
 	assert_almost_eq(camera.near, 0.1, 0.00001)
-	assert_almost_eq(camera.far, 40000.0, 0.001)
+	assert_almost_eq(camera.far, 90000.0, 0.001)
 	assert_almost_eq(camera.fov, 70.0, 0.00001)
 
 
