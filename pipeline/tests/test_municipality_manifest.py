@@ -11,7 +11,7 @@ import fake_tools
 import pytest
 
 import mattini.__main__ as cli
-from mattini import download
+from mattini import download, sky
 from mattini.lock import entries_sha256, entry_sha256, load_lock
 from mattini.manifest import build_manifest, write_manifest
 from mattini.municipality_manifest import (
@@ -19,7 +19,7 @@ from mattini.municipality_manifest import (
     MUNICIPALITY_LOCK_PATH,
     MunicipalityManifestError,
 )
-from mattini.world import REPO
+from mattini.world import REPO, load_world
 
 WORLD_PATH = REPO / "config" / "world.json"
 DATASETS_PATH = REPO / "config" / "datasets.json"
@@ -556,8 +556,20 @@ def _make_mini_municipality(tmp_path: Path):
     return out_dir, cfg_path
 
 
+def test_municipality_manifest_emits_null_sky_when_unbuilt(tmp_path):
+    out_dir, cfg_path = _make_mini_municipality(tmp_path)
+    written = write_manifest(
+        out_dir,
+        municipality_config_path=cfg_path,
+        municipality_lock_path=MUNICIPALITY_LOCK_PATH,
+    )
+    m = json.loads(written.read_text(encoding="utf-8"))
+    assert m["sky"] is None
+
+
 def test_municipality_manifest_transforms_all_blocks_for_gdscript(tmp_path):
     out_dir, cfg_path = _make_mini_municipality(tmp_path)
+    sky.build_sky(load_world(WORLD_PATH), sky.load_sky_config(SKY_PATH), out_dir)
     written = write_manifest(
         out_dir,
         municipality_config_path=cfg_path,
@@ -671,4 +683,11 @@ def test_export_sh_supports_municipality_startup_lines_and_32_mib_unpacked(tmp_p
     ]
     done = fake_tools.run_export(tmp_path, root, fake_tools.start_output(muni_lines))
     assert done.returncode == 0, done.stdout[-3000:]
+    assert "all required blocks are there" in done.stdout
+    assert "all ten blocks are there:" not in done.stdout
     assert "== export: done in" in done.stdout
+
+
+def test_export_sh_check_packs_follows_symlinks():
+    export_sh = (REPO / "tools" / "export.sh").read_text(encoding="utf-8")
+    assert "os.walk(generated, followlinks=True)" in export_sh

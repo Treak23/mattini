@@ -398,7 +398,7 @@ def read_pack(path):
 
 
 expected = {}
-for here, dirs, files in os.walk(generated):
+for here, dirs, files in os.walk(generated, followlinks=True):
     dirs[:] = sorted(name for name in dirs if not name.startswith("."))
     for name in sorted(files):
         if name.startswith(".") or name.endswith((".part", ".import")):
@@ -503,7 +503,11 @@ step "1. the manifest, rewritten and re-checked against the config"
 step "2. the manifest step 1 wrote has all ten blocks"
 [ -f "$MANIFEST" ] || fail "$MANIFEST is missing after step 1 wrote it"
 require_blocks
-echo "all ten blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine and sky"
+if has_alpine_object; then
+	echo "all ten blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine and sky"
+else
+	echo "all required blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings and sky (alpine is null)"
+fi
 
 step "2b. the data packs the game expects are the ones this script writes"
 [ -f "$DATA_PACKS_GD" ] || fail "$DATA_PACKS_GD is missing: nothing was exported"

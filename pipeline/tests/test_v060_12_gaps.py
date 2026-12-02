@@ -83,6 +83,8 @@ def _pieces():
     assert len(spacing) == 1
     (metres,) = spacing
     mcfg = _json(REPO / "config" / "municipality.json")
+    mlock = _json(REPO / "config" / "municipality.lock.json")
+    s2_photo_tiles = len(mlock["datasets"]["swissimage"]["absent"])
     subs = mcfg["subsystems"]
     mbox = mcfg["lv95_box"]
     sbox = mcfg["surroundings_box"]
@@ -98,7 +100,8 @@ def _pieces():
         f"Beyond SWISSIMAGE coverage, 42 % of the {s_e:g} km x {s_n:g} km `Surroundings` colour "
         "is filled with Sentinel-2 L2A 2023-09 true-colour imagery (`Contains modified "
         "Copernicus Sentinel data [2023]`), leaving less than 1 % (isolated boundary pixels) on "
-        "the altitude-band fallback."
+        f"the altitude-band fallback; {s2_photo_tiles} of {mcfg['tile_count']} outer near-photo "
+        "tiles (`photo/`) also use 10 m Copernicus Sentinel-2 L2A imagery instead of SWISSIMAGE."
     )
     shadow_km = (
         float(

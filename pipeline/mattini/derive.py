@@ -51,7 +51,7 @@ import multiprocessing
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -86,6 +86,7 @@ from mattini.download import (
     PROVENANCE,
     REGIO,
     REGIO_ORIGIN_M,
+    SENTINEL,
     SURFACE,
     TLM,
     _km_cells,
@@ -97,7 +98,7 @@ from mattini.download import (
 )
 from mattini.download import DATASET as ALTI_DATASET
 from mattini.download import PHOTO as PHOTO_DATASET
-from mattini.lock import LOCK_PATH, entry_sha256, load_lock
+from mattini.lock import LOCK_PATH, LockError, entries_sha256, entry_sha256, load_lock
 from mattini.manifest import DEFAULT_OUT
 from mattini.terrain import OWNER_AXES, write_terrain
 from mattini.world import DEFAULT_PATH as WORLD_DEFAULT_PATH
@@ -270,8 +271,106 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _read_verified_bytes(path: Path, expected_sha256: str, label: str) -> bytes:
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise DeriveError(f"{path}: cannot read {label}: {exc}") from exc
+    actual = _sha256_bytes(data)
+    if actual != expected_sha256:
+        raise DeriveError(f"{path}: SHA-256 {actual} does not match sidecar {expected_sha256}")
+    return data
+
+
+def _require_lock_dataset(lock: dict, name: str) -> dict:
+    datasets_map = lock.get("datasets") if isinstance(lock, dict) else None
+    entry = datasets_map.get(name) if isinstance(datasets_map, dict) else None
+    if not isinstance(entry, dict):
+        raise DeriveError(f"the lock has no {name!r} entry")
+    return entry
+
+
+def _dataset_entry_sha(lock: dict, name: str) -> str:
+    try:
+        return entry_sha256(_require_lock_dataset(lock, name))
+    except LockError as exc:
+        raise DeriveError(str(exc)) from exc
+
+
+def _entries_entry_sha(lock: dict, names: Iterable[str]) -> str:
+    for name in names:
+        _require_lock_dataset(lock, name)
+    try:
+        return entries_sha256(lock, names)
+    except LockError as exc:
+        raise DeriveError(str(exc)) from exc
+
+
+def _terrain_entry_shas(lock: dict) -> dict[str, str]:
+    shas = {ALTI_DATASET: _dataset_entry_sha(lock, ALTI_DATASET)}
+    if isinstance(lock.get("datasets"), dict) and REGIO in lock["datasets"]:
+        shas[REGIO] = _dataset_entry_sha(lock, REGIO)
+    return shas
+
+
+def _photo_entry_shas(lock: dict) -> dict[str, str]:
+    shas = {PHOTO_DATASET: _dataset_entry_sha(lock, PHOTO_DATASET)}
+    if isinstance(lock.get("datasets"), dict) and SENTINEL in lock["datasets"]:
+        shas[SENTINEL] = _dataset_entry_sha(lock, SENTINEL)
+    return shas
+
+
+def _roofs_entry_shas(lock: dict) -> frozenset[str]:
+    base = _entries_entry_sha(lock, (BUILDINGS, PHOTO_DATASET))
+    if isinstance(lock.get("datasets"), dict) and SENTINEL in lock["datasets"]:
+        return frozenset({base, _entries_entry_sha(lock, (SENTINEL, BUILDINGS, PHOTO_DATASET))})
+    return frozenset({base})
+
+
+def _trees_entry_sha(lock: dict) -> str:
+    sha_names = (
+        (*trees.DATASETS, REGIO)
+        if isinstance(lock.get("datasets"), dict) and REGIO in lock["datasets"]
+        else trees.DATASETS
+    )
+    return _entries_entry_sha(lock, sha_names)
+
+
+def _check_sidecar_entry_sha256(
+    where: object,
+    sidecar: dict,
+    expected_entry_sha256: str | Collection[str] | Mapping[str, str] | None,
+) -> None:
+    if expected_entry_sha256 is None:
+        return
+    actual = sidecar.get("entry_sha256")
+    if isinstance(expected_entry_sha256, Mapping):
+        source_name = sidecar.get("source")
+        if source_name not in expected_entry_sha256:
+            raise DeriveError(f"{where}: unexpected source {source_name!r} for active lock")
+        wanted = expected_entry_sha256[source_name]
+        if actual != wanted:
+            raise DeriveError(f"{where}: built for lock entry {actual}, expected {wanted}")
+        return
+    if isinstance(expected_entry_sha256, str):
+        if actual != expected_entry_sha256:
+            raise DeriveError(
+                f"{where}: built for lock entry {actual}, expected {expected_entry_sha256}"
+            )
+        return
+    if actual not in expected_entry_sha256:
+        raise DeriveError(
+            f"{where}: built for lock entry {actual}, expected one of "
+            f"{sorted(expected_entry_sha256)}"
+        )
+
+
 def _read_source_terrain_tile(
-    source_root: Path, tile: str, *, expected_world_sha256: str | None = None
+    source_root: Path,
+    tile: str,
+    *,
+    expected_world_sha256: str | None = None,
+    expected_entry_sha256: Mapping[str, str] | str | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Read and SHA-256-verify `<source_root>/terrain/<tile>.f32` and `<tile>.json`."""
     _parse_tile(tile)
@@ -293,6 +392,7 @@ def _read_source_terrain_tile(
             f"{json_path}: built for world {sidecar['world_sha256']}, "
             f"expected {expected_world_sha256}"
         )
+    _check_sidecar_entry_sha256(json_path, sidecar, expected_entry_sha256)
     try:
         raw = f32_path.read_bytes()
     except OSError as exc:
@@ -311,7 +411,11 @@ def _read_source_terrain_tile(
 
 
 def _read_source_photo_tile(
-    source_root: Path, tile: str, *, expected_world_sha256: str | None = None
+    source_root: Path,
+    tile: str,
+    *,
+    expected_world_sha256: str | None = None,
+    expected_entry_sha256: Mapping[str, str] | str | None = None,
 ) -> tuple[bytes, np.ndarray, dict]:
     """Read, verify, and decode `<source_root>/photo/<tile>.jpg` and `<tile>.json`."""
     _parse_tile(tile)
@@ -341,15 +445,8 @@ def _read_source_photo_tile(
             f"{json_path}: built for world {sidecar['world_sha256']}, "
             f"expected {expected_world_sha256}"
         )
-    try:
-        jpg_bytes = jpg_path.read_bytes()
-    except OSError as exc:
-        raise DeriveError(f"{jpg_path}: cannot read source photo JPEG: {exc}") from exc
-    actual = _sha256_bytes(jpg_bytes)
-    if actual != sidecar["sha256"]:
-        raise DeriveError(
-            f"{jpg_path}: SHA-256 {actual} does not match sidecar {sidecar['sha256']}"
-        )
+    _check_sidecar_entry_sha256(json_path, sidecar, expected_entry_sha256)
+    jpg_bytes = _read_verified_bytes(jpg_path, sidecar["sha256"], "source photo JPEG")
     try:
         with Image.open(io.BytesIO(jpg_bytes)) as img:
             pixels = np.ascontiguousarray(np.asarray(img.convert("RGB"), dtype=np.uint8))
@@ -364,7 +461,11 @@ def _read_source_photo_tile(
 
 
 def _read_source_roofs_tile(
-    source_root: Path, tile: str, *, expected_world_sha256: str | None = None
+    source_root: Path,
+    tile: str,
+    *,
+    expected_world_sha256: str | None = None,
+    expected_entry_sha256: Collection[str] | str | None = None,
 ) -> dict:
     _parse_tile(tile)
     json_path = source_root / "roofs" / f"{tile}.json"
@@ -386,11 +487,16 @@ def _read_source_roofs_tile(
         raise DeriveError(
             f"{json_path}: built for world {doc['world_sha256']}, expected {expected_world_sha256}"
         )
+    _check_sidecar_entry_sha256(json_path, doc, expected_entry_sha256)
     return doc
 
 
 def _read_source_trees_tile(
-    source_root: Path, tile: str, *, expected_world_sha256: str | None = None
+    source_root: Path,
+    tile: str,
+    *,
+    expected_world_sha256: str | None = None,
+    expected_entry_sha256: str | None = None,
 ) -> tuple[bytes, dict]:
     _parse_tile(tile)
     trees_dir = source_root / "trees"
@@ -418,6 +524,7 @@ def _read_source_trees_tile(
             f"{json_path}: built for world {sidecar['world_sha256']}, "
             f"expected {expected_world_sha256}"
         )
+    _check_sidecar_entry_sha256(json_path, sidecar, expected_entry_sha256)
     try:
         data = bin_path.read_bytes()
     except OSError as exc:
@@ -555,9 +662,15 @@ def _derive_area_terrain(
     mosaic_cols = (e1_km - e0_km + 1) * (VALLEY_TERRAIN_SIDE - 1) + 1
     mosaic = np.full((mosaic_rows, mosaic_cols), np.nan, dtype=np.float32)
 
+    terrain_entry_shas = _terrain_entry_shas(lock)
     step = VALLEY_TERRAIN_SIDE - 1  # 2000
     for tile in tiles:
-        arr, _ = _read_source_terrain_tile(src, tile, expected_world_sha256=world_sha256)
+        arr, _ = _read_source_terrain_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=terrain_entry_shas,
+        )
         e_km, n_km = _parse_tile(tile)
         r0 = (n1_km - n_km) * step
         c0 = (e_km - e0_km) * step
@@ -599,6 +712,7 @@ def _derive_area_buildings(
     world_sha256: str,
 ) -> dict:
     e_min, e_max, n_min, n_max = box
+    expected_b_entry_sha = _dataset_entry_sha(lock, BUILDINGS)
     chunks: list[dict] = []
     for tile in sorted(tiles):
         sidecar, data = source_buildings.read_source_tile(src, tile)
@@ -607,6 +721,7 @@ def _derive_area_buildings(
                 f"source building tile {tile}: built for world {sidecar.get('world_sha256')}, "
                 f"expected {world_sha256}"
             )
+        _check_sidecar_entry_sha256(f"source building tile {tile}", sidecar, expected_b_entry_sha)
         b_list = sidecar.get("buildings", [])
         if not b_list:
             continue
@@ -689,8 +804,14 @@ def _derive_area_photo(
     full_rows = (n1_km - n0_km + 1) * VALLEY_PHOTO_SIDE
     full_cols = (e1_km - e0_km + 1) * VALLEY_PHOTO_SIDE
     mosaic = np.zeros((full_rows, full_cols, 3), dtype=np.uint8)
+    photo_entry_shas = _photo_entry_shas(lock)
     for tile in tiles:
-        _, tile_rgb, _ = _read_source_photo_tile(src, tile, expected_world_sha256=world_sha256)
+        _, tile_rgb, _ = _read_source_photo_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=photo_entry_shas,
+        )
         e_km, n_km = _parse_tile(tile)
         r0 = (n1_km - n_km) * VALLEY_PHOTO_SIDE
         c0 = (e_km - e0_km) * VALLEY_PHOTO_SIDE
@@ -729,9 +850,15 @@ def _derive_area_roofs(
     tiles: list[str],
     world_sha256: str,
 ) -> dict:
+    roofs_entry_shas = _roofs_entry_shas(lock)
     chunks: list[dict] = []
     for tile in sorted(tiles):
-        doc = _read_source_roofs_tile(src, tile, expected_world_sha256=world_sha256)
+        doc = _read_source_roofs_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=roofs_entry_shas,
+        )
         if doc["buildings"]:
             chunks.append({"buildings": doc["buildings"], "tile": tile})
 
@@ -785,6 +912,7 @@ def _derive_area_surfaces(
         ((n1_km - n0_km + 1) * SURFACE_FLOW_SIDE, (e1_km - e0_km + 1) * SURFACE_FLOW_SIDE),
         dtype=np.uint8,
     )
+    expected_tlm_entry_sha = _dataset_entry_sha(lock, TLM)
     for tile in tiles:
         t_classes, t_flow, sidecar = source_surfaces.read_tile_surfaces(src, tile)
         if sidecar.get("world_sha256") != world_sha256:
@@ -792,6 +920,7 @@ def _derive_area_surfaces(
                 f"source surfaces tile {tile}: built for world {sidecar.get('world_sha256')}, "
                 f"expected {world_sha256}"
             )
+        _check_sidecar_entry_sha256(f"source surfaces tile {tile}", sidecar, expected_tlm_entry_sha)
         e_km, n_km = _parse_tile(tile)
         cr0 = (n1_km - n_km) * VALLEY_SURFACE_SIDE
         cc0 = (e_km - e0_km) * VALLEY_SURFACE_SIDE
@@ -849,9 +978,15 @@ def _derive_area_trees(
     tiles: list[str],
     world_sha256: str,
 ) -> dict:
+    trees_entry_sha = _trees_entry_sha(lock)
     chunks: list[dict] = []
     for tile in sorted(tiles):
-        data, sidecar = _read_source_trees_tile(src, tile, expected_world_sha256=world_sha256)
+        data, sidecar = _read_source_trees_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=trees_entry_sha,
+        )
         if sidecar["tree_count"] > 0:
             chunks.append({"tile": tile, "trees": sidecar["tree_count"], "data": data})
 
@@ -877,6 +1012,7 @@ def _derive_area_shadows(
         ((n1_km - n0_km + 1) * VALLEY_SHADOW_SIDE, (e1_km - e0_km + 1) * VALLEY_SHADOW_SIDE),
         dtype=np.uint8,
     )
+    expected_surf_entry_sha = _dataset_entry_sha(lock, SURFACE)
     for tile in tiles:
         tile_mask, sidecar = source_shadows.read_source_shadow_tile(src, tile)
         if sidecar.get("world_sha256") != world_sha256:
@@ -884,6 +1020,7 @@ def _derive_area_shadows(
                 f"source shadow tile {tile}: built for world {sidecar.get('world_sha256')}, "
                 f"expected {world_sha256}"
             )
+        _check_sidecar_entry_sha256(f"source shadow tile {tile}", sidecar, expected_surf_entry_sha)
         e_km, n_km = _parse_tile(tile)
         r0 = (n1_km - n_km) * VALLEY_SHADOW_SIDE
         c0 = (e_km - e0_km) * VALLEY_SHADOW_SIDE
@@ -1185,13 +1322,17 @@ def _derive_terrain_tier_task(task: tuple) -> dict:
         src_str,
         out_str,
         world_sha256,
+        expected_entry_shas,
         alti_meta,
         regio_meta,
     ) = task
     src = Path(src_str)
     out = Path(out_str)
     heights_05, src_sidecar = _read_source_terrain_tile(
-        src, tile, expected_world_sha256=world_sha256
+        src,
+        tile,
+        expected_world_sha256=world_sha256,
+        expected_entry_sha256=expected_entry_shas,
     )
     if tier == "valley":
         heights = heights_05
@@ -1232,11 +1373,14 @@ def _derive_terrain_tier_task(task: tuple) -> dict:
 
 
 def _derive_photo_tier_task(task: tuple) -> dict:
-    tile, tier, src_str, out_str, world_sha256 = task
+    tile, tier, src_str, out_str, world_sha256, expected_entry_shas = task
     src = Path(src_str)
     out = Path(out_str)
     jpg_bytes_02, pixels_02, src_sidecar = _read_source_photo_tile(
-        src, tile, expected_world_sha256=world_sha256
+        src,
+        tile,
+        expected_world_sha256=world_sha256,
+        expected_entry_sha256=expected_entry_shas,
     )
     if tier == "valley":
         pixels = pixels_02
@@ -1272,7 +1416,7 @@ def _derive_photo_tier_task(task: tuple) -> dict:
 
 
 def _derive_surfaces_tier_task(task: tuple) -> dict:
-    tile, tier, src_str, out_str, world_sha256 = task
+    tile, tier, src_str, out_str, world_sha256, expected_tlm_entry_sha = task
     src = Path(src_str)
     out = Path(out_str)
     classes_02, flow_20, src_sidecar = source_surfaces.read_tile_surfaces(src, tile)
@@ -1281,9 +1425,14 @@ def _derive_surfaces_tier_task(task: tuple) -> dict:
             f"source surfaces tile {tile}: built for world {src_sidecar.get('world_sha256')}, "
             f"expected {world_sha256}"
         )
+    _check_sidecar_entry_sha256(f"source surfaces tile {tile}", src_sidecar, expected_tlm_entry_sha)
     if tier == "valley":
         classes = classes_02
-        classes_png = (src / "surfaces" / f"{tile}_classes.png").read_bytes()
+        classes_png = _read_verified_bytes(
+            src / "surfaces" / f"{tile}_classes.png",
+            src_sidecar["classes_sha256"],
+            "source surfaces classes PNG",
+        )
         cell = VALLEY_SURFACE_CELL_M
         classes_pixels_sha = src_sidecar["classes_pixels_sha256"]
     else:
@@ -1291,7 +1440,11 @@ def _derive_surfaces_tier_task(task: tuple) -> dict:
         classes_png = surfaces.png_l8(classes, surfaces.ROAD, what="classes")
         cell = OUTER_SURFACE_CELL_M
         classes_pixels_sha = _sha256_bytes(np.ascontiguousarray(classes).tobytes())
-    flow_png = (src / "surfaces" / f"{tile}_flow.png").read_bytes()
+    flow_png = _read_verified_bytes(
+        src / "surfaces" / f"{tile}_flow.png",
+        src_sidecar["flow_sha256"],
+        "source surfaces flow PNG",
+    )
 
     classes_dest = out / "surfaces" / f"{tile}_classes.png"
     flow_dest = out / "surfaces" / f"{tile}_flow.png"
@@ -1322,7 +1475,7 @@ def _derive_surfaces_tier_task(task: tuple) -> dict:
 
 
 def _derive_shadows_tier_task(task: tuple) -> dict:
-    tile, tier, src_str, out_str, world_sha256 = task
+    tile, tier, src_str, out_str, world_sha256, expected_surface_entry_sha = task
     src = Path(src_str)
     out = Path(out_str)
     mask_05, src_sidecar = source_shadows.read_source_shadow_tile(src, tile)
@@ -1331,9 +1484,16 @@ def _derive_shadows_tier_task(task: tuple) -> dict:
             f"source shadow tile {tile}: built for world {src_sidecar.get('world_sha256')}, "
             f"expected {world_sha256}"
         )
+    _check_sidecar_entry_sha256(
+        f"source shadow tile {tile}", src_sidecar, expected_surface_entry_sha
+    )
     if tier == "valley":
         mask = mask_05
-        png_bytes = (src / "shadows" / f"{tile}.png").read_bytes()
+        png_bytes = _read_verified_bytes(
+            src / "shadows" / f"{tile}.png",
+            src_sidecar["sha256"],
+            "source shadow PNG",
+        )
         cell = VALLEY_SHADOW_CELL_M
         pixels_sha = src_sidecar["pixels_sha256"]
     else:
@@ -1398,7 +1558,8 @@ def _resolve_municipality_tiles(
     gdb_path = raw_dir / locked["file"]
     if not gdb_path.is_file():
         raise DeriveError(f"{gdb_path}: missing swissBOUNDARIES3D archive")
-    actual_sha = hashlib.file_digest(gdb_path.open("rb"), "sha256").hexdigest()
+    with gdb_path.open("rb") as gdb_file:
+        actual_sha = hashlib.file_digest(gdb_file, "sha256").hexdigest()
     if actual_sha != locked["sha256"]:
         raise DeriveError(
             f"{gdb_path}: SHA-256 {actual_sha} does not match lock {locked['sha256']}"
@@ -1657,7 +1818,7 @@ def _derive_municipality_surroundings(
     }
     colour_attribution = (
         f"{far_cfg['attribution']}; {sentinel_attribution}"
-        if sentinel_attribution
+        if sentinel_attribution and sentinel_filled > 0
         else far_cfg["attribution"]
     )
     colour_block = {
@@ -1766,6 +1927,11 @@ def derive_municipality(
     full_box = _union_tile_box(all_tiles)
     grid_index = _grid_index_meta(all_tiles)
 
+    terrain_entry_shas = _terrain_entry_shas(lock)
+    photo_entry_shas = _photo_entry_shas(lock)
+    tlm_entry_sha = _dataset_entry_sha(lock, TLM)
+    surface_entry_sha = _dataset_entry_sha(lock, SURFACE)
+
     alti_meta = {
         "edition": edition_of(datasets, ALTI_DATASET),
         "tiles": lock["datasets"][ALTI_DATASET]["tiles"],
@@ -1779,7 +1945,8 @@ def derive_municipality(
         f"{len(outer_list)} outer @ 2.0m)"
     )
     terrain_tasks = [
-        (t, tier_of[t], str(src), str(out), world_sha256, alti_meta, regio_meta) for t in all_tiles
+        (t, tier_of[t], str(src), str(out), world_sha256, terrain_entry_shas, alti_meta, regio_meta)
+        for t in all_tiles
     ]
     terrain_entries = _run_parallel_or_serial(
         _derive_terrain_tier_task, terrain_tasks, resolved_workers
@@ -1810,7 +1977,9 @@ def derive_municipality(
     _cleanup_parts(out / "terrain")
 
     say(f"deriving municipality photos ({len(all_tiles)} tiles)")
-    photo_tasks = [(t, tier_of[t], str(src), str(out), world_sha256) for t in all_tiles]
+    photo_tasks = [
+        (t, tier_of[t], str(src), str(out), world_sha256, photo_entry_shas) for t in all_tiles
+    ]
     photo_entries = _run_parallel_or_serial(_derive_photo_tier_task, photo_tasks, resolved_workers)
     photo_block = {
         "area": "municipality",
@@ -1839,7 +2008,9 @@ def derive_municipality(
     _cleanup_parts(out / "photo")
 
     say(f"deriving municipality surfaces ({len(all_tiles)} tiles)")
-    surface_tasks = [(t, tier_of[t], str(src), str(out), world_sha256) for t in all_tiles]
+    surface_tasks = [
+        (t, tier_of[t], str(src), str(out), world_sha256, tlm_entry_sha) for t in all_tiles
+    ]
     surface_entries = _run_parallel_or_serial(
         _derive_surfaces_tier_task, surface_tasks, resolved_workers
     )
@@ -1879,7 +2050,9 @@ def derive_municipality(
     _cleanup_parts(out / "surfaces")
 
     say(f"deriving municipality shadows ({len(all_tiles)} tiles)")
-    shadow_tasks = [(t, tier_of[t], str(src), str(out), world_sha256) for t in all_tiles]
+    shadow_tasks = [
+        (t, tier_of[t], str(src), str(out), world_sha256, surface_entry_sha) for t in all_tiles
+    ]
     shadow_entries = _run_parallel_or_serial(
         _derive_shadows_tier_task, shadow_tasks, resolved_workers
     )
@@ -1998,6 +2171,8 @@ def _derive_municipality_buildings_and_roofs(
     buildings_dir = out / "buildings"
     buildings_dir.mkdir(parents=True, exist_ok=True)
 
+    buildings_entry_sha = _dataset_entry_sha(lock, BUILDINGS)
+    roofs_entry_shas = _roofs_entry_shas(lock)
     for tile in sorted(all_tiles):
         b_sidecar, b_data = source_buildings.read_source_tile(src, tile)
         if b_sidecar.get("world_sha256") != world_sha256:
@@ -2005,7 +2180,13 @@ def _derive_municipality_buildings_and_roofs(
                 f"source building tile {tile}: built for world {b_sidecar.get('world_sha256')}, "
                 f"expected {world_sha256}"
             )
-        r_doc = _read_source_roofs_tile(src, tile, expected_world_sha256=world_sha256)
+        _check_sidecar_entry_sha256(f"source building tile {tile}", b_sidecar, buildings_entry_sha)
+        r_doc = _read_source_roofs_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=roofs_entry_shas,
+        )
         if b_sidecar["building_count"] == 0:
             if r_doc["buildings"]:
                 raise DeriveError(f"tile {tile}: roofs present with zero buildings")
@@ -2083,9 +2264,15 @@ def _derive_municipality_trees(
     trees_dir = out / "trees"
     trees_dir.mkdir(parents=True, exist_ok=True)
     chunks: list[dict] = []
+    trees_entry_sha = _trees_entry_sha(lock)
 
     for tile in sorted(all_tiles):
-        data, sidecar = _read_source_trees_tile(src, tile, expected_world_sha256=world_sha256)
+        data, sidecar = _read_source_trees_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=trees_entry_sha,
+        )
         count = sidecar["tree_count"]
         if count == 0:
             continue

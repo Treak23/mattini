@@ -10,12 +10,10 @@ import hashlib
 import json
 from pathlib import Path
 
-from mattini import sky
 from mattini.datasets import load_datasets
 from mattini.download import DATASET, PHOTO, SENTINEL, SURFACE
 from mattini.lock import entries_sha256, entry_sha256, load_lock
 from mattini.sky import built_sky_block, load_sky_config
-from mattini.terrain import configured_area
 from mattini.world import REPO, World
 
 DERIVED_SUMMARY_FILE = "municipality_derived.json"
@@ -398,14 +396,11 @@ def _trees_block(trees_src: dict) -> dict:
     }
 
 
-def _sky_block(out_dir: Path, sky_config_path: Path | str, world: World, world_sha256: str) -> dict:
+def _sky_block(
+    out_dir: Path, sky_config_path: Path | str, world: World, world_sha256: str
+) -> dict | None:
     sky_config = load_sky_config(sky_config_path)
-    built = built_sky_block(out_dir, sky_config, world, world_sha256)
-    if built is not None:
-        return built
-    area_name = configured_area(sky_config)
-    sky._checked_area(sky_config, world, world_sha256)
-    return sky._block(area_name, sky_config, world_sha256)
+    return built_sky_block(out_dir, sky_config, world, world_sha256)
 
 
 def build_municipality_manifest(

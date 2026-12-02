@@ -932,6 +932,82 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
         absent=far_absent,
     )
 
+    # Lock matching synthetic files
+    lock = {
+        "schema": 1,
+        "datasets": {
+            "sentinel2_l2a": {
+                "collection": datasets["sentinel2_l2a"]["collection"],
+                "edition": datasets["sentinel2_l2a"]["edition"],
+                "resolution_m": datasets["sentinel2_l2a"]["resolution_m"],
+                "scenes": {"S2A_TEST": {"file": "S2A_TEST.tif", "sha256": "9" * 64}},
+            },
+            "swissalti3d": {
+                "collection": datasets["swissalti3d"]["collection"],
+                "edition": "2024",
+                "resolution_m": 0.5,
+                "tiles": {
+                    t: {"file": f"alti_{t}.tif", "sha256": "a" * 64}
+                    for t in (outer_swiss, valley_tile)
+                },
+                "absent": [outer_italian],
+            },
+            "swissbuildings3d": {
+                "collection": datasets["swissbuildings3d"]["collection"],
+                "edition": "2020",
+                "sheets": {"1348-12": {"file": "1348-12.gdb.zip", "sha256": "b" * 64}},
+            },
+            "swissimage": {
+                "collection": datasets["swissimage"]["collection"],
+                "edition": "2023",
+                "resolution_m": 0.1,
+                "tiles": {
+                    t: {"file": f"photo_{t}.tif", "sha256": "c" * 64}
+                    for t in (outer_swiss, valley_tile)
+                },
+                "absent": [outer_italian],
+            },
+            "swisssurface3d": {
+                "collection": datasets["swisssurface3d"]["collection"],
+                "resolution_m": 0.5,
+                "tiles": {
+                    t: {"edition": "2021", "file": f"surf_{t}.tif", "sha256": "d" * 64}
+                    for t in (outer_swiss, valley_tile)
+                },
+                "absent": [outer_italian],
+            },
+            "swisstlm3d": {
+                "collection": datasets["swisstlm3d"]["collection"],
+                "edition": "2026-02",
+                "file": "tlm.zip",
+                "sha256": "e" * 64,
+            },
+            "swissaltiregio": {
+                "collection": datasets["swissaltiregio"]["collection"],
+                "edition": "2026-06",
+                "resolution_m": 10,
+                "tiles": regio_tiles_lock,
+            },
+            "swissimage_far": {
+                "absent": far_absent,
+                "collection": datasets["swissimage_far"]["collection"],
+                "edition": "2023",
+                "resolution_m": 2,
+                "tiles": far_locked,
+            },
+        },
+    }
+
+    alti_entry_sha = entry_sha256(lock["datasets"]["swissalti3d"])
+    regio_entry_sha = entry_sha256(lock["datasets"]["swissaltiregio"])
+    photo_entry_sha = entry_sha256(lock["datasets"]["swissimage"])
+    sentinel_entry_sha = entry_sha256(lock["datasets"]["sentinel2_l2a"])
+    tlm_entry_sha = entry_sha256(lock["datasets"]["swisstlm3d"])
+    surface_entry_sha = entry_sha256(lock["datasets"]["swisssurface3d"])
+    buildings_entry_sha = entry_sha256(lock["datasets"]["swissbuildings3d"])
+    roofs_entry_sha = entries_sha256(lock, ("swissbuildings3d", "swissimage"))
+    trees_entry_sha = entries_sha256(lock, (*trees.DATASETS, "swissaltiregio"))
+
     # Populate source_root per-tile caches directly (testing derive_municipality cleanly)
     # 1. source_terrain
     (source_root / "terrain").mkdir(parents=True, exist_ok=True)
@@ -948,7 +1024,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
             json.dumps(
                 {
                     "columns": 2001,
-                    "entry_sha256": "a" * 64,
+                    "entry_sha256": regio_entry_sha if tile == outer_italian else alti_entry_sha,
                     "rows": 2001,
                     "sha256": _sha(raw_f32),
                     "source": src_name,
@@ -972,7 +1048,9 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
                 {
                     "cell_m": 0.2,
                     "columns": 5000,
-                    "entry_sha256": "b" * 64,
+                    "entry_sha256": sentinel_entry_sha
+                    if tile == outer_italian
+                    else photo_entry_sha,
                     "pixels_sha256": _sha(px.tobytes()),
                     "rows": 5000,
                     "sha256": _sha(jpg),
@@ -1005,7 +1083,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
                     "classes_pixels_sha256": _sha(cls.tobytes()),
                     "classes_sha256": _sha(c_png),
                     "columns": 5000,
-                    "entry_sha256": "c" * 64,
+                    "entry_sha256": tlm_entry_sha,
                     "flow_cell_m": 2.0,
                     "flow_columns": 500,
                     "flow_encoding": surfaces.FLOW_ENCODING,
@@ -1049,7 +1127,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
                 {
                     "cell_m": 0.5,
                     "columns": 2000,
-                    "entry_sha256": "e" * 64,
+                    "entry_sha256": surface_entry_sha,
                     "file": f"shadows/{tile}.png",
                     "format": shadows.FORMAT,
                     "halo_tiles": [] if tile == outer_italian else [tile],
@@ -1105,7 +1183,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
                         "vertex_start": 0,
                     }
                 ],
-                "entry_sha256": "f" * 64,
+                "entry_sha256": buildings_entry_sha,
                 "file": f"buildings/{tile}.bin",
                 "format": buildings.FORMAT,
                 "lv95_box": box_dict,
@@ -1132,7 +1210,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
                 "absent_sheets": ["1348-12"] if tile == outer_italian else [],
                 "building_count": 0,
                 "buildings": [],
-                "entry_sha256": "f" * 64,
+                "entry_sha256": buildings_entry_sha,
                 "file": f"buildings/{tile}.bin",
                 "format": buildings.FORMAT,
                 "lv95_box": box_dict,
@@ -1153,7 +1231,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
             json.dumps(
                 {
                     "buildings": r_buildings,
-                    "entry_sha256": "f" * 64,
+                    "entry_sha256": roofs_entry_sha,
                     "format": roofs.FORMAT,
                     "lv95_box": box_dict,
                     "source": {
@@ -1218,7 +1296,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
         (source_root / "trees" / f"{tile}.json").write_text(
             json.dumps(
                 {
-                    "entry_sha256": "1" * 64,
+                    "entry_sha256": trees_entry_sha,
                     "file": f"trees/{tile}.bin",
                     "format": trees.FORMAT,
                     "lv95_box": box_dict,
@@ -1234,66 +1312,6 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
             ),
             encoding="utf-8",
         )
-
-    # Lock matching synthetic files
-    lock = {
-        "schema": 1,
-        "datasets": {
-            "swissalti3d": {
-                "collection": datasets["swissalti3d"]["collection"],
-                "edition": "2024",
-                "resolution_m": 0.5,
-                "tiles": {
-                    t: {"file": f"alti_{t}.tif", "sha256": "a" * 64}
-                    for t in (outer_swiss, valley_tile)
-                },
-                "absent": [outer_italian],
-            },
-            "swissbuildings3d": {
-                "collection": datasets["swissbuildings3d"]["collection"],
-                "edition": "2020",
-                "sheets": {"1348-12": {"file": "1348-12.gdb.zip", "sha256": "b" * 64}},
-            },
-            "swissimage": {
-                "collection": datasets["swissimage"]["collection"],
-                "edition": "2023",
-                "resolution_m": 0.1,
-                "tiles": {
-                    t: {"file": f"photo_{t}.tif", "sha256": "c" * 64}
-                    for t in (outer_swiss, valley_tile)
-                },
-                "absent": [outer_italian],
-            },
-            "swisssurface3d": {
-                "collection": datasets["swisssurface3d"]["collection"],
-                "resolution_m": 0.5,
-                "tiles": {
-                    t: {"edition": "2021", "file": f"surf_{t}.tif", "sha256": "d" * 64}
-                    for t in (outer_swiss, valley_tile)
-                },
-                "absent": [outer_italian],
-            },
-            "swisstlm3d": {
-                "collection": datasets["swisstlm3d"]["collection"],
-                "edition": "2026-02",
-                "file": "tlm.zip",
-                "sha256": "e" * 64,
-            },
-            "swissaltiregio": {
-                "collection": datasets["swissaltiregio"]["collection"],
-                "edition": "2026-06",
-                "resolution_m": 10,
-                "tiles": regio_tiles_lock,
-            },
-            "swissimage_far": {
-                "absent": far_absent,
-                "collection": datasets["swissimage_far"]["collection"],
-                "edition": "2023",
-                "resolution_m": 2,
-                "tiles": far_locked,
-            },
-        },
-    }
 
     # Sentinel-2 mosaic for sur_box (1800 x 1800 at 10 m) with a small nodata corner to test fallback
     s_pixels = np.full((1800, 1800, 3), (90, 110, 130), dtype=np.uint8)
@@ -1413,6 +1431,55 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
     assert sur_s["cell_m"] == 10.0
     # Absent western strip (E < 2620000 -> cols < 400) must be zeroed
     assert not far_mask[:, :400].any()
+
+    # When Sentinel-2 fills zero pixels (all uncovered pixels are nodata), no Sentinel attribution
+    zero_valid = np.zeros_like(s_valid)
+    no_s2_out = tmp_path / "derived_no_s2"
+    derive_municipality(
+        world,
+        datasets,
+        lock,
+        source_root,
+        raw_root,
+        no_s2_out,
+        tiles=all_tiles,
+        valley_tiles=[valley_tile],
+        shadows_config=shd_cfg,
+        sentinel_input=sentinel.SentinelMosaic(pixels=s_pixels, valid=zero_valid),
+        surroundings_box=sur_box,
+        workers=1,
+    )
+    sur_c_no_s2 = json.loads(
+        (no_s2_out / "surroundings" / "municipality_colour.json").read_text("utf-8")
+    )
+    assert sur_c_no_s2["sentinel_filled_fraction"] == 0.0
+    assert sentinel.ATTRIBUTION not in sur_c_no_s2["colour_source"]["attribution"]
+
+    # Stale sidecar entry_sha256 is refused across every source subsystem
+    for subdir in ("terrain", "photo", "surfaces", "shadows", "buildings", "roofs", "trees"):
+        sidecar_path = source_root / subdir / f"{valley_tile}.json"
+        original = sidecar_path.read_text(encoding="utf-8")
+        tampered = json.loads(original)
+        tampered["entry_sha256"] = "0" * 64
+        sidecar_path.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
+        try:
+            with pytest.raises(DeriveError, match="lock entry"):
+                derive_municipality(
+                    world,
+                    datasets,
+                    lock,
+                    source_root,
+                    raw_root,
+                    tmp_path / f"stale_{subdir}",
+                    tiles=all_tiles,
+                    valley_tiles=[valley_tile],
+                    shadows_config=shd_cfg,
+                    sentinel_input=s_mosaic,
+                    surroundings_box=sur_box,
+                    workers=1,
+                )
+        finally:
+            sidecar_path.write_text(original, encoding="utf-8")
 
 
 def test_derive_refusals_and_cli(tmp_path: Path):

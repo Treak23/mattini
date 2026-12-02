@@ -186,6 +186,7 @@ from a **desktop clean clone** (keeping `config/municipality.lock.json` and
       `photo`, `roofs`, `surfaces`, `trees`, `shadows`).
 - [ ] Derive mixed-resolution municipality assets and validate against `config/municipality.json`:
       `uv run --project pipeline python -m mattini derive --target municipality --out game/assets/generated`,
+      `uv run --project pipeline python -m mattini sky --out game/assets/generated`,
       then `uv run --project pipeline python -m mattini manifest --target municipality --out game/assets/generated`.
 - [ ] Run `tools/export.sh`: packs up to `1.5 GiB` (`1'610'612'736` bytes, covering the
       `mattini-terrain.pck` and `mattini-photo.pck` municipality packs) and unpacked files under

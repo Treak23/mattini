@@ -1,6 +1,6 @@
-mattini @VERSION@, built from `main` commit @SHA@ by the release workflow
-(`.github/workflows/release.yml`) on a GitHub-hosted runner: the pipeline from the pinned
-inputs, `tools/export.sh`, then `tools/release_checks.sh`. What this version changes is in
+mattini @VERSION@, built from a clean clone of `main` commit @SHA@ per `docs/RELEASE.md`
+§C2 (desktop release build: the pipeline from the pinned inputs, `tools/export.sh`, then
+`tools/release_checks.sh` and `tools/release_pack.sh`). What this version changes is in
 `docs/releases/v@VERSION@.md` on `main`; that record also lists what the build does not
 prove, and those are the things to look at first.
 
@@ -94,7 +94,7 @@ Streams: drawn 2 m wide, an assumed width: swissTLM3D gives none.
 
 Far colour: less than 1 % of its pixels are a placeholder, not SWISSIMAGE data: where swisstopo has no 2023 image they are filled with the mean colour of the 2023 pixels at the same 100 m of altitude.
 
-Beyond SWISSIMAGE coverage, 42 % of the 60 km x 50 km `Surroundings` colour is filled with Sentinel-2 L2A 2023-09 true-colour imagery (`Contains modified Copernicus Sentinel data [2023]`), leaving less than 1 % (isolated boundary pixels) on the altitude-band fallback.
+Beyond SWISSIMAGE coverage, 42 % of the 60 km x 50 km `Surroundings` colour is filled with Sentinel-2 L2A 2023-09 true-colour imagery (`Contains modified Copernicus Sentinel data [2023]`), leaving less than 1 % (isolated boundary pixels) on the altitude-band fallback; 78 of 466 outer near-photo tiles (`photo/`) also use 10 m Copernicus Sentinel-2 L2A imagery instead of SWISSIMAGE.
 
 The near terrain covers the entire 466-tile Zermatt municipality (31 km x 21 km) at mixed resolution: 25 valley tiles at 0.5 m height spacing (0.2 m photo and surface classes, 0.5 m capture shadows) and 441 outer tiles at 2 m height spacing (1 m photo and surface classes, 2 m capture shadows), with 2,554 buildings across 84 chunks and 1,972,453 trees across 368 chunks; directional shadows reach 30 km across the scene.
 

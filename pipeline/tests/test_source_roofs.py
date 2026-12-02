@@ -22,7 +22,7 @@ from synthetic_sheets import raw_folder
 from mattini import roofs as roofs_step
 from mattini import sheets as sheets_step
 from mattini import source_roofs
-from mattini.lock import entries_sha256
+from mattini.lock import entries_sha256, entry_sha256
 from mattini.source_roofs import (
     SIDECAR_KEYS,
     SourceRoofsError,
@@ -420,12 +420,18 @@ def test_absent_photo_tile_and_source_photo_fallback(tmp_path, monkeypatch):
     env = _setup_two_tile_case(tmp_path, {sheet: features})
     monkeypatch.setattr(source_roofs, "read_sheet", _json_sheet_reader)
 
-    # Mark 2623-1095 as absent in swissimage lock.
+    # Mark 2623-1095 as absent in swissimage lock and add sentinel2_l2a lock entry.
     del env["lock"]["datasets"]["swissimage"]["tiles"]["2623-1095"]
     env["lock"]["datasets"]["swissimage"]["absent"] = ["2623-1095"]
+    env["lock"]["datasets"]["sentinel2_l2a"] = {
+        "collection": "sentinel-2-l2a",
+        "edition": "2023-09",
+        "resolution_m": 10,
+        "scenes": {"S2_TEST": {"file": "S2_TEST.tif", "sha256": "9" * 64}},
+    }
 
-    # Without source_root/photo/2623-1095.jpg, building gets 0 roof pixels and roof=None.
-    docs_none = build_source_roofs(
+    # In raw mode, an absent photo tile skips cleanly with roof=None.
+    docs_raw = build_source_roofs(
         env["world"],
         env["datasets"],
         env["lock"],
@@ -433,18 +439,48 @@ def test_absent_photo_tile_and_source_photo_fallback(tmp_path, monkeypatch):
         env["source_root"],
         tiles=["2623-1095"],
         workers=1,
-        photo_mode="auto",
+        photo_mode="raw",
     )
-    assert docs_none[0]["buildings"][0]["roof"] is None
-    assert docs_none[0]["buildings"][0]["roof_pixels"] == 0
+    assert docs_raw[0]["buildings"][0]["roof"] is None
+    assert docs_raw[0]["buildings"][0]["roof_pixels"] == 0
 
-    # Write a solid 5000x5000 0.2 m JPEG in source_root/photo/2623-1095.jpg -> auto uses it.
+    # In auto mode, an absent photo tile without source_root/photo/<tile>.jpg refuses naming source_photo.
+    with pytest.raises(SourceRoofsError, match="source_photo"):
+        build_source_roofs(
+            env["world"],
+            env["datasets"],
+            env["lock"],
+            env["raw_root"],
+            env["source_root"],
+            tiles=["2623-1095"],
+            workers=1,
+            force=True,
+            photo_mode="auto",
+        )
+
+    # Write a solid 5000x5000 0.2 m JPEG + valid sidecar in source_root/photo/2623-1095.* -> auto uses it.
     photo_cache = env["source_root"] / "photo"
     photo_cache.mkdir(parents=True, exist_ok=True)
     solid = np.broadcast_to(np.array([64, 128, 192], dtype=np.uint8), (5000, 5000, 3)).copy()
-    Image.fromarray(solid, mode="RGB").save(
-        photo_cache / "2623-1095.jpg", format="JPEG", quality=92, subsampling=2
-    )
+    jpg_path = photo_cache / "2623-1095.jpg"
+    Image.fromarray(solid, mode="RGB").save(jpg_path, format="JPEG", quality=92, subsampling=2)
+    jpg_bytes = jpg_path.read_bytes()
+    world_sha = _sha(env["world_path"].read_bytes())
+    sentinel_entry_sha = entry_sha256(env["lock"]["datasets"]["sentinel2_l2a"])
+    sidecar = {
+        "tile": "2623-1095",
+        "cell_m": 0.2,
+        "columns": 5000,
+        "rows": 5000,
+        "source": "sentinel2_l2a",
+        "pixels_sha256": _sha(solid.tobytes()),
+        "sha256": _sha(jpg_bytes),
+        "world_sha256": world_sha,
+        "entry_sha256": sentinel_entry_sha,
+    }
+    sidecar_path = photo_cache / "2623-1095.json"
+    sidecar_path.write_text(json.dumps(sidecar, indent=2), encoding="utf-8")
+
     docs_fb = build_source_roofs(
         env["world"],
         env["datasets"],
@@ -461,6 +497,55 @@ def test_absent_photo_tile_and_source_photo_fallback(tmp_path, monkeypatch):
     assert b["roof"] is not None
     r, g, bl = int(b["roof"][0:2], 16), int(b["roof"][2:4], 16), int(b["roof"][4:6], 16)
     assert abs(r - 64) <= 2 and abs(g - 128) <= 2 and abs(bl - 192) <= 2
+
+    # Tampered JPEG bytes are refused against sidecar sha256.
+    jpg_path.write_bytes(jpg_bytes[:-1] + bytes([jpg_bytes[-1] ^ 0xFF]))
+    with pytest.raises(SourceRoofsError, match="SHA-256"):
+        build_source_roofs(
+            env["world"],
+            env["datasets"],
+            env["lock"],
+            env["raw_root"],
+            env["source_root"],
+            tiles=["2623-1095"],
+            workers=1,
+            force=True,
+            photo_mode="source_photo",
+        )
+    jpg_path.write_bytes(jpg_bytes)
+
+    # Tampered world_sha256 and entry_sha256 in photo sidecar are refused.
+    for key in ("world_sha256", "entry_sha256"):
+        bad = dict(sidecar)
+        bad[key] = "0" * 64
+        sidecar_path.write_text(json.dumps(bad, indent=2), encoding="utf-8")
+        with pytest.raises(SourceRoofsError, match="expected"):
+            build_source_roofs(
+                env["world"],
+                env["datasets"],
+                env["lock"],
+                env["raw_root"],
+                env["source_root"],
+                tiles=["2623-1095"],
+                workers=1,
+                force=True,
+                photo_mode="auto",
+            )
+
+    # Missing photo sidecar is refused.
+    sidecar_path.unlink()
+    with pytest.raises(SourceRoofsError, match="source_photo"):
+        build_source_roofs(
+            env["world"],
+            env["datasets"],
+            env["lock"],
+            env["raw_root"],
+            env["source_root"],
+            tiles=["2623-1095"],
+            workers=1,
+            force=True,
+            photo_mode="auto",
+        )
 
 
 def test_real_filegdb_multiprocess_workers_and_caching(tmp_path):

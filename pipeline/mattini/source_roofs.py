@@ -44,7 +44,7 @@ from mattini.buildings import (
     read_sheet,
 )
 from mattini.download import PROVENANCE
-from mattini.lock import SHA256_HEX, entries_sha256
+from mattini.lock import SHA256_HEX, LockError, entries_sha256, entry_sha256
 from mattini.world import World, parse_world, read_config_bytes
 
 TILE_M = roofs_step.TILE_M
@@ -106,7 +106,7 @@ def build_source_roofs(
     `photo_mode`:
     - `"auto"` (default): sample raw 0.1 m `swissimage` for Swiss tiles (exact parity with
       `roofs.py`), and `<source_root>/photo/<tile>.jpg` (upsampled 2×2 to 0.1 m) for `absent`
-      tiles when present.
+      tiles (requiring `source_photo` to be built first).
     - `"raw"`: sample raw 0.1 m `swissimage` only (skip `absent` photo tiles).
     - `"source_photo"`: sample `<source_root>/photo/<tile>.jpg` for all tiles.
     """
@@ -224,6 +224,14 @@ def build_source_roofs(
         used_absent_fallback_by_tile: dict[str, bool] = {t: False for t in stale_tiles}
         sampled_raw_tiles_by_building_tile: dict[str, set[str]] = {t: set() for t in stale_tiles}
 
+        swiss_photo_entry_sha = entry_sha256(photo_entry)
+        sentinel_photo_entry_sha: str | None = None
+        if SENTINEL_DATASET in lock["datasets"]:
+            try:
+                sentinel_photo_entry_sha = entry_sha256(lock["datasets"][SENTINEL_DATASET])
+            except LockError as exc:
+                raise SourceRoofsError(str(exc)) from exc
+
         photo_tasks: list[tuple] = []
         for ptile in needed_photo_tiles:
             b_indices = buildings_per_photo_tile[ptile]
@@ -234,16 +242,33 @@ def build_source_roofs(
                     ("raw", ptile, str(raw_photo_dir / meta["file"]), meta["sha256"], subset)
                 )
             elif photo_mode in ("auto", "source_photo"):
+                if ptile not in present_photo_tiles and ptile not in absent_photo_tiles:
+                    # Outside lock domain (e.g. a roof overhanging outside locked area): skip cleanly
+                    continue
+                if ptile in present_photo_tiles:
+                    expected_source = PHOTO_DATASET
+                    expected_entry_sha = swiss_photo_entry_sha
+                else:
+                    if sentinel_photo_entry_sha is None:
+                        raise SourceRoofsError(
+                            f"tile {ptile}: lock has no {SENTINEL_DATASET!r} entry for absent photo "
+                            "tile; build source_photo first"
+                        )
+                    expected_source = SENTINEL_DATASET
+                    expected_entry_sha = sentinel_photo_entry_sha
                 jpg_path = photo_cache_dir / f"{ptile}.jpg"
-                if jpg_path.is_file():
-                    photo_tasks.append(("source_photo", ptile, str(jpg_path), None, subset))
-                elif photo_mode == "source_photo" and ptile in present_photo_tiles:
+                if not jpg_path.is_file():
                     raise SourceRoofsError(
                         f"tile {ptile}: missing source photo {jpg_path}; build source_photo first"
                     )
-                elif ptile not in present_photo_tiles and ptile not in absent_photo_tiles:
-                    # Outside lock domain (e.g. a roof overhanging outside locked area): skip cleanly
-                    continue
+                expected_sha = _verify_source_photo_sidecar(
+                    photo_cache_dir / f"{ptile}.json",
+                    ptile,
+                    expected_source=expected_source,
+                    world_sha256=world_sha256,
+                    expected_entry_sha=expected_entry_sha,
+                )
+                photo_tasks.append(("source_photo", ptile, str(jpg_path), expected_sha, subset))
             else:
                 # photo_mode == "raw" and ptile is absent/outside lock: skip cleanly
                 continue
@@ -779,11 +804,22 @@ def _sample_photo_tile_task(
         del data
         assert w_dm == west_dm and n_dm == north_dm
     else:
+        assert expected_sha is not None
         try:
-            with Image.open(io.BytesIO(path.read_bytes())) as img:
+            raw_jpg = path.read_bytes()
+        except OSError as exc:
+            raise SourceRoofsError(f"tile {ptile}: {path}: cannot read source JPEG: {exc}") from exc
+        actual_sha = hashlib.sha256(raw_jpg).hexdigest()
+        if actual_sha != expected_sha:
+            raise SourceRoofsError(
+                f"tile {ptile}: {path}: SHA-256 {actual_sha} does not match sidecar {expected_sha}"
+            )
+        try:
+            with Image.open(io.BytesIO(raw_jpg)) as img:
                 rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
         except (OSError, ValueError) as exc:
             raise SourceRoofsError(f"tile {ptile}: {path}: cannot read source JPEG: {exc}") from exc
+        del raw_jpg
         expected_side = TILE_M * 5  # 5000 pixels at 0.2 m
         if rgb.shape != (expected_side, expected_side, 3):
             raise SourceRoofsError(
@@ -812,6 +848,71 @@ def _sample_photo_tile_task(
             deltas.append((b_idx, b_counts, p_count))
     del image
     return kind, ptile, deltas
+
+
+def _verify_source_photo_sidecar(
+    json_path: Path,
+    ptile: str,
+    *,
+    expected_source: str,
+    world_sha256: str,
+    expected_entry_sha: str,
+) -> str:
+    """Verify `<source_root>/photo/<ptile>.json` against world and lock; return JPEG sha256."""
+    required = {
+        "tile",
+        "cell_m",
+        "columns",
+        "rows",
+        "source",
+        "pixels_sha256",
+        "sha256",
+        "world_sha256",
+        "entry_sha256",
+    }
+    try:
+        doc = json.loads(json_path.read_bytes().decode("utf-8"))
+    except OSError as exc:
+        raise SourceRoofsError(
+            f"tile {ptile}: missing or unreadable source photo sidecar {json_path}: {exc}; "
+            "build source_photo first"
+        ) from exc
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise SourceRoofsError(
+            f"tile {ptile}: {json_path}: invalid JSON: {exc}; build source_photo first"
+        ) from exc
+    if not isinstance(doc, dict) or set(doc) != required:
+        raise SourceRoofsError(f"tile {ptile}: {json_path}: unexpected sidecar keys")
+    if (
+        doc["tile"] != ptile
+        or float(doc["cell_m"]) != 0.2
+        or (doc["columns"], doc["rows"])
+        != (
+            5000,
+            5000,
+        )
+    ):
+        raise SourceRoofsError(f"tile {ptile}: {json_path}: unexpected tile or dimensions")
+    if doc["source"] != expected_source:
+        raise SourceRoofsError(
+            f"tile {ptile}: {json_path}: source {doc['source']!r}, expected {expected_source!r}"
+        )
+    if doc["world_sha256"] != world_sha256:
+        raise SourceRoofsError(
+            f"tile {ptile}: {json_path}: built for world {doc['world_sha256']}, "
+            f"expected {world_sha256}"
+        )
+    if doc["entry_sha256"] != expected_entry_sha:
+        raise SourceRoofsError(
+            f"tile {ptile}: {json_path}: built for lock entry {doc['entry_sha256']}, "
+            f"expected {expected_entry_sha}"
+        )
+    sha = doc["sha256"]
+    if not (isinstance(sha, str) and SHA256_HEX.fullmatch(sha)) or not (
+        isinstance(doc["pixels_sha256"], str) and SHA256_HEX.fullmatch(doc["pixels_sha256"])
+    ):
+        raise SourceRoofsError(f"tile {ptile}: {json_path}: malformed sha256")
+    return sha
 
 
 def _cleanup_parts(folder: Path) -> None:

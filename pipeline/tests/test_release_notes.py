@@ -129,3 +129,14 @@ def test_the_template_has_exactly_the_three_placeholders():
     text = _template()
     assert set(re.findall(r"@[A-Z0-9_]+@", text)) == {"@VERSION@", "@SHA@", "@SHA256SUMS@"}
     assert "@SHA256SUMS@" in text.splitlines(), "@SHA256SUMS@ is a line of its own"
+
+
+def test_the_template_describes_desktop_release_and_sentinel_photo_tiles():
+    text = _template()
+    flat = " ".join(text.split())
+    assert ".github/workflows/release.yml" not in text
+    assert "GitHub-hosted runner" not in flat
+    assert "docs/RELEASE.md" in flat and "§C2" in flat
+    assert "78 of 466" in flat
+    assert "photo/" in flat
+    assert "Sentinel-2 L2A" in flat

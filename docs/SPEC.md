@@ -1203,4 +1203,4 @@ swissBUILDINGS3D, the committed real sample, where the session pushes. Answered 
 100 MiB (data packs), swissTLM3D's access route and its use in M3. Settled in 0.5.0 (2026-10-29;
 §13 row 54): delivery when the data outgrows packs on `dist`, by GitHub Releases (assets up to 2 GB
 each; `dist` kept as the record of 0.1.0 to 0.3.1). M5's extents keep that constraint: every file
-every file under 2 GB, and from `0.8.0` `tools/export.sh` allows packs up to `1.5 GiB` (`1'610'612'736` bytes, §13 row 61) and unpacked assets up to `32 MiB` (`33'554'432` bytes); the 100 MiB limit of a git push stays whether the repository is public or not.
+under 2 GB, and from `0.8.0` `tools/export.sh` allows packs up to `1.5 GiB` (`1'610'612'736` bytes, §13 row 61) and unpacked assets up to `32 MiB` (`33'554'432` bytes); the 100 MiB limit of a git push stays whether the repository is public or not.
