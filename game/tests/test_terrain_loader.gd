@@ -350,3 +350,101 @@ func test_stepped_valley_collar_keeps_concave_corner_and_punches_internal_tile_s
 	assert_almost_eq(outer_node.data.get_height(Vector3(-64.0, 0.0, -64.0)), 98.0, 0.01)
 	assert_almost_eq(TerrainLoader.height_at(tiered, -64.0, -64.0), 250.0, 0.01)
 	tiered.free()
+
+
+func test_disjoint_tiles_build_collar_and_zero_outer_tile_region() -> void:
+	# Disjoint outer + valley (like real municipality): valley covers [1000, 4000] x [1000, 4000]
+	# (3x3 tiles), outer covers only the surrounding ring [0, 5000] x [0, 5000] minus valley.
+	# Region (1, 1) = [1024, 2046] x [1024, 2046] has 0 outer tiles yet sits 24 m inside the
+	# valley boundary, so it must still get a collar region in outer; region (2, 2) =
+	# [2048, 3070] x [2048, 3070] is deep interior (> 128 m) with 0 outer tiles and must be
+	# skipped. Also omits outer tile (0, 1) so the west edge of the valley has no adjacent
+	# outer tile, verifying both boundary seam fill from valley when outer is hole and that
+	# vertices outside both outer and valley stay holes.
+	var outer_tiles: Array[TerrainGrid.TerrainTile] = []
+	for gz in range(0, 5):
+		for gx in range(0, 5):
+			if gx >= 1 and gx <= 3 and gz >= 1 and gz <= 3:
+				continue
+			if gx == 0 and gz == 1:
+				# Omit one outer tile to test boundary seam (dist_inside == 0.0) when outer is hole,
+				# AND leave outside both outer & valley as holes.
+				continue
+			outer_tiles.append(
+				_make_tile(
+					"do_%d_%d" % [gx, gz],
+					2.0,
+					501,
+					501,
+					float(gx) * 1000.0,
+					float(gz) * 1000.0,
+					func(_x: float, _z: float) -> float: return 100.0
+				)
+			)
+	var valley_tiles: Array[TerrainGrid.TerrainTile] = []
+	for gz in range(1, 4):
+		for gx in range(1, 4):
+			valley_tiles.append(
+				_make_tile(
+					"dv_%d_%d" % [gx, gz],
+					0.5,
+					2001,
+					2001,
+					float(gx) * 1000.0,
+					float(gz) * 1000.0,
+					func(_x: float, _z: float) -> float: return 250.0
+				)
+			)
+
+	var outer := _tiled_grid(2.0, outer_tiles)
+	outer.valley_grid = _tiled_grid(0.5, valley_tiles)
+
+	var tiered := TerrainLoader.create_tiered(outer, self)
+	var outer_node := tiered.get_node(TerrainLoader.TERRAIN_NAME) as Terrain3D
+	var outer_locs := outer_node.data.get_region_locations()
+
+	# Region (1, 1) has 0 outer tiles but touches the 128 m collar -> must exist!
+	assert_true(
+		Vector2i(1, 1) in outer_locs,
+		"1024 m region (1,1) with 0 outer tiles touching 128 m collar must be created"
+	)
+	# Region (2, 2) has 0 outer tiles and is > 128 m inside valley -> must be skipped!
+	assert_false(
+		Vector2i(2, 2) in outer_locs,
+		"deep interior 1024 m region (2,2) with 0 outer tiles must be skipped"
+	)
+
+	# Region (1, 1): [1024, 1128] collar vertices are solid at valley height - 2.0 m (248.0).
+	assert_false(outer_node.data.get_control_hole(Vector3(1024.0, 0.0, 1024.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(1024.0, 0.0, 1024.0)), 248.0, 0.01)
+	assert_false(outer_node.data.get_control_hole(Vector3(1128.0, 0.0, 1128.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(1128.0, 0.0, 1128.0)), 248.0, 0.01)
+	assert_false(outer_node.data.get_control_hole(Vector3(1050.0, 0.0, 1500.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(1050.0, 0.0, 1500.0)), 248.0, 0.01)
+	# > 128 m inside valley in region (1, 1) is punched as hole.
+	assert_true(outer_node.data.get_control_hole(Vector3(1130.0, 0.0, 1130.0)))
+	assert_true(outer_node.data.get_control_hole(Vector3(1500.0, 0.0, 1500.0)))
+
+	# Boundary seam (dist_inside == 0.0):
+	# - Where outer tile is present (e.g. (1500, 1000) shared with do_1_0): keeps outer height 100.0.
+	assert_false(outer_node.data.get_control_hole(Vector3(1500.0, 0.0, 1000.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(1500.0, 0.0, 1000.0)), 100.0, 0.01)
+	# - Where outer tile was omitted (e.g. (1000, 1500) because do_0_1 omitted): fills valley
+	#   height 250.0 with solid control and NO -2.0 m offset.
+	assert_false(outer_node.data.get_control_hole(Vector3(1000.0, 0.0, 1500.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(1000.0, 0.0, 1500.0)), 250.0, 0.01)
+	# - Strictly inside collar adjacent to omitted outer tile (1002, 1500): valley - 2.0 = 248.0.
+	assert_false(outer_node.data.get_control_hole(Vector3(1002.0, 0.0, 1500.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(1002.0, 0.0, 1500.0)), 248.0, 0.01)
+
+	# Vertices outside both outer and valley (inside omitted do_0_1) stay holes.
+	assert_true(outer_node.data.get_control_hole(Vector3(500.0, 0.0, 1500.0)))
+	assert_true(is_nan(TerrainLoader.height_at(tiered, 500.0, 1500.0)))
+
+	# TerrainLoader.height_at prefers TerrainValley (250.0) over collar (248.0), falls back to
+	# outer (100.0) outside valley, and returns NaN outside both.
+	assert_almost_eq(TerrainLoader.height_at(tiered, 1024.0, 1024.0), 250.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, 1500.0, 1500.0), 250.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, 1500.0, 999.8), 100.0, 0.01)
+	assert_true(is_nan(TerrainLoader.height_at(tiered, -10.0, -10.0)))
+	tiered.free()

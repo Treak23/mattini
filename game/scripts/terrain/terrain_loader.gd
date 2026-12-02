@@ -342,7 +342,7 @@ static func _import_monolithic(
 					copy_h,
 					hole
 				)
-			if any_valid and mask_grid != null:
+			if mask_grid != null:
 				any_valid = _punch_mask_holes(
 					region_height,
 					region_control,
@@ -351,7 +351,8 @@ static func _import_monolithic(
 					s,
 					region_vertices,
 					mask_grid,
-					hole
+					hole,
+					any_valid
 				)
 			if any_valid:
 				terrain.data.import_images(
@@ -410,6 +411,25 @@ static func _import_tiled(
 					regions[key] = []
 				(regions[key] as Array).append(tile)
 
+	if mask_grid != null:
+		if mask_grid.is_tiled():
+			for mtile: TerrainGrid.TerrainTile in mask_grid.tiles:
+				_add_mask_regions(
+					regions,
+					mtile.x_min,
+					mtile.z_min,
+					mtile.x_min + (mtile.columns - 1) * mtile.spacing_m,
+					mtile.z_min + (mtile.rows - 1) * mtile.spacing_m
+				)
+		else:
+			_add_mask_regions(
+				regions,
+				mask_grid.x_min,
+				mask_grid.z_min,
+				mask_grid.x_min + (mask_grid.columns - 1) * mask_grid.spacing_m,
+				mask_grid.z_min + (mask_grid.rows - 1) * mask_grid.spacing_m
+			)
+
 	var keys := regions.keys()
 	keys.sort_custom(
 		func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x)
@@ -444,7 +464,7 @@ static func _import_tiled(
 			)
 			if tile_valid:
 				any_valid = true
-		if any_valid and mask_grid != null:
+		if mask_grid != null:
 			any_valid = _punch_mask_holes(
 				region_height,
 				region_control,
@@ -453,7 +473,8 @@ static func _import_tiled(
 				s,
 				region_vertices,
 				mask_grid,
-				hole
+				hole,
+				any_valid
 			)
 		if any_valid:
 			# Batch region registration before a single update_maps(): per-region import_images()
@@ -551,6 +572,18 @@ static func _apply_nan_holes(
 	return valid_count > 0
 
 
+static func _add_mask_regions(
+	regions: Dictionary, x0: float, z0: float, x1: float, z1: float
+) -> void:
+	var r_first := Vector2i(floori(x0 / REGION_WIDTH_M), floori(z0 / REGION_WIDTH_M))
+	var r_last := Vector2i(floori(x1 / REGION_WIDTH_M), floori(z1 / REGION_WIDTH_M))
+	for rz in range(r_first.y, r_last.y + 1):
+		for rx in range(r_first.x, r_last.x + 1):
+			var key := Vector2i(rx, rz)
+			if not regions.has(key):
+				regions[key] = []
+
+
 static func _punch_mask_holes(
 	region_height: Image,
 	region_control: Image,
@@ -559,24 +592,28 @@ static func _punch_mask_holes(
 	s: float,
 	region_vertices: int,
 	mask_grid: TerrainGrid,
-	hole: Color
+	hole: Color,
+	had_outer_valid: bool = true
 ) -> bool:
 	var mask_x_max := mask_grid.x_min + (mask_grid.columns - 1) * mask_grid.spacing_m
 	var mask_z_max := mask_grid.z_min + (mask_grid.rows - 1) * mask_grid.spacing_m
 	var reg_x_max := region_x0 + (region_vertices - 1) * s
 	var reg_z_max := region_z0 + (region_vertices - 1) * s
+	var tol := mask_grid.spacing_m * TerrainGrid.LINE_TOLERANCE
 	if (
-		reg_x_max < mask_grid.x_min
-		or region_x0 > mask_x_max
-		or reg_z_max < mask_grid.z_min
-		or region_z0 > mask_z_max
+		reg_x_max < mask_grid.x_min - tol
+		or region_x0 > mask_x_max + tol
+		or reg_z_max < mask_grid.z_min - tol
+		or region_z0 > mask_z_max + tol
 	):
-		return true
-	if (
-		mask_grid.is_tiled()
-		and not _any_tile_overlaps(mask_grid, region_x0, region_z0, reg_x_max, reg_z_max)
-	):
-		return true
+		return had_outer_valid
+	var overlapping_tiles: Array[TerrainGrid.TerrainTile] = []
+	if mask_grid.is_tiled():
+		overlapping_tiles = _overlapping_mask_tiles(
+			mask_grid, region_x0, region_z0, reg_x_max, reg_z_max, tol
+		)
+		if overlapping_tiles.is_empty():
+			return had_outer_valid
 
 	var pad := floori(TERRAIN_OVERLAP_COLLAR_M / s)
 	var grid_w := region_vertices + 2 * pad
@@ -586,34 +623,74 @@ static func _punch_mask_holes(
 	var is_int := _build_mask_interior_grid(mask_grid, pad_x0, pad_z0, s, grid_w, grid_h)
 	var near_boundary := _compute_near_boundary(is_int, grid_w, grid_h, region_vertices, pad)
 
+	var solid := Color(0.0, 0.0, 0.0, 1.0)
 	var any_valid := false
 	for r in region_vertices:
+		var vz := region_z0 + float(r) * s
 		var row_off := r * region_vertices
 		var pad_row_off := (r + pad) * grid_w + pad
 		for c in region_vertices:
-			if region_control.get_pixel(c, r).r != 0.0:
-				continue
+			var was_solid := region_control.get_pixel(c, r).r == 0.0
 			if is_int[pad_row_off + c] == 0:
-				any_valid = true
+				if was_solid:
+					any_valid = true
+				else:
+					var mh := _sample_mask_height(
+						mask_grid, overlapping_tiles, region_x0 + float(c) * s, vz
+					)
+					if is_finite(mh):
+						region_height.set_pixel(c, r, Color(mh, 0.0, 0.0, 1.0))
+						region_control.set_pixel(c, r, solid)
+						any_valid = true
 			elif near_boundary[row_off + c] != 0:
-				var h := region_height.get_pixel(c, r).r - TERRAIN_OVERLAP_OFFSET_M
-				region_height.set_pixel(c, r, Color(h, 0.0, 0.0, 1.0))
-				any_valid = true
-			else:
+				if was_solid:
+					var h := region_height.get_pixel(c, r).r - TERRAIN_OVERLAP_OFFSET_M
+					region_height.set_pixel(c, r, Color(h, 0.0, 0.0, 1.0))
+					any_valid = true
+				else:
+					var mh := _sample_mask_height(
+						mask_grid, overlapping_tiles, region_x0 + float(c) * s, vz
+					)
+					if is_finite(mh):
+						region_height.set_pixel(
+							c, r, Color(mh - TERRAIN_OVERLAP_OFFSET_M, 0.0, 0.0, 1.0)
+						)
+						region_control.set_pixel(c, r, solid)
+						any_valid = true
+			elif was_solid:
 				region_height.set_pixel(c, r, Color(0.0, 0.0, 0.0, 1.0))
 				region_control.set_pixel(c, r, hole)
 	return any_valid
 
 
-static func _any_tile_overlaps(
-	mask_grid: TerrainGrid, x0: float, z0: float, x1: float, z1: float
-) -> bool:
+static func _overlapping_mask_tiles(
+	mask_grid: TerrainGrid, x0: float, z0: float, x1: float, z1: float, tol: float
+) -> Array[TerrainGrid.TerrainTile]:
+	var result: Array[TerrainGrid.TerrainTile] = []
 	for tile: TerrainGrid.TerrainTile in mask_grid.tiles:
 		var tx1 := tile.x_min + (tile.columns - 1) * tile.spacing_m
 		var tz1 := tile.z_min + (tile.rows - 1) * tile.spacing_m
-		if x1 >= tile.x_min and x0 <= tx1 and z1 >= tile.z_min and z0 <= tz1:
-			return true
-	return false
+		if (
+			x1 >= tile.x_min - tol
+			and x0 <= tx1 + tol
+			and z1 >= tile.z_min - tol
+			and z0 <= tz1 + tol
+		):
+			result.append(tile)
+	return result
+
+
+static func _sample_mask_height(
+	mask_grid: TerrainGrid, overlapping_tiles: Array[TerrainGrid.TerrainTile], vx: float, vz: float
+) -> float:
+	if not mask_grid.is_tiled():
+		return mask_grid.height_at(vx, vz)
+	for tile: TerrainGrid.TerrainTile in overlapping_tiles:
+		if tile.covers_point(vx, vz):
+			var h := tile.height_at(vx, vz)
+			if is_finite(h):
+				return h
+	return NAN
 
 
 static func _build_mask_interior_grid(

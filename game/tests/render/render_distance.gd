@@ -480,11 +480,13 @@ func _make_ridge_tile(
 
 
 func _check_stepped_ridge_seam(camera: Camera3D, reasons: PackedStringArray) -> Dictionary:
-	# Stepped L-shaped valley (3 tiles) embedded in 4x4 km outer (16 tiles) along a diagonal
-	# ridge; camera views obliquely across the stepped valley/outer edge at clipmap LOD >= 4 m.
+	# Stepped L-shaped valley (3 tiles) embedded in 4x4 km outer (13 disjoint tiles) along a
+	# diagonal ridge; camera views obliquely across the stepped valley/outer edge at LOD >= 4 m.
 	var outer_tiles: Array[TerrainGrid.TerrainTile] = []
 	for gz in range(-2, 2):
 		for gx in range(-2, 2):
+			if (gx == -1 and gz == -1) or (gx == 0 and gz == -1) or (gx == -1 and gz == 0):
+				continue
 			outer_tiles.append(
 				_make_ridge_tile(
 					"ro_%d_%d" % [gx, gz], 2.0, 501, 501, float(gx) * 1000.0, float(gz) * 1000.0
