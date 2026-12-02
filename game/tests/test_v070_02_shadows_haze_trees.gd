@@ -19,10 +19,13 @@ func _assert_shadow_settings(light: DirectionalLight3D, label: String) -> void:
 		DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
 		"%s 4-split" % label
 	)
-	assert_almost_eq(light.directional_shadow_split_1, 0.01, EPS, "%s split_1" % label)
-	assert_almost_eq(light.directional_shadow_split_2, 0.04, EPS, "%s split_2" % label)
-	assert_almost_eq(light.directional_shadow_split_3, 0.20, EPS, "%s split_3" % label)
+	assert_almost_eq(light.directional_shadow_split_1, 0.015, EPS, "%s split_1" % label)
+	assert_almost_eq(light.directional_shadow_split_2, 0.06, EPS, "%s split_2" % label)
+	assert_almost_eq(light.directional_shadow_split_3, 0.25, EPS, "%s split_3" % label)
 	assert_true(light.directional_shadow_blend_splits, "%s blend_splits" % label)
+	assert_almost_eq(light.directional_shadow_pancake_size, 20.0, EPS, "%s pancake_size" % label)
+	assert_almost_eq(light.shadow_normal_bias, 0.75, EPS, "%s normal_bias" % label)
+	assert_almost_eq(light.shadow_bias, 0.04, EPS, "%s bias" % label)
 
 
 func test_project_settings_directional_shadow_atlas() -> void:
@@ -67,19 +70,19 @@ func test_main_scene_lights_default_to_30km_four_split_shadows() -> void:
 		)
 		assert_almost_eq(
 			float(props.get("directional_shadow_split_1", 0.0)),
-			0.01,
+			0.015,
 			EPS,
 			"main.tscn %s split_1" % name
 		)
 		assert_almost_eq(
 			float(props.get("directional_shadow_split_2", 0.0)),
-			0.04,
+			0.06,
 			EPS,
 			"main.tscn %s split_2" % name
 		)
 		assert_almost_eq(
 			float(props.get("directional_shadow_split_3", 0.0)),
-			0.20,
+			0.25,
 			EPS,
 			"main.tscn %s split_3" % name
 		)
@@ -88,21 +91,46 @@ func test_main_scene_lights_default_to_30km_four_split_shadows() -> void:
 			true,
 			"main.tscn %s blend_splits" % name
 		)
+		assert_almost_eq(
+			float(props.get("directional_shadow_pancake_size", -1.0)),
+			20.0,
+			EPS,
+			"main.tscn %s pancake_size" % name
+		)
+		assert_almost_eq(
+			float(props.get("shadow_normal_bias", -1.0)),
+			0.75,
+			EPS,
+			"main.tscn %s normal_bias" % name
+		)
+		assert_almost_eq(
+			float(props.get("shadow_bias", -1.0)), 0.04, EPS, "main.tscn %s bias" % name
+		)
 
 
 func test_sky_rig_configures_shadows_and_haze_density() -> void:
 	var constants: Dictionary = load("res://scripts/sky/sky_rig.gd").get_script_constant_map()
 	assert_almost_eq(float(constants.get("SHADOW_MAX_DISTANCE_M", 0.0)), 30000.0, 0.001)
+	assert_almost_eq(float(constants.get("SHADOW_SPLIT_1", 0.0)), 0.015, EPS)
+	assert_almost_eq(float(constants.get("SHADOW_SPLIT_2", 0.0)), 0.06, EPS)
+	assert_almost_eq(float(constants.get("SHADOW_SPLIT_3", 0.0)), 0.25, EPS)
+	assert_almost_eq(float(constants.get("SHADOW_NORMAL_BIAS", 0.0)), 0.75, EPS)
+	assert_almost_eq(float(constants.get("SHADOW_BIAS", 0.0)), 0.04, EPS)
+	assert_almost_eq(float(constants.get("SHADOW_PANCAKE_SIZE", 0.0)), 20.0, EPS)
 	assert_almost_eq(float(constants.get("HAZE_DENSITY", 0.0)), 1.8e-5, 1e-9)
 
 	var sun := DirectionalLight3D.new()
 	var moon := DirectionalLight3D.new()
-	sun.directional_shadow_max_distance = 100.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_blend_splits = false
-	moon.directional_shadow_max_distance = 100.0
-	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	moon.directional_shadow_blend_splits = false
+	for light: DirectionalLight3D in [sun, moon]:
+		light.directional_shadow_max_distance = 100.0
+		light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		light.directional_shadow_split_1 = 0.5
+		light.directional_shadow_split_2 = 0.7
+		light.directional_shadow_split_3 = 0.9
+		light.directional_shadow_blend_splits = false
+		light.directional_shadow_pancake_size = 0.0
+		light.shadow_normal_bias = 2.0
+		light.shadow_bias = 0.1
 	var env := Environment.new()
 	var frame := _turned_frame()
 	var rig := SkyRig.create(sun, moon, env, frame, 46.02)

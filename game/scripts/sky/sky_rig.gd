@@ -45,11 +45,15 @@ const MOON_ENERGY := 0.03
 ## The haze's density, per metre (exponential fog; brief v0.5.0-07, lowered in v0.7.0-02):
 ## design data (~3.5 % fogged at 2 km, ~13.9 % at 8.3 km).
 const HAZE_DENSITY := 1.8e-5
-## Directional shadow cascade reach and split fractions shared by sun and moon (v0.7.0-02).
+## Directional shadow cascade reach, split fractions, biases, and pancake size
+## shared by sun and moon.
 const SHADOW_MAX_DISTANCE_M := 30000.0
-const SHADOW_SPLIT_1 := 0.01
-const SHADOW_SPLIT_2 := 0.04
-const SHADOW_SPLIT_3 := 0.20
+const SHADOW_SPLIT_1 := 0.015
+const SHADOW_SPLIT_2 := 0.06
+const SHADOW_SPLIT_3 := 0.25
+const SHADOW_NORMAL_BIAS := 0.75
+const SHADOW_BIAS := 0.04
+const SHADOW_PANCAKE_SIZE := 20.0
 
 ## The star image's size: an equirectangular image in celestial coordinates.
 const STAR_WIDTH := 4096
@@ -129,12 +133,15 @@ static func create(
 ## Configures 4-split blended directional shadow cascades out to [constant SHADOW_MAX_DISTANCE_M].
 static func _configure_shadows(light: DirectionalLight3D) -> void:
 	light.shadow_enabled = true
+	light.shadow_bias = SHADOW_BIAS
+	light.shadow_normal_bias = SHADOW_NORMAL_BIAS
 	light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	light.directional_shadow_max_distance = SHADOW_MAX_DISTANCE_M
 	light.directional_shadow_split_1 = SHADOW_SPLIT_1
 	light.directional_shadow_split_2 = SHADOW_SPLIT_2
 	light.directional_shadow_split_3 = SHADOW_SPLIT_3
 	light.directional_shadow_blend_splits = true
+	light.directional_shadow_pancake_size = SHADOW_PANCAKE_SIZE
 
 
 ## The star image (brief v0.4.0-06; M4-05 decision 8) of the table at [param path] (lines
