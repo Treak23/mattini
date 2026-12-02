@@ -474,6 +474,57 @@ def test_urllib_post_json_retries_transient_error(monkeypatch):
     assert calls == 2
 
 
+def test_cli_lock_and_download_sentinel_roundtrip(monkeypatch, capsys, tmp_path):
+    from mattini import __main__ as cli
+    from mattini import download
+    from mattini import lock as lock_mod
+
+    arr = np.full((20, 20, 3), 60, dtype=np.uint8)
+    cog = _cog_bytes(arr, 400_000.0, 5_095_000.0)
+    sha = _sha(cog)
+    features = [_stac_feature(s, checksum=f"1220{sha}") for s in SCENES]
+    post, _ = _fake_post(features)
+
+    lock_path = tmp_path / "datasets.lock.json"
+    committed = json.loads(lock_mod.LOCK_PATH.read_text(encoding="utf-8"))
+    lock_path.write_text(json.dumps(committed), encoding="utf-8")
+
+    monkeypatch.setattr(lock_mod, "LOCK_PATH", lock_path)
+    monkeypatch.setattr(sentinel, "urllib_post_json", post)
+    monkeypatch.setattr(download, "urllib_fetch_file", lambda url, dest: dest.write_bytes(cog))
+
+    code = cli.main(["lock", "sentinel"])
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    assert captured.out.strip() == str(lock_path)
+
+    loaded = lock_mod.load_lock(lock_path)
+    assert DATASET in loaded["datasets"]
+    assert lock_mod.fit_problem(loaded, load_datasets(), None, None, DATASET) is None
+    assert lock_mod.fit_problem({"schema": 1, "datasets": {}}, load_datasets(), None, None, DATASET)
+
+    raw_root = tmp_path / "raw"
+    code = cli.main(["download", "sentinel", "--out", str(raw_root)])
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    assert "4 scenes verified, 4 fetches" in captured.err
+    assert captured.out.strip() == str(raw_root / DATASET / EDITION / "provenance.json")
+
+
+def test_cli_lock_sentinel_formats_sentinel_error_without_traceback(monkeypatch, capsys, tmp_path):
+    from mattini import __main__ as cli
+    from mattini import lock as lock_mod
+
+    monkeypatch.setattr(lock_mod, "LOCK_PATH", tmp_path / "datasets.lock.json")
+    monkeypatch.setattr(sentinel, "urllib_post_json", lambda url, payload: {"features": []})
+
+    code = cli.main(["lock", "sentinel"])
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (1, "")
+    assert captured.err.startswith("mattini: error: ")
+    assert "Traceback" not in captured.err
+
+
 @pytest.mark.network
 def test_earth_search_stac_live_2023_09_06_scenes():
     """Opt-in network test: verifies the 4 pinned scenes exist keyless on Earth Search STAC."""

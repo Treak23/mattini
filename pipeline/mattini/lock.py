@@ -22,11 +22,12 @@ file is fetched):
   tiles: {<tile>: {edition, file, sha256}}} (plus optional sorted `absent` list): each tile's
   edition is its own, one of the config's `editions`, since a tile is published in one of several;
 - `swisstlm3d`: exactly {collection, edition, file, sha256}, the one national file;
-- `swissboundaries3d`: exactly {collection, edition, file, sha256}, the one national FileGDB zip.
+- `swissboundaries3d`: exactly {collection, edition, file, sha256}, the one national FileGDB zip;
+- `sentinel2_l2a`: exactly {collection, edition, resolution_m, scenes: {<scene>: {datetime, file, href, sha256}}}.
 
 Any other dataset is refused. The lock is written only by `python -m mattini lock terrain`,
-`lock buildings`, `lock photo`, `lock surface`, `lock tlm`, `lock regio`, `lock farphoto` and
-`lock boundaries`,
+`lock buildings`, `lock photo`, `lock surface`, `lock tlm`, `lock regio`, `lock farphoto`,
+`lock boundaries` and `lock sentinel`,
 each of which replaces its own entry and keeps every other (`with_entry`), and committed, like `uv.lock`; the
 `download` commands refuse a published checksum that differs from it (Hard Rule 5). Written
 deterministically: sorted keys, 2-space indent, UTF-8, LF, a final newline. A malformed
@@ -66,13 +67,13 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from mattini import download
+from mattini import download, sentinel
 from mattini.sheets import SHEET_ID
 from mattini.world import REPO, World
 
 LOCK_PATH = REPO / "config" / "datasets.lock.json"
 LOCK_COMMAND = download.LOCK_COMMAND
-LOCK_COMMANDS = tuple(  # the eight commands that write the lock, in the order the help lists them
+LOCK_COMMANDS = tuple(  # the nine commands that write the lock, in the order the help lists them
     download.LOCK_COMMAND_OF[name]
     for name in (
         download.DATASET,
@@ -83,6 +84,7 @@ LOCK_COMMANDS = tuple(  # the eight commands that write the lock, in the order t
         download.REGIO,
         download.FARPHOTO,
         download.BOUNDARIES,
+        download.SENTINEL,
     )
 )
 SCHEMA = 1
@@ -96,6 +98,7 @@ DATASET_KEYS = {  # every dataset the lock knows, with its entry's required key 
     download.REGIO: {"collection", "edition", "resolution_m", "tiles"},
     download.FARPHOTO: {"absent", "collection", "edition", "resolution_m", "tiles"},
     download.BOUNDARIES: {"collection", "edition", "file", "sha256"},
+    download.SENTINEL: set(sentinel.LOCK_ENTRY_KEYS),
 }
 OPTIONAL_ABSENT_DATASETS = frozenset(
     {download.DATASET, download.PHOTO, download.SURFACE, download.BUILDINGS}
@@ -305,6 +308,26 @@ def boundaries_entry(datasets: dict, fetch_json: download.FetchJson) -> dict:
     return _national_entry(download.BOUNDARIES, datasets, fetch_json, download.published_boundaries)
 
 
+def sentinel_entry(
+    datasets: dict,
+    post_json: sentinel.PostJson = sentinel.urllib_post_json,
+    *,
+    fetch_file: sentinel.FetchFile = sentinel.urllib_fetch_file,
+    out_root: Path | str | None = None,
+    sha256s: dict[str, str] | None = None,
+    progress: sentinel.Progress | None = None,
+) -> dict:
+    """The lock's Sentinel-2A L2A entry: the pinned same-day scenes from Earth Search STAC."""
+    return sentinel.sentinel_entry(
+        datasets,
+        post_json,
+        fetch_file=fetch_file,
+        out_root=out_root,
+        sha256s=sha256s,
+        progress=progress,
+    )
+
+
 def regio_entry(
     world: World,
     datasets: dict,
@@ -450,6 +473,10 @@ def fit_problem(
     names the area (not for national files) and the lock command that fixes it,
     `python -m mattini lock <x>`, and no other command.
     """
+    if dataset == download.SENTINEL:
+        download.edition_of(datasets, download.SENTINEL)
+        sentinel.check_sentinel_config(datasets, fail=download.DownloadError)
+        return sentinel.fit_problem(lock, datasets)
     if dataset not in _FITS:
         raise ValueError(f"no fit rule for dataset {dataset!r}: the lock knows {sorted(_FITS)}")
     fit = _FITS[dataset]
@@ -557,7 +584,7 @@ def shape_problem(lock: object) -> str | None:
     For the steps, which are given a lock in memory and refuse it in their own error class
     (brief M3-13): `fit_problem` asks whether the entries fit the configs and the area, this
     asks whether the lock is the lock's exact structure, every entry's key set, file name and
-    SHA-256 included. It names `the lock` and all eight lock commands, as `validate_lock` does.
+    SHA-256 included. It names `the lock` and all nine lock commands, as `validate_lock` does.
     """
     try:
         validate_lock(lock, "the lock")
@@ -700,6 +727,9 @@ def validate_lock(lock: object, path: Path | str) -> None:
         if name in (download.TLM, download.BOUNDARIES):
             _check_file(f"dataset {name!r}", dataset, fail)
             continue
+        if name == download.SENTINEL:
+            _check_sentinel_scenes(f"dataset {name!r}", dataset["scenes"], fail)
+            continue
         if name == download.BUILDINGS:
             parts, kind, pattern, form = dataset["sheets"], "sheet", SHEET_ID, "like '1348-11'"
         else:
@@ -753,6 +783,22 @@ def _check_absent(
     for part in absent:
         if part in parts:
             raise fail(f"{where}, {kind} {part!r}: pinned in {kind}s and also listed in absent")
+
+
+def _check_sentinel_scenes(where: str, scenes: object, fail) -> None:
+    """Validate `sentinel2_l2a` `scenes` with `LockError`-compatible field complaints."""
+    if not isinstance(scenes, dict) or not scenes:
+        raise fail(f"{where}: scenes must be a non-empty object")
+    for scene_id, entry in scenes.items():
+        ctx = f"{where}, scene {scene_id!r}"
+        if not isinstance(scene_id, str) or not sentinel.SCENE_ID.fullmatch(scene_id):
+            raise fail(f"{ctx}: a scene id is like 'S2A_32TLR_20230906_1_L2A'")
+        if not isinstance(entry, dict) or set(entry) != sentinel.SCENE_ENTRY_KEYS:
+            raise fail(f"{ctx}: must have exactly the keys {sorted(sentinel.SCENE_ENTRY_KEYS)}")
+        for key in ("datetime", "href"):
+            if not isinstance(entry[key], str) or not entry[key]:
+                raise fail(f"{ctx}: {key} must be a non-empty string")
+        _check_file(ctx, entry, fail)
 
 
 def _check_file(where: str, entry: dict, fail) -> None:

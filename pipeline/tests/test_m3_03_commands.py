@@ -191,6 +191,7 @@ def test_the_wrong_kind_of_edition_is_a_refusal_before_any_request(
 def test_raw_folder_is_the_edition_or_the_editions_joined():
     datasets = load_datasets()
     assert [download.raw_folder(datasets, name) for name in sorted(datasets)] == [
+        "2023-09",  # sentinel2_l2a
         "2024",  # swissalti3d
         "2026-06",  # swissaltiregio (brief v0.6.0-01): "swissalti3d" sorts before it
         "2026-01",  # swissboundaries3d

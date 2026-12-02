@@ -43,6 +43,12 @@ REGIO_SOURCE_TEXT = (
     "https://geoservices.ign.fr/rgealti#telechargement5m, mise à jour du juillet 2023"
 )
 EXPECTED = {
+    "sentinel2_l2a": {
+        "attribution": "Contains modified Copernicus Sentinel data [2023]",
+        "collection": "sentinel-2-l2a",
+        "edition": "2023-09",
+        "resolution_m": 10,
+    },
     "swissaltiregio": {
         "attribution": REGIO_SOURCE_TEXT,
         "collection": "ch.swisstopo.swissaltiregio",

@@ -125,6 +125,7 @@ TLM = "swisstlm3d"
 REGIO = "swissaltiregio"
 FARPHOTO = "swissimage_far"  # SWISSIMAGE's 2 m asset over the surroundings (brief v0.6.0-05)
 BOUNDARIES = "swissboundaries3d"
+SENTINEL = "sentinel2_l2a"
 BUILDINGS_ITEM = "swissbuildings3d_3_0_{edition}_{sheet}"  # a STAC item of the collection
 BUILDINGS_SUFFIX = "_2056_5728.gdb.zip"  # the zipped FileGDB; the item also holds a DWG
 PHOTO_ITEM = "swissimage-dop10_{edition}_{tile}"
@@ -159,6 +160,7 @@ TLM_LOCK_COMMAND = "python -m mattini lock tlm"
 REGIO_LOCK_COMMAND = "python -m mattini lock regio"
 FARPHOTO_LOCK_COMMAND = "python -m mattini lock farphoto"
 BOUNDARIES_LOCK_COMMAND = "python -m mattini lock boundaries"
+SENTINEL_LOCK_COMMAND = "python -m mattini lock sentinel"
 TLM_DOWNLOAD_COMMAND = "python -m mattini download tlm"
 LOCK_COMMAND_OF = {  # dataset -> the command that writes its lock entry
     DATASET: LOCK_COMMAND,
@@ -169,6 +171,7 @@ LOCK_COMMAND_OF = {  # dataset -> the command that writes its lock entry
     REGIO: REGIO_LOCK_COMMAND,
     FARPHOTO: FARPHOTO_LOCK_COMMAND,
     BOUNDARIES: BOUNDARIES_LOCK_COMMAND,
+    SENTINEL: SENTINEL_LOCK_COMMAND,
 }
 DATASETS_CONFIG_NAME = "config/datasets.json"  # the home of the datasets, for messages
 # the config whose expected values design recomputes when a dataset's inputs change, and
@@ -182,6 +185,7 @@ EXPECTED_CONFIG_NAMES = {
     REGIO: "config/surroundings.json",
     FARPHOTO: "config/surroundings.json",
     BOUNDARIES: "config/terrain.json",
+    SENTINEL: "config/surroundings.json",
 }
 _RECOMPUTE = {
     name: f"then design recomputes the expected values in {config} (docs/SPEC.md §8)"

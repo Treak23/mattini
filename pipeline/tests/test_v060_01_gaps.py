@@ -513,7 +513,15 @@ def test_a_lock_that_cannot_be_read_ends_every_lock_command_before_swisstopo_is_
 
 def _kind(name):
     keys = lock.DATASET_KEYS[name]
-    return "tiles" if "tiles" in keys else "sheets" if "sheets" in keys else None
+    return (
+        "tiles"
+        if "tiles" in keys
+        else "sheets"
+        if "sheets" in keys
+        else "scenes"
+        if "scenes" in keys
+        else None
+    )
 
 
 def _on(name, change):
@@ -527,6 +535,20 @@ def _on(name, change):
                 "file": "swissboundaries3d_2026-01_2056_5728.gdb.zip",
                 "sha256": "0" * 64,
             }
+        if name not in datasets and name == "sentinel2_l2a":
+            datasets[name] = {
+                "collection": "sentinel-2-l2a",
+                "edition": "2023-09",
+                "resolution_m": 10,
+                "scenes": {
+                    "S2A_32TLR_20230906_1_L2A": {
+                        "datetime": "2023-09-06T10:38:20.000000Z",
+                        "file": "S2A_32TLR_20230906_1_L2A_TCI.tif",
+                        "href": "https://example.invalid/S2A_32TLR_20230906_1_L2A_TCI.tif",
+                        "sha256": "0" * 64,
+                    }
+                },
+            }
         change(datasets[name], datasets)
 
     return apply
@@ -534,7 +556,10 @@ def _on(name, change):
 
 def _field_cases():
     for name in lock.DATASET_KEYS:
-        if name not in COMMITTED_LOCK["datasets"] and name != "swissboundaries3d":
+        if name not in COMMITTED_LOCK["datasets"] and name not in (
+            "swissboundaries3d",
+            "sentinel2_l2a",
+        ):
             continue
         keys = lock.DATASET_KEYS[name]
         for value in ("", 5, None):

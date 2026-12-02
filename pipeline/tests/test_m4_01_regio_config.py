@@ -48,6 +48,7 @@ def test_the_committed_config_holds_swissaltiregio_as_measured():
     }
     assert type(datasets["swissaltiregio"]["resolution_m"]) is int
     assert set(datasets) == {
+        "sentinel2_l2a",
         "swissaltiregio",
         "swissalti3d",
         "swissboundaries3d",

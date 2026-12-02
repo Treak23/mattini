@@ -44,6 +44,7 @@ REGIO_SOURCE_TEXT = (  # config/datasets.json's swissaltiregio attribution (brie
     "https://geoservices.ign.fr/rgealti#telechargement5m, mise à jour du juillet 2023"
 )
 SPEC_LINES = [
+    "sentinel2_l2a 2023-09, Contains modified Copernicus Sentinel data [2023]",
     "swissalti3d 2024, © swisstopo",
     f"swissaltiregio 2026-06, {REGIO_SOURCE_TEXT}",
     "swissboundaries3d 2026-01, © swisstopo",

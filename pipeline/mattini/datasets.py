@@ -6,7 +6,7 @@ exactly one of `edition` and `editions`; the pipeline never asks for "the latest
 products are named, a year and month (`2026-02`, the month 01 to 12), and `editions` is a
 non-empty list of distinct years in ascending order, the editions a tile may be published
 in (swissSURFACE3D: exactly one per tile, brief M3-03). A dataset the pipeline reads at a
-resolution (`RESOLUTION_DATASETS`: swissALTI3D, swissALTIRegio from brief v0.6.0-01,
+resolution (`RESOLUTION_DATASETS`: Sentinel-2 L2A `sentinel2_l2a`, swissALTI3D, swissALTIRegio from brief v0.6.0-01,
 SWISSIMAGE, `swissimage_far` from brief v0.6.0-05 and swissSURFACE3D) must name it,
 `resolution_m`, a positive number of metres: every command that reads the config would
 otherwise end in a KeyError (briefs M3-01 and M3-03, M2 V1-P-05). swissALTIRegio's edition is a
@@ -35,6 +35,7 @@ YEAR = re.compile(r"[0-9]{4}")
 EDITION = re.compile(r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?")  # a year, or a year and month 01-12
 # the datasets whose entry must carry `resolution_m`
 RESOLUTION_DATASETS = (
+    "sentinel2_l2a",
     "swissalti3d",
     "swissaltiregio",
     "swissimage",

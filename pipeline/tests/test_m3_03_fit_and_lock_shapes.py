@@ -208,7 +208,7 @@ def test_a_malformed_entry_is_refused_naming_the_file_and_all_seven_commands(cha
     assert message.startswith("lock.json: ") and complaint in message, message
     for command in LOCK_COMMANDS:
         assert f"`{command}`" in message, (command, message)
-    assert len(LOCK_COMMANDS) == 8
+    assert len(LOCK_COMMANDS) == 9
 
 
 def test_the_seven_commands_are_the_seven_lock_datasets():
@@ -223,5 +223,6 @@ def test_the_seven_commands_are_the_seven_lock_datasets():
             "regio",
             "farphoto",
             "boundaries",
+            "sentinel",
         )
     )
