@@ -6,7 +6,7 @@ Open items only. Shipped and answered items live in `docs/history/` and
 
 ## Open now
 
-**Release 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix") — built, reviewed, and release-gated locally 2026-12-02 in `build/release-0.8.0/` from `main` `b5908b6` (`docs/releases/v0.8.0.md`).** Awaiting owner PC test (`build/release-0.8.0/mattini-0.8.0-linux/mattini.x86_64`) before `git push` and GitHub Release `v0.8.0` upload. `FB-011` fixed and moved to `docs/feedback/ARCHIVE.md`.
+**Release 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.8.0; `docs/releases/v0.8.0.md`), built from `main` `b5908b6`.** `FB-011` fixed and archived; owner RTX 4090 test feedback (`FB-012`: glacier trees from DSM/DTM epoch gap, frame lag, and removing placeholder 3D trees from the base map) filed in `docs/feedback/INBOX.md` for `0.9.0`.
 
 **Release 0.7.0 ("The Alpine Ring & Far Shadows") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.7.0; `docs/releases/v0.7.0.md`).** Owner RTX 4090 feedback `FB-011` addressed in `0.8.0` and archived.
 
@@ -26,7 +26,7 @@ and the real run (12 min) green on GitHub. `mattini.pck` differs between builds 
 40 % against 0.3.0's 94 % (68 °C against 87 °C), the log fills while running; "everything else is good"; the
 river "flows but side to side, we will need to give it a direction" (FB-008, for 0.4.0's triage).
 
-**Waiting on the owner:** (`0.8.0` built locally in `build/release-0.8.0/` from `main` `b5908b6`, awaiting owner PC test before `git push` and GitHub Release `v0.8.0` upload; `0.7.0` published 2026-12-02 and `FB-011` archived in `0.8.0`). A
+**Waiting on the owner:** (`0.8.0` published 2026-12-02; `0.9.0` design direction on `FB-012` trees/glaciers). A
 second developer may join: how a person works beside the release sessions (the process assumes only agents commit to `main`)
 and the licence of mattini's own code are a `design` conversation when they do. The Windows build's first start stays deferred by
 the owner ("not a priority" until sharing). Done 2026-10-26: the repository is public, and ruleset 25920774 blocks deletion and

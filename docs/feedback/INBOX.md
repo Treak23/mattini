@@ -6,6 +6,19 @@ sequential across both files. Pull --rebase before every commit.
 
 ## Open
 
+### FB-012 · 2026-12-02 · design · Trees and performance / 0.8.0 owner test: trees on glacier, lag, and removing placeholder 3D trees from base map
+Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
+Build: 0.8.0 (`build/release-0.8.0/mattini-0.8.0-linux/mattini.x86_64`)
+Impact: degraded
+Owner's words: "i can feel the lag a bit, but it looks great the details, just why are there trees growin on the glaicer ? 
+looking at the trees, i feel they are not in line with our current objective of just creating the most detailed and true to source map as possible. i feel tree objects should get implemented later when building an actual game. because now they are more or less guess work of the same tree everywhere right?
+this release works and can be pushed, our discussion goes into the next release"
+What happened: Dense generic 3D conifers appear across the Gornergletscher glacier surface (where 2021-2022 swissSURFACE3D DSM minus 2024 swissALTI3D DTM reads glacier ablation/ice ridges as 3-40 m height deltas because glacier polygons are not excluded), inflating the municipality tree count to 1,972,453 and causing noticeable frame lag. The owner also questions keeping generic placeholder 3D trees in the pure source-accurate base map versus moving 3D tree objects to game branches/forks later.
+Expected: Either no placeholder 3D trees in the pure source-accurate base map (0.9.0 direction discussion) or trees strictly excluded from glaciers / outside mapped forest.
+Repro / where exactly: Free-fly camera over Gornergletscher looking up-glacier toward Monte Rosa / Grenzgletscher in 0.8.0. Time of day not stated.
+Screenshots: shots/FB-012-a.png (wide view up Gornergletscher in 0.8.0 showing dense generic conifers covering the snow/ice glacier surface and moraines).
+Possibly same as: —
+
 ### FB-004 · 2026-10-17 · design · Whole game / 0.3.0 owner test results (the M3 release's test list)
 Machine: linux (the owner's laptop, not the RTX 4090 PC: RTX 3060 Laptop GPU 6 GB plus AMD Vega iGPU, game on the NVIDIA GPU via prime-run, Vulkan 1.4.341, Forward+; EndeavourOS, KDE Plasma on Wayland, NVIDIA driver 610.57.04, 15 GB RAM, 1920x1080 at 300 Hz, windowed, on AC, performance profile)
 Build: 0.3.0 (dist 5f08379, all 10 files match the README's SHA-256 block; pause screen shows "mattini 0.3.0")
