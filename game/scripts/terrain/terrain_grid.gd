@@ -549,6 +549,7 @@ func _read_tier_into_self(
 		return "%s.tiles must be a non-empty array, found %s" % [label, raw_tiles]
 
 	var parsed_tiles: Array[TerrainTile] = []
+	var seen_tiles := {}
 	var min_x := INF
 	var min_z := INF
 	var max_x := -INF
@@ -561,6 +562,10 @@ func _read_tier_into_self(
 		if typeof(loaded) == TYPE_STRING:
 			return loaded
 		var t: TerrainTile = loaded
+		if not t.tile.is_empty():
+			if seen_tiles.has(t.tile):
+				return "%s.tiles has duplicate tile %s" % [label, t.tile]
+			seen_tiles[t.tile] = true
 		parsed_tiles.append(t)
 		min_x = minf(min_x, t.x_min)
 		min_z = minf(min_z, t.z_min)

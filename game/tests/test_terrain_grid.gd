@@ -397,3 +397,18 @@ func test_tiled_manifest_refusals() -> void:
 	for why: String in cases:
 		var p := _write_tiled_case(cases[why])
 		_assert_refused(p, TerrainGrid.from_tiled_manifest(p, WorldConfig.from_manifest(p)), why)
+
+
+func test_duplicate_tile_ids_in_tiers_are_refused() -> void:
+	for tier_name: String in ["outer", "valley"]:
+		var p := _write_tiled_case(
+			func(m: Dictionary) -> void:
+				var tiles_arr: Array = m["terrain"]["tiers"][tier_name]["tiles"]
+				tiles_arr.append((tiles_arr[0] as Dictionary).duplicate(true))
+		)
+		_assert_refused(
+			p,
+			TerrainGrid.from_tiled_manifest(p, WorldConfig.from_manifest(p)),
+			"duplicate %s tile id" % tier_name,
+			"duplicate tile"
+		)

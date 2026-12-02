@@ -94,6 +94,32 @@ func test_far_colour_note_formats_only_for_nonzero_filled_fraction() -> void:
 	assert_true(note.begins_with("Far colour: less than 1 %"), "nonzero tiny fraction renders note")
 
 
+func test_sentinel_credit_is_deduplicated_between_photo_and_surroundings() -> void:
+	var sub_dir := _tmp_dir.path_join("s2_dedup")
+	_make_dir_recursive(sub_dir)
+	var m_path := _build_synthetic_municipality(sub_dir)
+	var manifest := JSON.parse_string(FileAccess.get_file_as_string(m_path)) as Dictionary
+	manifest["photo"]["source"]["sentinel2_l2a"] = {
+		"attribution": SENTINEL_CREDIT,
+		"collection": "sentinel-2-l2a",
+		"edition": "2023-09",
+	}
+	manifest["photo"]["tiles"][1]["source"] = "sentinel2_l2a"
+	_write_bytes(m_path, (JSON.stringify(manifest, "  ", true) + "\n").to_utf8_buffer())
+
+	var scene := MAIN_SCENE.instantiate()
+	scene.manifest_path = m_path
+	add_child_autofree(scene)
+
+	assert_false(scene.get_node("UI/ErrorPanel").visible, "no errors on complete manifest")
+	var credits_text: String = scene.get_node("UI/PauseMenu/Credits").text
+	assert_eq(
+		credits_text.count(SENTINEL_CREDIT),
+		1,
+		"Sentinel-2 credit appears once when both PhotoGrid and SurroundingsGrid carry it"
+	)
+
+
 static func _sha256(bytes: PackedByteArray) -> String:
 	var ctx := HashingContext.new()
 	ctx.start(HashingContext.HASH_SHA256)
@@ -132,7 +158,7 @@ static func _remove_recursive(path: String) -> void:
 	DirAccess.remove_absolute(abs_path)
 
 
-func _build_synthetic_municipality(root: String) -> String:
+static func _build_synthetic_municipality(root: String) -> String:
 	var origin_e := 2623000.0
 	var origin_n := 1096000.0
 	var h_offset := 0.0

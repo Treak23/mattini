@@ -26,6 +26,12 @@ const MESH_LODS := 10
 const MESH_SIZE := 64
 ## 10 clipmap LODs of size 64 reach 32,768 m at 0.5 m spacing (131,072 m at 2.0 m).
 const VISIBILITY_END_M := 32768.0
+## Overlap collar inside the valley perimeter where outer 2.0 m stays un-punched so clipmap
+## LODs >= 4 m never open tears at stepped valley/outer boundaries.
+const TERRAIN_OVERLAP_COLLAR_M := 128.0
+## Vertical drop applied to strictly interior collar vertices so 0.5 m valley always renders
+## above the un-punched outer collar without z-fighting while 0 m seam vertices stay exact.
+const TERRAIN_OVERLAP_OFFSET_M := 2.0
 const MAX_SINGLE_IMAGE_PIXELS := 16777216
 const MAX_STRIP_PIXELS := 134217728
 const CLAY_SHADER := "res://shaders/terrain_clay.gdshader"
@@ -69,8 +75,9 @@ static func create(
 
 ## Builds single- or dual-tier terrain under a new "TerrainTiered" Node3D added to
 ## [param parent]. When [param grid] carries a finer [member TerrainGrid.valley_grid] (or
-## [param valley_override] is provided), creates "Terrain" (outer, with strictly interior
-## valley vertices punched as holes to prevent z-fighting) and "TerrainValley" (0.5 m valley).
+## [param valley_override] is provided), creates "Terrain" (outer, keeping a 128 m overlap
+## collar inside the valley perimeter lowered by 2 m and punching deeper interior vertices as
+## holes to prevent both z-fighting and clipmap LOD tears) and "TerrainValley" (0.5 m valley).
 static func create_tiered(
 	grid: TerrainGrid,
 	parent: Node,
@@ -565,22 +572,216 @@ static func _punch_mask_holes(
 		or region_z0 > mask_z_max
 	):
 		return true
+	if (
+		mask_grid.is_tiled()
+		and not _any_tile_overlaps(mask_grid, region_x0, region_z0, reg_x_max, reg_z_max)
+	):
+		return true
+
+	var pad := floori(TERRAIN_OVERLAP_COLLAR_M / s)
+	var grid_w := region_vertices + 2 * pad
+	var grid_h := region_vertices + 2 * pad
+	var pad_x0 := region_x0 - float(pad) * s
+	var pad_z0 := region_z0 - float(pad) * s
+	var is_int := _build_mask_interior_grid(mask_grid, pad_x0, pad_z0, s, grid_w, grid_h)
+	var near_boundary := _compute_near_boundary(is_int, grid_w, grid_h, region_vertices, pad)
+
 	var any_valid := false
 	for r in region_vertices:
-		var vz := region_z0 + float(r) * s
+		var row_off := r * region_vertices
+		var pad_row_off := (r + pad) * grid_w + pad
 		for c in region_vertices:
 			if region_control.get_pixel(c, r).r != 0.0:
 				continue
-			var vx := region_x0 + float(c) * s
-			if (
-				vx > mask_grid.x_min
-				and vx < mask_x_max
-				and vz > mask_grid.z_min
-				and vz < mask_z_max
-				and mask_grid.is_interior(vx, vz)
-			):
+			if is_int[pad_row_off + c] == 0:
+				any_valid = true
+			elif near_boundary[row_off + c] != 0:
+				var h := region_height.get_pixel(c, r).r - TERRAIN_OVERLAP_OFFSET_M
+				region_height.set_pixel(c, r, Color(h, 0.0, 0.0, 1.0))
+				any_valid = true
+			else:
 				region_height.set_pixel(c, r, Color(0.0, 0.0, 0.0, 1.0))
 				region_control.set_pixel(c, r, hole)
-			else:
-				any_valid = true
 	return any_valid
+
+
+static func _any_tile_overlaps(
+	mask_grid: TerrainGrid, x0: float, z0: float, x1: float, z1: float
+) -> bool:
+	for tile: TerrainGrid.TerrainTile in mask_grid.tiles:
+		var tx1 := tile.x_min + (tile.columns - 1) * tile.spacing_m
+		var tz1 := tile.z_min + (tile.rows - 1) * tile.spacing_m
+		if x1 >= tile.x_min and x0 <= tx1 and z1 >= tile.z_min and z0 <= tz1:
+			return true
+	return false
+
+
+static func _build_mask_interior_grid(
+	mask_grid: TerrainGrid, pad_x0: float, pad_z0: float, s: float, grid_w: int, grid_h: int
+) -> PackedByteArray:
+	var grid := PackedByteArray()
+	grid.resize(grid_w * grid_h)
+	grid.fill(0)
+	if mask_grid.has_holes:
+		var mask_x_max := mask_grid.x_min + (mask_grid.columns - 1) * mask_grid.spacing_m
+		var mask_z_max := mask_grid.z_min + (mask_grid.rows - 1) * mask_grid.spacing_m
+		var c0 := maxi(0, floori((mask_grid.x_min - pad_x0) / s) + 1)
+		var c1 := mini(grid_w - 1, ceili((mask_x_max - pad_x0) / s) - 1)
+		var r0 := maxi(0, floori((mask_grid.z_min - pad_z0) / s) + 1)
+		var r1 := mini(grid_h - 1, ceili((mask_z_max - pad_z0) / s) - 1)
+		for gr in range(r0, r1 + 1):
+			var vz := pad_z0 + float(gr) * s
+			var row_off := gr * grid_w
+			for gc in range(c0, c1 + 1):
+				var vx := pad_x0 + float(gc) * s
+				if mask_grid.is_interior(vx, vz):
+					grid[row_off + gc] = 1
+		return grid
+
+	var eps := mask_grid.spacing_m * 0.5
+	var tol := mask_grid.spacing_m * TerrainGrid.LINE_TOLERANCE
+	var pad_x_max := pad_x0 + float(grid_w - 1) * s
+	var pad_z_max := pad_z0 + float(grid_h - 1) * s
+	var rects: Array = []
+	if mask_grid.is_tiled():
+		for tile: TerrainGrid.TerrainTile in mask_grid.tiles:
+			var tx1 := tile.x_min + (tile.columns - 1) * tile.spacing_m
+			var tz1 := tile.z_min + (tile.rows - 1) * tile.spacing_m
+			if (
+				tx1 + eps + tol >= pad_x0
+				and tile.x_min - eps - tol <= pad_x_max
+				and tz1 + eps + tol >= pad_z0
+				and tile.z_min - eps - tol <= pad_z_max
+			):
+				rects.append([tile.x_min, tx1, tile.z_min, tz1])
+	else:
+		(
+			rects
+			. append(
+				[
+					mask_grid.x_min,
+					mask_grid.x_min + (mask_grid.columns - 1) * mask_grid.spacing_m,
+					mask_grid.z_min,
+					mask_grid.z_min + (mask_grid.rows - 1) * mask_grid.spacing_m,
+				]
+			)
+		)
+	for box: Array in rects:
+		_mark_rect_quadrants(
+			grid, grid_w, grid_h, pad_x0, pad_z0, s, box[0], box[1], box[2], box[3], eps, tol
+		)
+	for idx in grid.size():
+		grid[idx] = 1 if grid[idx] == 15 else 0
+	return grid
+
+
+static func _mark_rect_quadrants(
+	quad_mask: PackedByteArray,
+	grid_w: int,
+	grid_h: int,
+	pad_x0: float,
+	pad_z0: float,
+	s: float,
+	tx0: float,
+	tx1: float,
+	tz0: float,
+	tz1: float,
+	eps: float,
+	tol: float
+) -> void:
+	var c_neg_0 := maxi(0, ceili((tx0 - tol + eps - pad_x0) / s))
+	var c_neg_1 := mini(grid_w - 1, floori((tx1 + tol + eps - pad_x0) / s))
+	var c_pos_0 := maxi(0, ceili((tx0 - tol - eps - pad_x0) / s))
+	var c_pos_1 := mini(grid_w - 1, floori((tx1 + tol - eps - pad_x0) / s))
+	var r_neg_0 := maxi(0, ceili((tz0 - tol + eps - pad_z0) / s))
+	var r_neg_1 := mini(grid_h - 1, floori((tz1 + tol + eps - pad_z0) / s))
+	var r_pos_0 := maxi(0, ceili((tz0 - tol - eps - pad_z0) / s))
+	var r_pos_1 := mini(grid_h - 1, floori((tz1 + tol - eps - pad_z0) / s))
+	var has_c_neg := c_neg_0 <= c_neg_1
+	var has_c_pos := c_pos_0 <= c_pos_1
+	var has_r_neg := r_neg_0 <= r_neg_1
+	var has_r_pos := r_pos_0 <= r_pos_1
+	if (not has_c_neg and not has_c_pos) or (not has_r_neg and not has_r_pos):
+		return
+	var c_all_0 := (
+		mini(c_neg_0, c_pos_0) if (has_c_neg and has_c_pos) else (c_neg_0 if has_c_neg else c_pos_0)
+	)
+	var c_all_1 := (
+		maxi(c_neg_1, c_pos_1) if (has_c_neg and has_c_pos) else (c_neg_1 if has_c_neg else c_pos_1)
+	)
+	var c_both_0 := maxi(c_neg_0, c_pos_0) if (has_c_neg and has_c_pos) else c_all_0
+	var c_both_1 := mini(c_neg_1, c_pos_1) if (has_c_neg and has_c_pos) else c_all_0 - 1
+	var r_all_0 := (
+		mini(r_neg_0, r_pos_0) if (has_r_neg and has_r_pos) else (r_neg_0 if has_r_neg else r_pos_0)
+	)
+	var r_all_1 := (
+		maxi(r_neg_1, r_pos_1) if (has_r_neg and has_r_pos) else (r_neg_1 if has_r_neg else r_pos_1)
+	)
+	for gr in range(r_all_0, r_all_1 + 1):
+		var in_r_neg := has_r_neg and gr >= r_neg_0 and gr <= r_neg_1
+		var in_r_pos := has_r_pos and gr >= r_pos_0 and gr <= r_pos_1
+		if not in_r_neg and not in_r_pos:
+			continue
+		var r_mask := (3 if in_r_neg else 0) | (12 if in_r_pos else 0)
+		var row_off := gr * grid_w
+		for gc in range(c_all_0, c_both_0):
+			var c_mask := (
+				(5 if (has_c_neg and gc >= c_neg_0 and gc <= c_neg_1) else 0)
+				| (10 if (has_c_pos and gc >= c_pos_0 and gc <= c_pos_1) else 0)
+			)
+			quad_mask[row_off + gc] |= (r_mask & c_mask)
+		if c_both_0 <= c_both_1:
+			if r_mask == 15:
+				for gc in range(c_both_0, c_both_1 + 1):
+					quad_mask[row_off + gc] = 15
+			else:
+				for gc in range(c_both_0, c_both_1 + 1):
+					quad_mask[row_off + gc] |= r_mask
+		for gc in range(maxi(c_both_0, c_both_1 + 1), c_all_1 + 1):
+			var c_mask := (
+				(5 if (has_c_neg and gc >= c_neg_0 and gc <= c_neg_1) else 0)
+				| (10 if (has_c_pos and gc >= c_pos_0 and gc <= c_pos_1) else 0)
+			)
+			quad_mask[row_off + gc] |= (r_mask & c_mask)
+
+
+static func _compute_near_boundary(
+	is_int: PackedByteArray, grid_w: int, grid_h: int, region_vertices: int, pad: int
+) -> PackedByteArray:
+	var win := 2 * pad + 1
+	var row_has_zero := PackedByteArray()
+	row_has_zero.resize(grid_h * region_vertices)
+	for gr in grid_h:
+		var row_off := gr * grid_w
+		var out_off := gr * region_vertices
+		var zero_count := 0
+		for k in win:
+			if is_int[row_off + k] == 0:
+				zero_count += 1
+		row_has_zero[out_off] = 1 if zero_count > 0 else 0
+		for c in range(1, region_vertices):
+			if is_int[row_off + c - 1] == 0:
+				zero_count -= 1
+			if is_int[row_off + c + win - 1] == 0:
+				zero_count += 1
+			row_has_zero[out_off + c] = 1 if zero_count > 0 else 0
+
+	var near_boundary := PackedByteArray()
+	near_boundary.resize(region_vertices * region_vertices)
+	var col_sums := PackedInt32Array()
+	col_sums.resize(region_vertices)
+	col_sums.fill(0)
+	for k in win:
+		var k_off := k * region_vertices
+		for c in region_vertices:
+			col_sums[c] += row_has_zero[k_off + c]
+	for c in region_vertices:
+		near_boundary[c] = 1 if col_sums[c] > 0 else 0
+	for r in range(1, region_vertices):
+		var rem_off := (r - 1) * region_vertices
+		var add_off := (r + win - 1) * region_vertices
+		var dst_off := r * region_vertices
+		for c in region_vertices:
+			col_sums[c] += row_has_zero[add_off + c] - row_has_zero[rem_off + c]
+			near_boundary[dst_off + c] = 1 if col_sums[c] > 0 else 0
+	return near_boundary

@@ -320,6 +320,7 @@ func _check() -> bool:
 	await process_frame
 
 	var tiered_res := await _check_dual_tier_12km(camera, reasons)
+	var ridge_res := await _check_stepped_ridge_seam(camera, reasons)
 
 	camera.free()
 	sun.free()
@@ -349,8 +350,14 @@ func _check() -> bool:
 		]
 	)
 	summary += (
-		"shadow_4.8km=%d px tiered_12km(total=%d,outer=%d,valley=%d)"
-		% [shadow_px, tiered_res["total"], tiered_res["outer"], tiered_res["valley"]]
+		"shadow_4.8km=%d px tiered_12km(total=%d,outer=%d,valley=%d) ridge_seam(leaks=%d)"
+		% [
+			shadow_px,
+			tiered_res["total"],
+			tiered_res["outer"],
+			tiered_res["valley"],
+			ridge_res["leaks"],
+		]
 	)
 	if reasons.is_empty():
 		print("RENDER distance: PASS " + summary)
@@ -448,3 +455,79 @@ func _check_dual_tier_12km(camera: Camera3D, reasons: PackedStringArray) -> Dict
 
 	tiered.free()
 	return {"total": total_px, "outer": outer_px, "valley": valley_px}
+
+
+func _make_ridge_tile(
+	id: String, spacing: float, cols: int, row_count: int, x0: float, z0: float
+) -> TerrainGrid.TerrainTile:
+	var t := TerrainGrid.TerrainTile.new()
+	t.tile = id
+	t.spacing_m = spacing
+	t.columns = cols
+	t.rows = row_count
+	t.x_min = x0
+	t.z_min = z0
+	t.heights = PackedFloat32Array()
+	t.heights.resize(cols * row_count)
+	for r in row_count:
+		var wz := z0 + float(r) * spacing
+		var row_off := r * cols
+		for c in cols:
+			var wx := x0 + float(c) * spacing
+			var ridge := 280.0 * maxf(0.0, 1.0 - absf(wx - wz) / 1600.0)
+			t.heights[row_off + c] = H_LOCAL + ridge + 0.04 * (wx + wz)
+	return t
+
+
+func _check_stepped_ridge_seam(camera: Camera3D, reasons: PackedStringArray) -> Dictionary:
+	# Stepped L-shaped valley (3 tiles) embedded in 4x4 km outer (16 tiles) along a diagonal
+	# ridge; camera views obliquely across the stepped valley/outer edge at clipmap LOD >= 4 m.
+	var outer_tiles: Array[TerrainGrid.TerrainTile] = []
+	for gz in range(-2, 2):
+		for gx in range(-2, 2):
+			outer_tiles.append(
+				_make_ridge_tile(
+					"ro_%d_%d" % [gx, gz], 2.0, 501, 501, float(gx) * 1000.0, float(gz) * 1000.0
+				)
+			)
+	var valley_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_ridge_tile("rv_nw", 0.5, 2001, 2001, -1000.0, -1000.0),
+		_make_ridge_tile("rv_ne", 0.5, 2001, 2001, 0.0, -1000.0),
+		_make_ridge_tile("rv_sw", 0.5, 2001, 2001, -1000.0, 0.0),
+	]
+	var outer := _make_tiled_grid(2.0, outer_tiles)
+	outer.valley_grid = _make_tiled_grid(0.5, valley_tiles)
+
+	var ridge_img := Image.create_empty(16, 16, false, Image.FORMAT_RGB8)
+	ridge_img.fill(Color(0.15, 0.25, 0.65))
+	var ridge_photo := PhotoGrid.new()
+	ridge_photo.area = "synthetic_ridge"
+	ridge_photo.x0 = -2000.0
+	ridge_photo.z0 = -2000.0
+	ridge_photo.width_m = 4000.0
+	ridge_photo.depth_m = 4000.0
+	ridge_photo.texture = ImageTexture.create_from_image(ridge_img)
+
+	var tiered := TerrainLoader.create_tiered(outer, root, ridge_photo)
+	camera.fov = 18.0
+	camera.position = Vector3(1650.0, H_LOCAL + 2050.0, 1250.0)
+	camera.look_at(Vector3(0.0, H_LOCAL + 200.0, 0.0), Vector3.UP)
+
+	tiered.visible = true
+	var both_img := await Common.capture(self)
+	tiered.visible = false
+	var none_img := await Common.capture(self)
+	tiered.visible = true
+
+	var leaks := 0
+	var w := both_img.get_width()
+	var h := both_img.get_height()
+	for py in h:
+		for px in w:
+			if _pixel_delta(both_img, none_img, px, py) < THRESHOLD:
+				leaks += 1
+	if leaks > 0:
+		reasons.append("stepped_ridge_seam leaked %d sky pixels" % leaks)
+
+	tiered.free()
+	return {"leaks": leaks}

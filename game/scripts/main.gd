@@ -45,7 +45,7 @@ extends Node3D
 ## Buildings, Trees, Surroundings and Alpine nodes and their meshes sit at the scene's origin,
 ## unturned and unscaled (test_scene_placement.gd, test_v060_09_far_terrain.gd,
 ## test_v070_07_alpine_in_scene.gd); nothing here sets their
-## transform. From anywhere in the area box the camera's far plane (FreeFlyCamera, 40 km) reaches
+## transform. From anywhere in the area box the camera's far plane (FreeFlyCamera, 90 km) reaches
 ## every corner of the far terrain (test_v060_09_far_terrain.gd computes it); from outside the
 ## box it may not (the village's far window is 42 km by 43 km). The camera's floor
 ## (_ground_height, briefs v0.6.0-12, v0.7.0-07) is the near terrain's inside the area box, then
@@ -210,6 +210,8 @@ const TEXTURES_LICENSE := "res://textures/LICENSE.txt"
 ## The streams' placeholder, always in the credits: the surfaces step draws a stream 2 m wide
 ## (its STREAM_WIDTH_MM), because swissTLM3D gives lines and no width.
 const STREAMS_NOTE := "Streams: drawn 2 m wide, an assumed width: swissTLM3D gives none."
+## Sentinel-2 attribution fallback when tiles declare sentinel2_l2a without source metadata.
+const SENTINEL_ATTRIBUTION := "Contains modified Copernicus Sentinel data [2023]"
 ## The frame cap while the pause screen is open (SPEC §13 row 45). The scene behind the pause
 ## screen still draws, at most this many times a second.
 const PAUSED_MAX_FPS := 15
@@ -474,15 +476,9 @@ func _load_world() -> PackedStringArray:
 	_far = far
 	if far == null:
 		refusals.append([SURROUNDINGS_WHAT, read_far[1], SURROUNDINGS_FIX])
-	# The alpine ring is read whatever else was read or refused: its refusal is its own entry,
-	# except in tiled municipality mode where surroundings covers the full ring via cut_tiles
-	# and sets alpine to null.
+	# The alpine ring is read unless in municipality mode (alpine == null + tiled/cut_tiles).
 	var alpine: AlpineGrid = null
-	if not (
-		far != null
-		and far.has_cut_tiles()
-		and MunicipalityHelpers.manifest_alpine_is_null(manifest_path)
-	):
+	if not _is_municipality_without_alpine(grid, far):
 		var read_alpine := _caught(AlpineGrid.from_manifest.bind(manifest_path, world))
 		alpine = read_alpine[0]
 		if alpine == null:
@@ -636,6 +632,10 @@ func _credited(
 	for block: Variant in [buildings, photo, surfaces, trees, roofs]:
 		if block != null:
 			lines[_dataset_line(block.dataset, block.edition, block.attribution)] = true
+	if photo != null:
+		var photo_s2 := _photo_sentinel_credit_line()
+		if not photo_s2.is_empty():
+			lines[photo_s2] = true
 	if shadows != null:
 		# The editions as the trees' line writes them: the first and the last, or the one alone.
 		var editions := shadows.editions
@@ -803,6 +803,42 @@ func _terrain_source() -> Dictionary:
 	if typeof(terrain) != TYPE_DICTIONARY or typeof(terrain.get("source")) != TYPE_DICTIONARY:
 		return {}
 	return terrain["source"]
+
+
+## True when manifest sets alpine to null in municipality mode (tiled terrain or cut_tiles).
+func _is_municipality_without_alpine(grid: TerrainGrid, far: SurroundingsGrid) -> bool:
+	var data := MunicipalityHelpers.manifest_dict(manifest_path)
+	if not data.has("alpine") or data["alpine"] != null:
+		return false
+	if (grid != null and grid.is_tiled()) or (far != null and far.has_cut_tiles()):
+		return true
+	var tb: Variant = data.get("terrain")
+	var sb: Variant = data.get("surroundings")
+	var tiled_t: bool = tb is Dictionary and (tb.has("tiers") or tb.has("tiles"))
+	return tiled_t or (sb is Dictionary and sb.has("cut_tiles"))
+
+
+## Copernicus Sentinel-2 credit line when PhotoGrid loaded Sentinel-2 tiles, or "" otherwise.
+func _photo_sentinel_credit_line() -> String:
+	var pb: Variant = MunicipalityHelpers.manifest_dict(manifest_path).get("photo")
+	if not pb is Dictionary:
+		return ""
+	var src: Variant = pb.get("source")
+	var s2: Variant = src.get("sentinel2_l2a") if src is Dictionary else null
+	if s2 is Dictionary and s2.get("attribution") is String and not s2["attribution"].is_empty():
+		var ds: Variant = s2.get("dataset")
+		var ed: Variant = s2.get("edition")
+		var s2_ds: String = (
+			ds if ds is String and not ds.is_empty() else SurroundingsGrid.SENTINEL_DATASET
+		)
+		if ed is String and not ed.is_empty():
+			return _dataset_line(s2_ds, ed, s2["attribution"])
+		return s2["attribution"]
+	if pb.get("tiles") is Array:
+		for tile: Variant in pb["tiles"]:
+			if tile is Dictionary and tile.get("source") == SurroundingsGrid.SENTINEL_DATASET:
+				return SENTINEL_ATTRIBUTION
+	return ""
 
 
 ## Opens the error panel with [method error_text]; an exported build (ReleaseBuild.is_exported())

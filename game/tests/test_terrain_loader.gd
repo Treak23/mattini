@@ -232,10 +232,17 @@ func test_dual_tier_create_tiered_punches_interior_valley_and_prefers_valley_hei
 	assert_eq(valley_node.vertex_spacing, 0.5)
 	assert_eq(valley_node.region_size, 2048)
 
-	# Strictly interior valley vertex in outer is punched as hole (prevents z-fighting).
+	# Deep interior (> 128 m inside valley) vertex in outer is punched as hole.
 	assert_true(outer_node.data.get_control_hole(Vector3(200.0, 0.0, 200.0)))
-	# Boundary vertex at x = 0.0 stays solid in outer so no crack opens at the seam.
+	assert_true(outer_node.data.get_control_hole(Vector3(130.0, 0.0, 200.0)))
+	# Boundary vertex at x = 0.0 stays solid at exact elevation so no seam crack opens.
 	assert_false(outer_node.data.get_control_hole(Vector3(0.0, 0.0, 200.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(0.0, 0.0, 200.0)), 100.0, 0.01)
+	# 128 m overlap collar vertices (0 < dist <= 128 m) stay solid and drop by 2.0 m.
+	assert_false(outer_node.data.get_control_hole(Vector3(2.0, 0.0, 200.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(2.0, 0.0, 200.0)), 98.0, 0.01)
+	assert_false(outer_node.data.get_control_hole(Vector3(128.0, 0.0, 200.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(128.0, 0.0, 200.0)), 98.0, 0.01)
 	assert_almost_eq(outer_node.data.get_height(Vector3(-500.0, 0.0, 200.0)), 100.0, 0.01)
 
 	# TerrainLoader.height_at prefers valley 0.5 m inside [0, 1000], cleanly falls back outside.
@@ -291,4 +298,55 @@ func test_large_span_over_10x10km_has_zero_max_pixels_errors() -> void:
 	assert_almost_eq(TerrainLoader.height_at(tiered, -5800.0, -5800.0), 310.0, 0.01)
 	assert_almost_eq(TerrainLoader.height_at(tiered, 5800.0, 5800.0), 320.0, 0.01)
 	assert_true(is_nan(TerrainLoader.height_at(tiered, 0.0, 0.0)), "unoccupied gap stays NaN")
+	tiered.free()
+
+
+func test_stepped_valley_collar_keeps_concave_corner_and_punches_internal_tile_seam() -> void:
+	var outer_tiles: Array[TerrainGrid.TerrainTile] = []
+	for gz in range(-1, 1):
+		for gx in range(-1, 1):
+			outer_tiles.append(
+				_make_tile(
+					"o_%d_%d" % [gx, gz],
+					2.0,
+					501,
+					501,
+					float(gx) * 1000.0,
+					float(gz) * 1000.0,
+					func(_x: float, _z: float) -> float: return 100.0
+				)
+			)
+	var valley_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile(
+			"v_nw",
+			0.5,
+			2001,
+			2001,
+			-1000.0,
+			-1000.0,
+			func(_x: float, _z: float) -> float: return 250.0
+		),
+		_make_tile(
+			"v_ne", 0.5, 2001, 2001, 0.0, -1000.0, func(_x: float, _z: float) -> float: return 250.0
+		),
+		_make_tile(
+			"v_sw", 0.5, 2001, 2001, -1000.0, 0.0, func(_x: float, _z: float) -> float: return 250.0
+		),
+	]
+	var outer := _tiled_grid(2.0, outer_tiles)
+	outer.valley_grid = _tiled_grid(0.5, valley_tiles)
+
+	var tiered := TerrainLoader.create_tiered(outer, self)
+	var outer_node := tiered.get_node(TerrainLoader.TERRAIN_NAME) as Terrain3D
+
+	# Internal seam between two valley tiles (> 128 m from perimeter) is punched in outer.
+	assert_true(outer_node.data.get_control_hole(Vector3(-500.0, 0.0, 0.0)))
+	assert_true(outer_node.data.get_control_hole(Vector3(-500.0, 0.0, -500.0)))
+	# Concave stepped corner at (0, 0) stays solid at exact height; diagonal interior within
+	# 128 m stays solid and drops by 2.0 m.
+	assert_false(outer_node.data.get_control_hole(Vector3(0.0, 0.0, 0.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(0.0, 0.0, 0.0)), 100.0, 0.01)
+	assert_false(outer_node.data.get_control_hole(Vector3(-64.0, 0.0, -64.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(-64.0, 0.0, -64.0)), 98.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, -64.0, -64.0), 250.0, 0.01)
 	tiered.free()

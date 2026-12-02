@@ -57,6 +57,7 @@ extends GutTest
 ## lift's look (render_lift.gd checks where it lands, under Compatibility).
 
 const CompleteWorld := preload("res://tests/complete_world.gd")
+const MunicipalityWorld := preload("res://tests/test_municipality_integration.gd")
 const MAIN_SCRIPT := "res://scripts/main.gd"
 const SCRATCH_DIR := "user://test_main_scene_refusals"
 const DEPRECATION := "instance_reset_physics_interpolation() is deprecated"
@@ -547,3 +548,33 @@ func test_in_an_exported_build_every_fix_is_the_release_folder() -> void:
 		"in a source checkout, the commands"
 	)
 	assert_false(source.contains("release folder"), "and no release folder")
+
+
+func test_municipality_sentinel_credit_fallback_and_no_spurious_alpine_refusal() -> void:
+	_cases += 1
+	var sub_dir := SCRATCH_DIR.path_join("case_%d" % _cases)
+	var m_path := MunicipalityWorld._build_synthetic_municipality(sub_dir)
+	var manifest := JSON.parse_string(FileAccess.get_file_as_string(m_path)) as Dictionary
+	manifest["photo"]["source"]["sentinel2_l2a"] = {
+		"attribution": MunicipalityWorld.SENTINEL_CREDIT,
+		"collection": "sentinel-2-l2a",
+		"edition": "2023-09",
+	}
+	manifest["photo"]["tiles"][1]["source"] = "sentinel2_l2a"
+	manifest["surroundings"] = null
+	MunicipalityWorld._write_bytes(
+		m_path, (JSON.stringify(manifest, "  ", true) + "\n").to_utf8_buffer()
+	)
+
+	var main := _main_with(m_path)
+	assert_push_error("SurroundingsGrid: " + m_path, "surroundings refusal logged")
+	assert_push_error_count(1, "no spurious AlpineGrid refusal when surroundings fails")
+	assert_null(main._far, "far is null when surroundings is refused")
+	assert_null(main._alpine, "alpine stays null in municipality mode")
+	var err_msg := _message(main)
+	assert_false("alpine" in err_msg.to_lower(), "error panel omits spurious alpine refusal")
+	var credits_text: String = main.get_node("UI/PauseMenu/Credits").text
+	assert_true(
+		MunicipalityWorld.SENTINEL_CREDIT in credits_text,
+		"Sentinel-2 credit emitted from PhotoGrid even when SurroundingsGrid fails"
+	)
