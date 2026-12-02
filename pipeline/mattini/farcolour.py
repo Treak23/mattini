@@ -70,10 +70,12 @@ import rasterio
 from rasterio.errors import RasterioError
 from rasterio.io import MemoryFile
 
+from mattini import sentinel as sentinel_module
 from mattini import surroundings
 from mattini.download import FARPHOTO, PROVENANCE, DownloadError
 from mattini.lock import LockError, entries_sha256, fit_problem, shape_problem
 from mattini.photo import KEEP_IMPORT, encode_jpeg, jpeg_encoder
+from mattini.sentinel import SentinelError, SentinelMosaic
 from mattini.surroundings import (
     DATASETS_CONFIG_NAME,
     SURROUNDINGS_CONFIG_NAME,
@@ -116,6 +118,7 @@ BLOCK_KEYS = {
 SOURCE_KEYS = {"attribution", "collection", "dataset", "edition"}
 
 Progress = Callable[[str], None]
+SentinelInput = bool | SentinelMosaic | tuple[np.ndarray, np.ndarray] | None
 
 
 class FarColourError(ValueError):
@@ -136,6 +139,7 @@ class _Plan:
     far: dict  # the datasets config's swissimage_far
     regio_tiles: list[str]  # the lock's swissaltiregio tiles (the fit showed them the box's)
     far_tiles: list[str]  # the lock's swissimage_far tiles, in its order
+    sentinel_attribution: str | None = None  # attribution added when Sentinel-2 fills absent cells
 
 
 def build_farcolour(
@@ -147,6 +151,7 @@ def build_farcolour(
     out_dir: Path | str,
     *,
     progress: Progress | None = None,
+    sentinel: SentinelInput = None,
 ) -> dict:
     """Build the configured area's far colour from the downloaded, locked tiles; return its block.
 
@@ -155,13 +160,32 @@ def build_farcolour(
     step that fixes it. The pixels, the filled fraction and the JPEG must equal design's values
     in config/surroundings.json; they are compared in that order before anything is written,
     and a difference names both values (lesson 38).
+
+    When `sentinel` is provided (`True` to load locked Copernicus Sentinel-2A L2A COGs from
+    `raw_root`, or an explicit `SentinelMosaic` / `(pixels, valid)` pair), absent SWISSIMAGE cells
+    are filled from the Sentinel-2 mosaic, falling back to the 100 m altitude-band fill only for
+    genuine nodata/zero pixels. When `sentinel` is omitted (`None` or `False`), legacy output is
+    100% unchanged and byte-identical.
     """
     say = progress or (lambda message: None)
     world_raw = read_config_bytes(world.path)
     if parse_world(world_raw, world.path) != world:
         raise FarColourError(f"{world.path}: the world config changed while the colour was built")
     world_sha256 = hashlib.sha256(world_raw).hexdigest()
-    plan = _checked(world, world_sha256, datasets, lock, surroundings_config, FarColourError)
+    plan = _checked(
+        world,
+        world_sha256,
+        datasets,
+        lock,
+        surroundings_config,
+        FarColourError,
+        sentinel=sentinel,
+    )
+    mosaic = (
+        _coerce_sentinel_mosaic(sentinel, plan.rows, plan.columns)
+        if sentinel is not None and sentinel is not False and sentinel is not True
+        else None
+    )
     regio_entry, far_entry = lock["datasets"][REGIO], lock["datasets"][DATASET]
     regio_dir = Path(raw_root) / REGIO / plan.regio["edition"]
     far_dir = Path(raw_root) / DATASET / plan.far["edition"]
@@ -172,13 +196,44 @@ def build_farcolour(
     except SurroundingsError as exc:
         raise FarColourError(str(exc)) from exc
     _check_far_provenance(far_dir / PROVENANCE, plan, far_entry)
+    if sentinel is True:
+        s_cfg = datasets[sentinel_module.DATASET]
+        s_dir = Path(raw_root) / sentinel_module.DATASET / s_cfg["edition"]
+        try:
+            sentinel_module.check_provenance(
+                s_dir / PROVENANCE,
+                s_cfg,
+                lock["datasets"][sentinel_module.DATASET],
+                fail=FarColourError,
+            )
+        except SentinelError as exc:
+            raise FarColourError(str(exc)) from exc
 
     pixels, covered = _covered_pixels(plan, far_entry, far_dir, say)
     cents = _samples(plan, regio_entry, regio_dir, regio_listed, say)
-    say(f"filling the {int(np.count_nonzero(~covered))} pixels without a photo by their altitude")
-    _fill(pixels, covered, cents, plan.colour["band_m"])
+    if sentinel is True and np.any(~covered):
+        try:
+            mosaic = sentinel_module.load_sentinel_mosaic(
+                datasets, lock, raw_root, plan.grid.box, plan.cell, progress=say
+            )
+        except SentinelError as exc:
+            raise FarColourError(str(exc)) from exc
+    if mosaic is not None:
+        say(
+            f"filling {int(np.count_nonzero(~covered))} absent pixels from Sentinel-2 "
+            f"(altitude-band fallback on nodata/zero)"
+        )
+        has_colour = fill_with_sentinel(
+            pixels, covered, cents, plan.colour["band_m"], mosaic.pixels, mosaic.valid, say=say
+        )
+    else:
+        say(
+            f"filling the {int(np.count_nonzero(~covered))} pixels without a photo by their altitude"
+        )
+        _fill(pixels, covered, cents, plan.colour["band_m"])
+        has_colour = covered
     total = plan.rows * plan.columns
-    filled = total - int(np.count_nonzero(covered))
+    filled = total - int(np.count_nonzero(has_colour))
 
     settings = plan.colour
     actual = hashlib.sha256(np.ascontiguousarray(pixels)).hexdigest()
@@ -220,7 +275,7 @@ def build_farcolour(
         "colour_pixels_sha256": actual,
         "colour_rows": plan.rows,
         "colour_sha256": jpeg_sha256,
-        "colour_source": _source(plan.far),
+        "colour_source": _source(plan.far, plan.sentinel_attribution),
         "filled_fraction": fraction,
     }
     removed = _write_files(out_dir, plan.area, data, block)
@@ -237,6 +292,8 @@ def built_farcolour_block(
     world_sha256: str,
     datasets: dict,
     lock: dict | Path | str,
+    *,
+    sentinel: bool | SentinelMosaic | str | None = None,
 ) -> dict | None:
     """The description of the far colour built in `out_dir`, or None when none is built.
 
@@ -268,7 +325,15 @@ def built_farcolour_block(
         tile_lock = read_lock(lock)
     except SurroundingsError as exc:
         raise FarColourError(str(exc)) from exc
-    plan = _checked(world, world_sha256, datasets, tile_lock, surroundings_config, fail)
+    plan = _checked(
+        world,
+        world_sha256,
+        datasets,
+        tile_lock,
+        surroundings_config,
+        fail,
+        sentinel=sentinel,
+    )
     colour = plan.colour
     try:
         block = json.loads(path.read_bytes().decode("utf-8"))
@@ -303,7 +368,7 @@ def built_farcolour_block(
     source = block["colour_source"]
     if not isinstance(source, dict) or set(source) != SOURCE_KEYS:
         raise fail(f"its source must have exactly the keys {sorted(SOURCE_KEYS)}")
-    for key, value in _source(plan.far).items():
+    for key, value in _source(plan.far, plan.sentinel_attribution).items():
         if source[key] != value:
             raise fail(f"its source's {key} is {source[key]!r}, expected {value!r}")
     jpeg = Path(out_dir) / block["colour_file"]
@@ -340,6 +405,8 @@ def _checked(
     lock: object,
     config: dict,
     fail: Callable[[str], FarColourError],
+    *,
+    sentinel: SentinelInput | str | None = None,
 ) -> _Plan:
     """Every check up to the inputs, in the module docstring's order; the plan they leave.
 
@@ -361,6 +428,33 @@ def _checked(
     grid = surroundings_grid(world, area, settings, fail)
     regio = regio_config(datasets, fail)
     far = _far_config(datasets, fail)
+
+    sentinel_attribution: str | None = None
+    use_sentinel_lock = False
+    if sentinel is True:
+        s_cfg = sentinel_module.check_sentinel_config(datasets, fail=FarColourError)
+        sentinel_attribution = s_cfg["attribution"]
+        use_sentinel_lock = True
+    elif sentinel is not None and sentinel is not False:
+        if isinstance(sentinel, SentinelMosaic):
+            sentinel_attribution = sentinel.attribution
+        elif isinstance(sentinel, tuple):
+            sentinel_attribution = sentinel_module.ATTRIBUTION
+        elif isinstance(sentinel, str):
+            if not sentinel:
+                raise FarColourError("sentinel attribution must be a non-empty string")
+            sentinel_attribution = sentinel
+        else:
+            raise FarColourError(f"unsupported sentinel argument: {sentinel!r}")
+        if (
+            isinstance(lock, dict)
+            and isinstance(lock.get("datasets"), dict)
+            and sentinel_module.DATASET in lock["datasets"]
+            and isinstance(datasets, dict)
+            and sentinel_module.DATASET in datasets
+        ):
+            sentinel_module.check_sentinel_config(datasets, fail=FarColourError)
+            use_sentinel_lock = True
 
     cell, box = colour["cell_m"], grid.box
     if (
@@ -395,7 +489,7 @@ def _checked(
                 f"recomputes the expected values (docs/SPEC.md §8)"
             )
 
-    entries = (REGIO, DATASET)
+    entries: tuple[str, ...] = (REGIO, DATASET)
     # `fit_problem` raises DownloadError only for a datasets config without the dataset's entry or
     # its one `edition` and for a surroundings config without settings for the area; `regio_config`
     # and `_far_config` above and `configured_area` have already refused each of those, so the
@@ -408,18 +502,40 @@ def _checked(
                 raise FarColourError(problem)
     except DownloadError as exc:  # not reached today: see above
         raise FarColourError(str(exc)) from exc
-    problem = shape_problem(lock)
+    if use_sentinel_lock:
+        try:
+            s_problem = sentinel_module.fit_problem(lock, datasets)
+            if s_problem:
+                raise FarColourError(s_problem)
+            sentinel_module.check_lock_entry(
+                lock["datasets"][sentinel_module.DATASET], fail=FarColourError
+            )
+        except SentinelError as exc:
+            raise FarColourError(str(exc)) from exc
+        entries = (REGIO, DATASET, sentinel_module.DATASET)
+    lock_for_shape = lock
+    if (
+        isinstance(lock, dict)
+        and isinstance(lock.get("datasets"), dict)
+        and sentinel_module.DATASET in lock["datasets"]
+    ):
+        lock_for_shape = {
+            **lock,
+            "datasets": {k: v for k, v in lock["datasets"].items() if k != sentinel_module.DATASET},
+        }
+    problem = shape_problem(lock_for_shape)
     if problem:
         raise FarColourError(problem)
     try:
         current = entries_sha256(lock, entries)
-    except LockError as exc:  # the fits found both entries: not reached
+    except LockError as exc:  # the fits found the entries: not reached
         raise FarColourError(str(exc)) from exc
     recorded = colour["computed_for"]["inputs_sha256"]
     if recorded != current:
+        joined = ", ".join(entries[:-1]) + f" and {entries[-1]}"
         raise FarColourError(
             f"area {area!r}: the expected values in {SURROUNDINGS_CONFIG_NAME}'s colour were "
-            f"computed from the {REGIO} and {DATASET} lock entries with SHA-256 {recorded}; "
+            f"computed from the {joined} lock entries with SHA-256 {recorded}; "
             f"config/datasets.lock.json's entries now have {current} (a new edition or an adopted "
             f"republished file). Adopting new inputs is a design change: design recomputes the "
             f"expected values (docs/SPEC.md §5, §8)"
@@ -436,6 +552,7 @@ def _checked(
         far=far,
         regio_tiles=sorted(lock["datasets"][REGIO]["tiles"]),
         far_tiles=list(far_entry["tiles"]),
+        sentinel_attribution=sentinel_attribution,
     )
 
 
@@ -667,6 +784,70 @@ def _samples(
     return cents
 
 
+def _coerce_sentinel_mosaic(
+    sentinel: SentinelInput, rows: int, columns: int
+) -> SentinelMosaic | None:
+    """Validate and normalize an explicit Sentinel-2 mosaic input, or None if loaded from disk."""
+    if sentinel is None or sentinel is False or sentinel is True:
+        return None
+    if isinstance(sentinel, SentinelMosaic):
+        mosaic = sentinel
+    elif isinstance(sentinel, tuple) and len(sentinel) == 2:
+        mosaic = SentinelMosaic(pixels=sentinel[0], valid=sentinel[1])
+    else:
+        raise FarColourError(f"unsupported sentinel mosaic: {sentinel!r}")
+    if (
+        not isinstance(mosaic.pixels, np.ndarray)
+        or mosaic.pixels.shape != (rows, columns, TILE_BANDS)
+        or mosaic.pixels.dtype != np.uint8
+    ):
+        raise FarColourError(
+            f"sentinel pixels must be uint8 array of shape ({rows}, {columns}, {TILE_BANDS})"
+        )
+    if (
+        not isinstance(mosaic.valid, np.ndarray)
+        or mosaic.valid.shape != (rows, columns)
+        or mosaic.valid.dtype != bool
+    ):
+        raise FarColourError(f"sentinel valid mask must be bool array of shape ({rows}, {columns})")
+    if not isinstance(mosaic.attribution, str) or not mosaic.attribution:
+        raise FarColourError("sentinel attribution must be a non-empty string")
+    return mosaic
+
+
+def fill_with_sentinel(
+    pixels: np.ndarray,
+    covered: np.ndarray,
+    cents: np.ndarray,
+    band_m: int,
+    sentinel_pixels: np.ndarray | None = None,
+    sentinel_valid: np.ndarray | None = None,
+    *,
+    say: Progress | None = None,
+) -> np.ndarray:
+    """Fill absent SWISSIMAGE cells with Sentinel-2 RGB, falling back to altitude bands on nodata/zero.
+
+    Returns the boolean mask of pixels coloured by real imagery (SWISSIMAGE or non-zero
+    Sentinel-2); pixels where the returned mask is False were filled by 100 m altitude bands.
+    """
+    has_colour = covered.copy()
+    if sentinel_pixels is not None and sentinel_valid is not None:
+        non_zero = np.any(sentinel_pixels != 0, axis=2)
+        take = (~covered) & sentinel_valid & non_zero
+        pixels[take] = sentinel_pixels[take]
+        has_colour |= take
+    remaining = int(np.count_nonzero(~has_colour))
+    if remaining:
+        if say is not None:
+            say(f"filling the {remaining} pixels without a photo by their altitude")
+        _fill(pixels, has_colour, cents, band_m)
+    elif not np.any(has_colour):
+        raise FarColourError(
+            "no pixel is covered by a SWISSIMAGE tile, so there is no colour to fill the others with"
+        )
+    return has_colour
+
+
 def _fill(pixels: np.ndarray, covered: np.ndarray, cents: np.ndarray, band_m: int) -> None:
     """Colour the pixels that are not covered, in place (module docstring).
 
@@ -721,10 +902,15 @@ def _decoder() -> str:
     return f"rasterio {rasterio.__version__}, GDAL {rasterio.__gdal_version__}"
 
 
-def _source(far: dict) -> dict:
+def _source(far: dict, sentinel_attribution: str | None = None) -> dict:
     """The description's `colour_source`: the datasets config's credit and pinned edition."""
+    attribution = (
+        f"{far['attribution']}; {sentinel_attribution}"
+        if sentinel_attribution
+        else far["attribution"]
+    )
     return {
-        "attribution": far["attribution"],
+        "attribution": attribution,
         "collection": far["collection"],
         "dataset": DATASET,
         "edition": far["edition"],
