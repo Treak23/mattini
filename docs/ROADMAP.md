@@ -6,7 +6,7 @@ Open items only. Shipped and answered items live in `docs/history/` and
 
 ## Open now
 
-**Release 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.8.0; `docs/releases/v0.8.0.md`), built from `main` `b5908b6`.** `FB-011` fixed and archived; owner RTX 4090 test feedback (`FB-012`: glacier trees from DSM/DTM epoch gap, frame lag, and removing placeholder 3D trees from the base map) filed in `docs/feedback/INBOX.md` for `0.9.0`.
+**Release 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.8.0; `docs/releases/v0.8.0.md`), built from `main` `b5908b6`.** `FB-011` fixed and archived; owner RTX 4090 test feedback (`FB-012`: glacier trees from DSM/DTM epoch gap, frame lag, and removing placeholder 3D trees from the base map) filed in `docs/feedback/INBOX.md` and decided as Option A (`SPEC §13 row 62`) for `0.9.0`.
 
 **Release 0.7.0 ("The Alpine Ring & Far Shadows") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.7.0; `docs/releases/v0.7.0.md`).** Owner RTX 4090 feedback `FB-011` addressed in `0.8.0` and archived.
 
@@ -16,7 +16,7 @@ DONE in two lanes (`docs/briefs/v0.6.0-plan.md`); the whole-range review's one P
 clone green (pytest 4309, GUT 78 scripts, 561 tests, 23'084 asserts; the manifest 328'184 bytes `a5a3ef65…`); the dry run (17 min)
 and the real run (12 min) green on GitHub. `mattini.pck` differs between builds (brain.md H15), so does each build's archives.
 
-**Next up:** M5 Stages 1 and 2 are complete in `0.8.0` (466-tile Zermatt municipality source map, mixed-resolution derived game with 25 valley 0.5 m tiles + 441 outer 2.0 m tiles, `1,972,453` trees, `2,554` buildings, `60 × 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far, `FB-011` distant shadow fix). Next releases: bridges as decks from swissTLM3D (about 3 batches); the move to Godot 4.8 when it is stable and GUT supports it (Terrain3D 1.1.0-stable, 2026-10-30, supports 4.5 to 4.8; GUT's latest 9.7.1 names no 4.8; Godot 4.8 beta 2, 2026-10-29); M6 weather and walking.
+**Next up:** `0.9.0`: `FB-012` Option A — remove generic placeholder 3D trees from the base map (`SPEC §13 row 62`), keeping the base map strictly true to real measured geodata and deferring 3D tree objects to specific game branches/forks. M5 Stages 1 and 2 are complete in `0.8.0` (466-tile Zermatt municipality source map, mixed-resolution derived game with 25 valley 0.5 m tiles + 441 outer 2.0 m tiles, `1,972,453` trees, `2,554` buildings, `60 × 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far, `FB-011` distant shadow fix). Subsequent releases: bridges as decks from swissTLM3D (about 3 batches); the move to Godot 4.8 when it is stable and GUT supports it (Terrain3D 1.1.0-stable, 2026-10-30, supports 4.5 to 4.8; GUT's latest 9.7.1 names no 4.8; Godot 4.8 beta 2, 2026-10-29); M6 weather and walking.
 
 **Release 0.5.0 — published by the owner 2026-10-31 (https://github.com/Treak23/mattini/releases/tag/v0.5.0; `docs/releases/v0.5.0.md`).**
 
@@ -26,7 +26,7 @@ and the real run (12 min) green on GitHub. `mattini.pck` differs between builds 
 40 % against 0.3.0's 94 % (68 °C against 87 °C), the log fills while running; "everything else is good"; the
 river "flows but side to side, we will need to give it a direction" (FB-008, for 0.4.0's triage).
 
-**Waiting on the owner:** (`0.8.0` published 2026-12-02; `0.9.0` design direction on `FB-012` trees/glaciers). A
+**Waiting on the owner:** (none for `0.9.0` — `FB-012` settled as Option A, `SPEC §13 row 62`). A
 second developer may join: how a person works beside the release sessions (the process assumes only agents commit to `main`)
 and the licence of mattini's own code are a `design` conversation when they do. The Windows build's first start stays deferred by
 the owner ("not a priority" until sharing). Done 2026-10-26: the repository is public, and ruleset 25920774 blocks deletion and
@@ -52,7 +52,7 @@ permanent in `docs/RELEASE.md` §C. The briefs' Findings carry both options of e
 pushed without a separate "push dist" (DESIGN.md step 6 publishes; it added 21 MB, `mattini.pck`, every
 other file 0.3.0's; RULINGS 2026-10-26); `mattini-0.1.0/` left `dist`'s tree (the last three kept).
 
-**Last shipped:** 0.8.0 (built locally 2026-12-02 in `build/release-0.8.0/` from `main` `b5908b6`, awaiting owner PC test; `docs/releases/v0.8.0.md`): M5 Stages 1 & 2 (`466`-tile Zermatt municipality source map and mixed-resolution derived game with `25` valley `0.5 m` tiles + `441` outer `2.0 m` tiles, dual-tier `Terrain3D` with `128 m` overlap collar, tiled `Texture2DArray` + `textureGrad` shaders, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far) and `FB-011` distant shadow stability fix. Published before it: 0.7.0, published 2026-12-02 (`docs/releases/v0.7.0.md`; built 2026-12-01 from `main` `0b08728`); 0.6.0, built 2026-11-05 from `main` `8d4fa3f` (published 2026-11-30); 0.5.0, 2026-10-30 (published 2026-10-31); 0.4.0, 2026-10-29, recorded but never delivered on its own; 0.3.1, 2026-10-26 (`dist` `5b51347`), kept as `mattini-0.3.1/`, the rollback; 0.3.0 and 0.2.0 as their folders on `dist`.
+**Last shipped:** 0.8.0 (built locally 2026-12-02 in `build/release-0.8.0/` from `main` `b5908b6`, published 2026-12-02; owner PC test filed as `FB-012`; `docs/releases/v0.8.0.md`): M5 Stages 1 & 2 (`466`-tile Zermatt municipality source map and mixed-resolution derived game with `25` valley `0.5 m` tiles + `441` outer `2.0 m` tiles, dual-tier `Terrain3D` with `128 m` overlap collar, tiled `Texture2DArray` + `textureGrad` shaders, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far) and `FB-011` distant shadow stability fix. Published before it: 0.7.0, published 2026-12-02 (`docs/releases/v0.7.0.md`; built 2026-12-01 from `main` `0b08728`); 0.6.0, built 2026-11-05 from `main` `8d4fa3f` (published 2026-11-30); 0.5.0, 2026-10-30 (published 2026-10-31); 0.4.0, 2026-10-29, recorded but never delivered on its own; 0.3.1, 2026-10-26 (`dist` `5b51347`), kept as `mattini-0.3.1/`, the rollback; 0.3.0 and 0.2.0 as their folders on `dist`.
 
 Arc M3 — Surfaces and trees: closed 2026-10-16, shipped 0.3.0; the close in full is `docs/history/ARCS.md` §M3. Arc M2 — Buildings: closed 2026-09-26, shipped 0.2.0; the close in full is
 `docs/history/ARCS.md` §M2. Arc M1 — Terrain: closed 2026-09-25, shipped 0.1.0 (ARCS §M1).
@@ -78,8 +78,9 @@ The project's direction (the owner, 2026-10-27; SPEC §13 row 50): this reposito
 accurate as the data allows; each game is a branch or fork that takes what it needs.
 
 1. (0.4.0 to 0.8.0, shipped/built: the river's direction, the moving sun, the softened photo shadows, the haze, GitHub Releases, the far mountains drawn, the 16 x 12 km alpine ring and 8K 30 km shadows, and M5 Stages 1 & 2 — the 466-tile Zermatt municipality with mixed-resolution terrain, trees, buildings, Sentinel-2 border/surroundings colour, 90 km camera far, and FB-011 distant shadow fix)
-2. Bridges as decks from swissTLM3D (about 3 batches)
-3. M6 Weather and walking
+2. 0.9.0: Remove generic placeholder 3D trees from the base map (`FB-012` Option A, `SPEC §13 row 62` — pure measured map data; 3D trees deferred to game branches/forks)
+3. Bridges as decks from swissTLM3D (about 3 batches)
+4. M6 Weather and walking
 - When Godot 4.8 is out of beta: the move to it (the owner, 2026-10-27), a release of its own once Terrain3D and
   GUT support it (SPEC §4's pins)
 

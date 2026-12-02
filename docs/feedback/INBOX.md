@@ -18,6 +18,7 @@ Expected: Either no placeholder 3D trees in the pure source-accurate base map (0
 Repro / where exactly: Free-fly camera over Gornergletscher looking up-glacier toward Monte Rosa / Grenzgletscher in 0.8.0. Time of day not stated.
 Screenshots: shots/FB-012-a.png (wide view up Gornergletscher in 0.8.0 showing dense generic conifers covering the snow/ice glacier surface and moraines).
 Possibly same as: —
+Disposition: Decided 2026-12-02 (Option A, SPEC §13 row 62) — for `0.9.0`, remove generic placeholder 3D trees from the base map repo so the map focuses strictly on real measured map data; 3D tree objects are deferred to specific game branches/forks if needed. Owner: "ok record Option A as a solution, we focus on real map data, trees can be added later if needed by the specific game."
 
 ### FB-004 · 2026-10-17 · design · Whole game / 0.3.0 owner test results (the M3 release's test list)
 Machine: linux (the owner's laptop, not the RTX 4090 PC: RTX 3060 Laptop GPU 6 GB plus AMD Vega iGPU, game on the NVIDIA GPU via prime-run, Vulkan 1.4.341, Forward+; EndeavourOS, KDE Plasma on Wayland, NVIDIA driver 610.57.04, 15 GB RAM, 1920x1080 at 300 Hz, windowed, on AC, performance profile)
