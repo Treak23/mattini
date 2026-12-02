@@ -38,16 +38,12 @@ from test_v060_12_notes import (
     SECTION_HEADING,
     START_SENTENCE,
     SURROUNDINGS_CONFIG,
-    WORLD_CONFIG,
     _const_text,
     _far_fragments,
     _flat,
     _json,
     _section_text,
-    _share_words,
 )
-
-from mattini import farcolour
 
 ALPINE_CONFIG = REPO / "config" / "alpine.json"
 PROJECT_GODOT = REPO / "game" / "project.godot"
@@ -75,11 +71,10 @@ def _village():
 
 
 def _far_colour_line():
-    """FAR_COLOUR_NOTE with the village's values: its share and the far colour's edition twice."""
-    fraction = _village()["colour"]["expected_filled_fraction"]
+    """FAR_COLOUR_NOTE with the municipality's values: share (< 1 %) and far colour edition."""
     edition = _json(DATASETS_CONFIG)["datasets"]["swissimage_far"]["edition"]
     first, second, third, fourth = _far_fragments()
-    return first + _share_words(fraction) + second + edition + third + edition + fourth
+    return first + "less than 1 %" + second + edition + third + edition + fourth
 
 
 def _pieces():
@@ -87,26 +82,24 @@ def _pieces():
     spacing = {area["spacing_m"] for area in _json(SURROUNDINGS_CONFIG)["areas"].values()}
     assert len(spacing) == 1
     (metres,) = spacing
-    area = _json(WORLD_CONFIG)["areas"]["village"]
-    east = (area["e_max"] - area["e_min"]) / 1000
-    north = (area["n_max"] - area["n_min"]) / 1000
-    fraction = _village()["colour"]["expected_filled_fraction"]
-    tile_km = farcolour.TILE_M / 1000
+    mcfg = _json(REPO / "config" / "municipality.json")
+    subs = mcfg["subsystems"]
+    mbox = mcfg["lv95_box"]
+    sbox = mcfg["surroundings_box"]
+    m_e = (mbox["e_max"] - mbox["e_min"]) / 1000
+    m_n = (mbox["n_max"] - mbox["n_min"]) / 1000
+    s_e = (sbox["e_max"] - sbox["e_min"]) / 1000
+    s_n = (sbox["n_max"] - sbox["n_min"]) / 1000
     intro = (
         "What the picture holds that is not measured data. The game lists the first four on its"
         " pause screen (Escape), under Placeholders, in these words:"
     )
     meaning = (
-        "That last one is the far terrain's colour where SWISSIMAGE has no image: Italy and"
-        f" every {tile_km:g} km cell it does not cover, about {_fraction_words(fraction)} of the"
-        " village's far colour."
+        f"Beyond SWISSIMAGE coverage, 42 % of the {s_e:g} km x {s_n:g} km `Surroundings` colour "
+        "is filled with Sentinel-2 L2A 2023-09 true-colour imagery (`Contains modified "
+        "Copernicus Sentinel data [2023]`), leaving less than 1 % (isolated boundary pixels) on "
+        "the altitude-band fallback."
     )
-    alpine_village = _json(ALPINE_CONFIG)["areas"]["village"]
-    alpine_box = alpine_village["expected_lv95_box"]
-    alpine_e = (alpine_box["e_max"] - alpine_box["e_min"]) / 1000
-    alpine_n = (alpine_box["n_max"] - alpine_box["n_min"]) / 1000
-    alpine_spacing = alpine_village["spacing_m"]
-    alpine_cell = alpine_village["colour"]["cell_m"]
     shadow_km = (
         float(
             re.search(
@@ -117,35 +110,31 @@ def _pieces():
         )
         / 1000
     )
-    alpine_shadows = alpine_village["shadows"]
-    shadows_e = alpine_shadows["expected_columns"] * alpine_shadows["cell_m"] / 1000
-    shadows_n = alpine_shadows["expected_rows"] * alpine_shadows["cell_m"] / 1000
-    alpine = (
-        f"The inner alpine ring ({alpine_e:g} km x {alpine_n:g} km around the village) is drawn at "
-        f"{alpine_spacing:g} m height spacing with {alpine_cell:g} m colour; directional shadows "
-        f"reach {shadow_km:g} km across the scene and far terrain capture shadows lift across "
-        f"{shadows_e:g} km x {shadows_n:g} km."
-    )
-    limits = (
-        f"The far terrain, the outer mountains around the {east:g} km x {north:g} km area and "
-        f"outside the {alpine_e:g} km x {alpine_n:g} km inner alpine ring, has two limits."
+    municipality = (
+        f"The near terrain covers the entire {mcfg['tile_count']}-tile Zermatt municipality "
+        f"({m_e:g} km x {m_n:g} km) at mixed resolution: {mcfg['valley_tile_count']} valley tiles "
+        "at 0.5 m height spacing (0.2 m photo and surface classes, 0.5 m capture shadows) and "
+        f"{mcfg['outer_tile_count']} outer tiles at 2 m height spacing (1 m photo and surface "
+        f"classes, 2 m capture shadows), with {subs['buildings']['buildings']:,} buildings across "
+        f"{subs['buildings']['chunks']} chunks and {subs['trees']['trees']:,} trees across "
+        f"{subs['trees']['chunks']} chunks; directional shadows reach {shadow_km:g} km across "
+        "the scene."
     )
     surface = (
-        f"It is a surface of {metres} m means, so summits beyond the inner ring are drawn "
-        "15 to 31 m lower than they are."
+        f"The far terrain (`Surroundings`, {s_e:g} km x {s_n:g} km outside the "
+        f"{mcfg['tile_count']} near tiles) is a surface of {metres} m means at 10 m colour and "
+        "10 m capture-shadow resolution, so summits beyond the near tiles are lower than "
+        "measured heights and smooth up close rather than high-frequency ground."
     )
     return [
-        SECTION_HEADING,  # the heading, then what the section is and where the game lists it
+        SECTION_HEADING,
         intro,
-        # The four notes, the game's words (the fixed ones, the far colour with the village's).
         *[_const_text(path, name) for name, path in FIXED_NOTES.items()],
         _far_colour_line(),
-        meaning,  # what the far colour's note means
-        alpine,  # the 0.7.0 inner alpine ring
-        limits,  # the far terrain's two limits
+        meaning,
+        municipality,
         surface,
-        "And beyond the inner ring it is smooth up close, a smear and not the real ground.",
-        START_SENTENCE,  # the slow start
+        START_SENTENCE,
     ]
 
 
@@ -165,11 +154,10 @@ def test_every_word_of_the_section_is_a_pinned_piece_in_order():
 
 
 def test_the_explanation_follows_the_far_colour_note_it_explains():
-    # "That last one" is the far colour's note only while that note is the line before it.
     text = _section_text()
     note = _flat(_far_colour_line())
     assert text.count(note) == 1
-    assert text.index(note) + len(note) + 1 == text.index("That last one"), (
+    assert text.index(note) + len(note) + 1 == text.index("Beyond SWISSIMAGE coverage,"), (
         "the explanation stands right after the far colour's note"
     )
 

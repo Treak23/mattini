@@ -165,13 +165,21 @@ static func _create_tier(
 	material.set_shader_param("height_offset_m", grid.height_offset_m)
 	material.set_shader_param("grid_rect", _grid_rect(grid))
 	if photo != null:
-		material.set_shader_param("photo", photo.texture)
-		material.set_shader_param("photo_rect", photo.rect())
+		if photo.is_tiled:
+			_apply_shader_params(material, photo.shader_params())
+		else:
+			material.set_shader_param("photo", photo.texture)
+			material.set_shader_param("photo_rect", photo.rect())
 		_set_capture_shadow(material, shadows)
 		if surfaces != null:
 			_set_surfaces(material, surfaces)
 	_import(terrain, grid, region_vertices, mask_grid)
 	return terrain
+
+
+static func _apply_shader_params(material: Terrain3DMaterial, params: Dictionary) -> void:
+	for param_name: String in params:
+		material.set_shader_param(param_name, params[param_name])
 
 
 ## Local (x_min, z_min, width_m, depth_m) rectangle of [param grid]'s valid vertices.
@@ -188,6 +196,9 @@ static func _grid_rect(grid: TerrainGrid) -> Vector4:
 ## 1 × 1 L8 texel of 0 (no lift; every sampler the shader declares is set) and the rectangle
 ## (0, 0, 1, 1).
 static func _set_capture_shadow(material: Terrain3DMaterial, shadows: CaptureShadowGrid) -> void:
+	if shadows != null and shadows.is_tiled:
+		_apply_shader_params(material, shadows.shader_params())
+		return
 	if shadows != null:
 		material.set_shader_param("capture_shadow", shadows.texture)
 		material.set_shader_param("capture_shadow_rect", shadows.rect())
@@ -202,10 +213,13 @@ static func _set_capture_shadow(material: Terrain3DMaterial, shadows: CaptureSha
 ## Every sampler the shader declares is set: an unset one draws Godot's default texture,
 ## silently.
 static func _set_surfaces(material: Terrain3DMaterial, surfaces: SurfaceGrid) -> void:
-	material.set_shader_param("surfaces", surfaces.texture)
-	material.set_shader_param("surfaces_rect", surfaces.rect())
-	var flow: ImageTexture = surfaces.flow_texture
-	material.set_shader_param("water_flow", flow if flow != null else _no_flow())
+	if surfaces.is_tiled:
+		_apply_shader_params(material, surfaces.shader_params())
+	else:
+		material.set_shader_param("surfaces", surfaces.texture)
+		material.set_shader_param("surfaces_rect", surfaces.rect())
+		var flow: ImageTexture = surfaces.flow_texture
+		material.set_shader_param("water_flow", flow if flow != null else _no_flow())
 	for uniform: String in SURFACE_TEXTURES:
 		material.set_shader_param(uniform, load(TEXTURES_DIR.path_join(SURFACE_TEXTURES[uniform])))
 	for uniform: String in WATER_NORMALS:

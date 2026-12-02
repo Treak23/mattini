@@ -66,14 +66,23 @@ from mattini import (
     alpine,
     boundaries,
     buildings,
+    derive,
     download,
     farcolour,
     lock,
+    municipality_manifest,
     photo,
     roofs,
     sentinel,
     shadows,
     sky,
+    source_buildings,
+    source_photo,
+    source_roofs,
+    source_shadows,
+    source_surfaces,
+    source_terrain,
+    source_trees,
     surfaces,
     surroundings,
     terrain,
@@ -110,6 +119,15 @@ STEPS = {
     "alpine": "build the 10 m alpine ring heights, 2 m colour and 10 m far capture shadows",
     "shadows": "build the capture shadows mask from the surface model",
 }
+SOURCE_STEPS = (
+    "buildings",
+    "photo",
+    "roofs",
+    "shadows",
+    "surfaces",
+    "terrain",
+    "trees",
+)
 DATASETS_HELP = (
     "terrain: swissALTI3D; buildings: swissBUILDINGS3D 3.0, its map sheets; photo: "
     "SWISSIMAGE 10 cm; surface: the swissSURFACE3D raster; regio: swissALTIRegio, its 10 km "
@@ -171,11 +189,65 @@ def main(argv: list[str] | None = None) -> int:
     manifest.add_argument(
         "--out", default=DEFAULT_OUT, help="output directory (default: game/assets/generated)"
     )
+    manifest.add_argument(
+        "--target",
+        choices=("area", "municipality"),
+        default=None,
+        help="Manifest target mode (auto-detected from output folder when omitted)",
+    )
+    src = commands.add_parser("source", help="build per-tile reusable source cache assets")
+    src.add_argument("step", choices=SOURCE_STEPS, help="source step to build")
+    src.add_argument(
+        "--raw", default=download.DEFAULT_OUT, help="download root (default: data/raw)"
+    )
+    src.add_argument(
+        "--out",
+        default=derive.DEFAULT_SOURCE_ROOT,
+        help="source cache root (default: data/source)",
+    )
+    src.add_argument(
+        "--lock",
+        default=None,
+        help="lock JSON path (default: config/municipality.lock.json when present)",
+    )
+    src.add_argument("--area", default=None, help="optional area name from config/world.json")
+    src.add_argument("--tiles", nargs="*", default=None, help="optional list of 1 km tile IDs")
+    src.add_argument("--workers", type=int, default=None, help="worker process count")
+    drv = commands.add_parser(
+        "derive", help="derive single-area or mixed-resolution municipality game assets"
+    )
+    drv.add_argument(
+        "--target",
+        choices=("area", "municipality"),
+        default="municipality",
+        help="Derivation target ('area' or 'municipality', default: municipality)",
+    )
+    drv.add_argument("--area", default=None, help="area name from config/world.json")
+    drv.add_argument(
+        "--source-root",
+        default=derive.DEFAULT_SOURCE_ROOT,
+        help="per-tile source cache root (default: data/source)",
+    )
+    drv.add_argument(
+        "--raw", default=download.DEFAULT_OUT, help="download root (default: data/raw)"
+    )
+    drv.add_argument(
+        "--out", default=DEFAULT_OUT, help="output directory (default: game/assets/generated)"
+    )
+    drv.add_argument(
+        "--lock",
+        default=None,
+        help="lock JSON path (default: config/municipality.lock.json for municipality)",
+    )
+    drv.add_argument("--workers", type=int, default=None, help="worker process count")
     args = parser.parse_args(argv)
 
     try:
         if args.command == "manifest":
-            print(write_manifest(args.out))
+            if args.target is not None:
+                print(write_manifest(args.out, target=args.target))
+            else:
+                print(write_manifest(args.out))
         elif args.command == "lock":
             print(_lock(args.dataset))
         elif args.command == "download":
@@ -188,6 +260,30 @@ def main(argv: list[str] | None = None) -> int:
             print(_build_step(args.command, Path(args.raw), Path(args.out)))
         elif args.command == "sky":
             print(_build_sky(Path(args.out)))
+        elif args.command == "source":
+            print(
+                _build_source(
+                    args.step,
+                    Path(args.raw),
+                    Path(args.out),
+                    lock_path=Path(args.lock) if args.lock else None,
+                    area=args.area,
+                    tiles=args.tiles,
+                    workers=args.workers,
+                )
+            )
+        elif args.command == "derive":
+            print(
+                _build_derive(
+                    args.target,
+                    args.area,
+                    Path(args.source_root),
+                    Path(args.raw),
+                    Path(args.out),
+                    lock_path=Path(args.lock) if args.lock else None,
+                    workers=args.workers,
+                )
+            )
     except KeyboardInterrupt:
         command = f"python -m mattini {args.command}"
         if args.command in ("lock", "download"):
@@ -220,6 +316,13 @@ def main(argv: list[str] | None = None) -> int:
         alpine.AlpineError,
         shadows.ShadowsError,
         sky.SkyError,
+        source_terrain.SourceTerrainError,
+        source_photo.SourcePhotoError,
+        source_roofs.SourceRoofsError,
+        source_surfaces.SourceSurfacesError,
+        source_trees.SourceTreesError,
+        derive.DeriveError,
+        municipality_manifest.MunicipalityManifestError,
         OSError,
     ) as exc:
         print(f"mattini: error: {exc}", file=sys.stderr)
@@ -519,6 +622,155 @@ def _build_sky(out_dir: Path) -> Path:
 
     sky.build_sky(load_world(), sky.load_sky_config(), out_dir, progress=progress)
     return write_manifest(out_dir)
+
+
+def _default_source_lock_path() -> Path:
+    candidate = municipality_manifest.MUNICIPALITY_LOCK_PATH
+    return candidate if candidate.exists() else lock.LOCK_PATH
+
+
+def _build_source(
+    step: str,
+    raw_root: Path,
+    source_root: Path,
+    *,
+    lock_path: Path | None = None,
+    area: str | None = None,
+    tiles: list[str] | None = None,
+    workers: int | None = None,
+) -> Path:
+    """Build reusable per-tile source cache assets for one step."""
+
+    def progress(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    resolved_lock = lock_path or _default_source_lock_path()
+    world, datasets, pinned = load_world(), load_datasets(), lock.load_lock(resolved_lock)
+    if step == "terrain":
+        source_terrain.build_source_terrain(
+            world,
+            datasets,
+            pinned,
+            raw_root,
+            source_root,
+            tiles=tiles,
+            area=area,
+            workers=workers,
+            progress=progress,
+        )
+    elif step == "buildings":
+        selected = (
+            tiles
+            if tiles is not None
+            else sorted(pinned["datasets"][download.DATASET]["tiles"].keys())
+        )
+        source_buildings.build_source_buildings(
+            world,
+            datasets,
+            pinned,
+            selected,
+            raw_root,
+            source_root,
+            workers=workers,
+            progress=progress,
+        )
+    elif step == "photo":
+        source_photo.build_source_photo(
+            world,
+            datasets,
+            pinned,
+            raw_root,
+            source_root,
+            tiles=tiles,
+            workers=workers,
+            progress=progress,
+        )
+    elif step == "roofs":
+        source_roofs.build_source_roofs(
+            world,
+            datasets,
+            pinned,
+            raw_root,
+            source_root,
+            tiles=tiles,
+            workers=workers,
+            progress=progress,
+        )
+    elif step == "surfaces":
+        source_surfaces.build_source_surfaces(
+            world,
+            datasets,
+            pinned,
+            raw_root,
+            source_root,
+            tiles=tiles,
+            area=area,
+            workers=workers,
+            progress=progress,
+        )
+    elif step == "trees":
+        source_trees.build_source_trees(
+            world,
+            datasets,
+            pinned,
+            raw_root,
+            source_root,
+            tiles=tiles,
+            workers=workers,
+            progress=progress,
+        )
+    else:
+        source_shadows.build_source_shadows(
+            datasets,
+            pinned,
+            raw_root,
+            source_root,
+            shadows_config=shadows.load_shadows_config(),
+            world=world,
+            tiles=tiles,
+            workers=workers,
+            progress=progress,
+        )
+    return source_root
+
+
+def _build_derive(
+    target: str,
+    area: str | None,
+    source_root: Path,
+    raw_root: Path,
+    out_dir: Path,
+    *,
+    lock_path: Path | None = None,
+    workers: int | None = None,
+) -> Path:
+    """Derive area or municipality assets from `source_root` into `out_dir`."""
+
+    def progress(message: str) -> None:
+        print(message, file=sys.stderr, flush=True)
+
+    resolved_lock = lock_path or (
+        municipality_manifest.MUNICIPALITY_LOCK_PATH if target == "municipality" else lock.LOCK_PATH
+    )
+    world, datasets, pinned = load_world(), load_datasets(), lock.load_lock(resolved_lock)
+    if target == "area":
+        if not area:
+            raise derive.DeriveError("--area is required when --target area")
+        derive.derive_area(
+            world, datasets, pinned, source_root, out_dir, area=area, progress=progress
+        )
+        return out_dir
+    derive.derive_municipality(
+        world,
+        datasets,
+        pinned,
+        source_root,
+        raw_root,
+        out_dir,
+        workers=workers,
+        progress=progress,
+    )
+    return out_dir / derive.DERIVED_SUMMARY_FILE
 
 
 if __name__ == "__main__":

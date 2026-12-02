@@ -105,6 +105,8 @@ PIPELINE_ORDER = [
     "shadows",
     "sky",
     "manifest",
+    "source",
+    "derive",
 ]
 STEPS = ["surroundings", "farcolour"]
 DOWNLOAD = re.compile(r"python -m mattini download (?:regio|farphoto)\b")

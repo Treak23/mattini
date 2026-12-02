@@ -37,8 +37,8 @@ folder with their names unchanged.
 4. Send the log and a screenshot to the `feedback` session.
 
 The rollback is the previous version's Release: download its archive and unpack it into a
-folder of its own. For 0.7.0 it is Release v0.6.0
-(https://github.com/Treak23/mattini/releases/tag/v0.6.0). A later release's session rewrites
+folder of its own. For 0.8.0 it is Release v0.7.0
+(https://github.com/Treak23/mattini/releases/tag/v0.7.0). A later release's session rewrites
 this line.
 
 ## Checksums
@@ -92,12 +92,12 @@ Trees: one generic conifer shape, placed and sized from swissSURFACE3D; the data
 
 Streams: drawn 2 m wide, an assumed width: swissTLM3D gives none.
 
-Far colour: about 32 % of its pixels are a placeholder, not SWISSIMAGE data: where swisstopo has no 2023 image they are filled with the mean colour of the 2023 pixels at the same 100 m of altitude.
+Far colour: less than 1 % of its pixels are a placeholder, not SWISSIMAGE data: where swisstopo has no 2023 image they are filled with the mean colour of the 2023 pixels at the same 100 m of altitude.
 
-That last one is the far terrain's colour where SWISSIMAGE has no image: Italy and every 1 km cell it does not cover, about a third of the village's far colour.
+Beyond SWISSIMAGE coverage, 42 % of the 60 km x 50 km `Surroundings` colour is filled with Sentinel-2 L2A 2023-09 true-colour imagery (`Contains modified Copernicus Sentinel data [2023]`), leaving less than 1 % (isolated boundary pixels) on the altitude-band fallback.
 
-The inner alpine ring (16 km x 12 km around the village) is drawn at 10 m height spacing with 2 m colour; directional shadows reach 30 km across the scene and far terrain capture shadows lift across 42 km x 43 km.
+The near terrain covers the entire 466-tile Zermatt municipality (31 km x 21 km) at mixed resolution: 25 valley tiles at 0.5 m height spacing (0.2 m photo and surface classes, 0.5 m capture shadows) and 441 outer tiles at 2 m height spacing (1 m photo and surface classes, 2 m capture shadows), with 2,554 buildings across 84 chunks and 1,972,453 trees across 368 chunks; directional shadows reach 30 km across the scene.
 
-The far terrain, the outer mountains around the 2 km x 3 km area and outside the 16 km x 12 km inner alpine ring, has two limits. It is a surface of 50 m means, so summits beyond the inner ring are drawn 15 to 31 m lower than they are. And beyond the inner ring it is smooth up close, a smear and not the real ground.
+The far terrain (`Surroundings`, 60 km x 50 km outside the 466 near tiles) is a surface of 50 m means at 10 m colour and 10 m capture-shadow resolution, so summits beyond the near tiles are lower than measured heights and smooth up close rather than high-frequency ground.
 
-At the start the window may stay blank for several seconds while the terrain, the alpine ring and the far terrain are built.
+At the start the window may stay blank for several seconds while the tiled terrain tiers, buildings, trees and far terrain are built.

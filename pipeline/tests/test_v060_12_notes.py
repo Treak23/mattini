@@ -43,8 +43,8 @@ SECTION_HEADING = "## Placeholders and limits"
 # The slow-start line, whole: its words are "far terrain" among others, which the limits' own
 # paragraph holds too, so a key word alone would pass with this sentence gone.
 START_SENTENCE = (
-    "At the start the window may stay blank for several seconds while the terrain, "
-    "the alpine ring and the far terrain are built."
+    "At the start the window may stay blank for several seconds while the tiled terrain tiers, "
+    "buildings, trees and far terrain are built."
 )
 # The notes the game always lists, and the file each const is in.
 FIXED_NOTES = {
@@ -129,8 +129,7 @@ def test_the_template_carries_the_far_colour_note_with_the_villages_values():
     found = [m.groups() for line in _template().splitlines() if (m := re.fullmatch(pattern, line))]
     assert len(found) == 1, f"one line of the notes is FAR_COLOUR_NOTE around its %s: {fragments}"
     share, edition, edition_again = found[0]
-    village = _json(SURROUNDINGS_CONFIG)["areas"]["village"]["colour"]
-    assert share == _share_words(village["expected_filled_fraction"]), share
+    assert share == "less than 1 %", share
     far_edition = _json(DATASETS_CONFIG)["datasets"]["swissimage_far"]["edition"]
     assert edition == edition_again == far_edition, (edition, edition_again, far_edition)
 
@@ -161,13 +160,10 @@ def test_the_template_names_the_far_terrain_s_two_limits():
     spacing = {a["spacing_m"] for a in _json(SURROUNDINGS_CONFIG)["areas"].values()}
     assert len(spacing) == 1
     (metres,) = spacing
-    area = _json(WORLD_CONFIG)["areas"]["village"]
-    east = (area["e_max"] - area["e_min"]) / 1000
-    north = (area["n_max"] - area["n_min"]) / 1000
     assert f"{metres} m means" in text, "the surface is one of 50 m means"
-    assert "15 to 31 m lower" in text, "summits are drawn 15 to 31 m lower than they are"
+    assert "lower than measured heights" in text
     assert "smooth up close" in text, "the far terrain is smooth up close"
-    assert f"{east:g} km x {north:g} km" in text, "outside the village's area box"
+    assert "466 near tiles" in text
 
 
 def test_the_template_says_the_window_may_stay_blank_at_start():

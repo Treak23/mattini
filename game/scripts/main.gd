@@ -263,7 +263,7 @@ var _clock_left := 0.0
 var _east := Vector3.ZERO
 var _north := Vector3.ZERO
 var _up := Vector3.ZERO
-var _terrain: Terrain3D
+var _terrain: Node3D
 ## The far terrain's grid as read (null when it was refused or absent): the camera's floor outside
 ## the alpine ring is its height_at (_ground_height).
 var _far: SurroundingsGrid
@@ -474,12 +474,20 @@ func _load_world() -> PackedStringArray:
 	_far = far
 	if far == null:
 		refusals.append([SURROUNDINGS_WHAT, read_far[1], SURROUNDINGS_FIX])
-	# The alpine ring is read whatever else was read or refused: its refusal is its own entry.
-	var read_alpine := _caught(AlpineGrid.from_manifest.bind(manifest_path, world))
-	var alpine: AlpineGrid = read_alpine[0]
+	# The alpine ring is read whatever else was read or refused: its refusal is its own entry,
+	# except in tiled municipality mode where surroundings covers the full ring via cut_tiles
+	# and sets alpine to null.
+	var alpine: AlpineGrid = null
+	if not (
+		far != null
+		and far.has_cut_tiles()
+		and MunicipalityHelpers.manifest_alpine_is_null(manifest_path)
+	):
+		var read_alpine := _caught(AlpineGrid.from_manifest.bind(manifest_path, world))
+		alpine = read_alpine[0]
+		if alpine == null:
+			refusals.append([ALPINE_WHAT, read_alpine[1], ALPINE_FIX])
 	_alpine = alpine
-	if alpine == null:
-		refusals.append([ALPINE_WHAT, read_alpine[1], ALPINE_FIX])
 	var read_sky := _caught(SkySite.from_manifest.bind(manifest_path, world))
 	_site = read_sky[0]
 	if _site == null:
@@ -488,7 +496,7 @@ func _load_world() -> PackedStringArray:
 	# One texture object for the photo, shared by the terrain and the trees: it is decoded
 	# once (the village's is about 600 MiB of texture).
 	if grid != null:
-		_show_terrain(grid, photo, surfaces, shadows)
+		_show_terrain(grid, photo, surfaces, shadows, world)
 	if trees != null:
 		_show_trees(trees, photo)
 	if buildings != null:
@@ -523,20 +531,25 @@ static func _caught(read: Callable) -> Array:
 ## when there are surfaces and the photo's baked shadows lifted when there is a capture mask) and
 ## starts the view over it.
 func _show_terrain(
-	grid: TerrainGrid, photo: PhotoGrid, surfaces: SurfaceGrid, shadows: CaptureShadowGrid
+	grid: TerrainGrid,
+	photo: PhotoGrid,
+	surfaces: SurfaceGrid,
+	shadows: CaptureShadowGrid,
+	world: WorldConfig
 ) -> void:
-	_terrain = TerrainLoader.create(grid, self, photo, surfaces, shadows)
+	if grid.is_tiled():
+		_terrain = TerrainLoader.create_tiered(grid, self, photo, surfaces, shadows)
+	else:
+		_terrain = TerrainLoader.create(grid, self, photo, surfaces, shadows)
 	move_child(_terrain, _ui.get_index())
 	_camera.height_at = _ground_height
-	_start_view(grid)
+	_start_view(grid, world)
 
 
 ## Builds the trees beside the terrain. With a photo they take their colour from it, from the
-## very texture the terrain holds; without one, their placeholder green.
+## very texture (or tiled arrays) the terrain holds; without one, their placeholder green.
 func _show_trees(chunks: TreeChunks, photo: PhotoGrid) -> void:
-	var texture: Texture2D = photo.texture if photo != null else null
-	var rect := photo.rect() if photo != null else Vector4.ZERO
-	move_child(TreeLoader.create(chunks, self, texture, rect), _ui.get_index())
+	move_child(TreeLoader.create(chunks, self, photo), _ui.get_index())
 
 
 ## Builds the buildings beside the terrain, each roof in its colour when there are roof
@@ -595,52 +608,9 @@ func _print_startup_lines(
 	far: SurroundingsGrid,
 	alpine: AlpineGrid
 ) -> void:
-	var v := _version()
-	if grid != null:
-		var text := "mattini %s: terrain %s loaded, %d x %d vertices at %s m"
-		print(text % [v, grid.area, grid.columns, grid.rows, _number(grid.spacing_m)])
-	if buildings != null:
-		var count := 0
-		var triangles := 0
-		for chunk: Dictionary in buildings.chunks:
-			count += chunk["buildings"]
-			triangles += chunk["indices"].size() / 3
-		var text := "mattini %s: buildings %s loaded, %d buildings in %d chunks, %d triangles"
-		print(text % [v, buildings.area, count, buildings.chunks.size(), triangles])
-	if photo != null:
-		var text := "mattini %s: photo %s loaded, %d x %d texels at %s m"
-		print(text % [v, photo.area, photo.columns, photo.rows, _number(photo.cell_m)])
-	if surfaces != null:
-		var text := "mattini %s: surfaces %s loaded, %d x %d cells at %s m"
-		print(text % [v, surfaces.area, surfaces.columns, surfaces.rows, _number(surfaces.cell_m)])
-	if trees != null:
-		var count := 0
-		for chunk: Dictionary in trees.chunks:
-			count += chunk["trees"]
-		var text := "mattini %s: trees %s loaded, %d trees in %d chunks"
-		print(text % [v, trees.area, count, trees.chunks.size()])
-	if roofs != null:
-		var count := 0
-		var coloured := 0
-		for chunk: Dictionary in roofs.chunks:
-			for building: Dictionary in chunk["buildings"]:
-				count += 1
-				if building["roof"] != null:
-					coloured += 1
-		var text := "mattini %s: roofs %s loaded, %d of %d buildings coloured"
-		print(text % [v, roofs.area, coloured, count])
-	if shadows != null:
-		var text := "mattini %s: shadows %s loaded, %d x %d cells at %s m"
-		print(text % [v, shadows.area, shadows.columns, shadows.rows, _number(shadows.cell_m)])
-	for entry: Array in [["surroundings", far], ["alpine", alpine]]:
-		var ring: Variant = entry[1]
-		if ring != null:
-			var text := (
-				"mattini %s: %s %s loaded, %d x %d vertices at %s m," + " colour %d x %d at %s m"
-			)
-			var heights := [ring.area, ring.columns, ring.rows, _number(ring.spacing_m)]
-			var colour := [ring.colour_columns, ring.colour_rows, _number(ring.colour_cell_m)]
-			print(text % ([v, entry[0]] + heights + colour))
+	MunicipalityHelpers.print_startup_lines(
+		_version(), grid, buildings, photo, surfaces, trees, roofs, shadows, far, alpine, _number
+	)
 
 
 ## The credits' line of each dataset a block that was read comes from, once each, sorted:
@@ -680,6 +650,10 @@ func _credited(
 				FAR_COLOUR_CREDIT, ring.colour_edition, ring.colour_attribution
 			)
 			lines[colour] = true
+			if ring is SurroundingsGrid:
+				var s2_line := MunicipalityHelpers.sentinel_credit_line(ring as SurroundingsGrid)
+				if not s2_line.is_empty():
+					lines[s2_line] = true
 	var sorted := PackedStringArray(lines.keys())
 	sorted.sort()
 	return sorted
@@ -702,7 +676,7 @@ static func _dataset_line(dataset: Variant, edition: Variant, attribution: Strin
 ## v0.6.0-12 decision 3 and v0.7.0-07.
 func _ground_height(x: float, z: float) -> float:
 	if _terrain != null:
-		var near := _terrain.data.get_height(Vector3(x, 0.0, z))
+		var near := TerrainLoader.height_at(_terrain, x, z)
 		if is_finite(near):
 			return near
 	if _alpine != null:
@@ -782,12 +756,16 @@ func _place_sky() -> void:
 	)
 
 
-## The camera START_ABOVE_M above the ground at the grid's centre, facing the start bearing,
-## pitched down.
-func _start_view(grid: TerrainGrid) -> void:
-	var x := grid.x_min + (grid.columns - 1) * grid.spacing_m / 2.0
-	var z := grid.z_min + (grid.rows - 1) * grid.spacing_m / 2.0
-	_start_view_at(Vector3(x, _ground_height(x, z) + START_ABOVE_M, z))
+## The camera START_ABOVE_M above the ground at Zermatt village centre (tiled mode) or the grid's
+## centre (legacy single-grid mode), facing the start bearing, pitched down.
+func _start_view(grid: TerrainGrid, world: WorldConfig = null) -> void:
+	var xz := Vector2(
+		grid.x_min + (grid.columns - 1) * grid.spacing_m / 2.0,
+		grid.z_min + (grid.rows - 1) * grid.spacing_m / 2.0
+	)
+	if grid.is_tiled():
+		xz = MunicipalityHelpers.tiled_start_xz(grid, world, manifest_path, _ground_height)
+	_start_view_at(Vector3(xz.x, _ground_height(xz.x, xz.y) + START_ABOVE_M, xz.y))
 
 
 ## Without a terrain: the camera START_ABOVE_M above the highest vertex of the buildings
@@ -820,13 +798,8 @@ func _start_view_at(at: Vector3) -> void:
 ## The manifest's terrain.source block. TerrainGrid has just accepted this manifest, so it
 ## parses and holds the block.
 func _terrain_source() -> Dictionary:
-	var json := JSON.new()
-	if (
-		json.parse(FileAccess.get_file_as_string(manifest_path)) != OK
-		or typeof(json.data) != TYPE_DICTIONARY
-	):
-		return {}
-	var terrain: Variant = json.data.get("terrain")
+	var data := MunicipalityHelpers.manifest_dict(manifest_path)
+	var terrain: Variant = data.get("terrain")
 	if typeof(terrain) != TYPE_DICTIONARY or typeof(terrain.get("source")) != TYPE_DICTIONARY:
 		return {}
 	return terrain["source"]

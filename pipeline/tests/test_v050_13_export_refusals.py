@@ -46,7 +46,7 @@ pytestmark = pytest.mark.skipif(
 
 DONE = "== export: done in"
 UNFINISHED = "export: build/ is unfinished, do not ship it"
-LIMIT = 104857600  # 100 MiB, GitHub's file limit (docs/RELEASE.md §C)
+LIMIT = 1610612736  # 1.5 GiB, M5/0.8.0 per-pack export limit (raised from 100 MiB)
 PHOTO = "res://assets/generated/photo"
 # pack.gd's pack of the folder _noisy_folder writes, measured on Godot 4.6.3 (pin author,
 # 2026-10-30): 332 bytes.
@@ -202,7 +202,7 @@ def _after_step_4(tmp_path, root, case):
         return done, "export: the packs do not hold every generated file exactly once, as it is:"
     if case == "5-a-file-over-the-limit":
         _sparse(root / "build" / "stray" / "big.bin", LIMIT + 1)
-        return _run(tmp_path, root), "export: over 100 MiB (104857600 bytes)"
+        return _run(tmp_path, root), "export: over 1.5 GiB (1610612736 bytes)"
     lines = fake_tools.STARTUP_LINES[:-1]  # the last line, the far terrain's, is not printed
     done = _run(tmp_path, root, lines=lines)
     return done, "export: the Linux build did not print its startup line:"
@@ -351,7 +351,7 @@ def test_files_over_100_mib_fail_step_5_naming_each_and_only_those(tmp_path):
     for name, size in sizes.items():
         assert _listed(size, name) in lines, name
     assert (
-        "export: over 100 MiB (104857600 bytes), which GitHub refuses (docs/RELEASE.md §C): "
+        "export: over 1.5 GiB (1610612736 bytes), pack size limit exceeded: "
         "build/stray/over-by-one.bin build/stray/twice.bin"
     ) in lines, done.stdout[-3000:]
     assert "== export: 6. the Linux build starts" not in lines

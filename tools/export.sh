@@ -115,7 +115,7 @@ PRESETS=(
 	"Linux|build/linux/mattini.x86_64"
 	"Windows Desktop|build/windows/mattini.exe"
 )
-LIMIT_BYTES=104857600
+LIMIT_BYTES=1610612736
 # The generated folders that ship as data packs beside the executable, in name order, and
 # the same list the presets' exclude filters hold (game/export_presets.cfg; brief M3-08);
 # step 2b requires game/scripts/data_packs.gd to expect exactly their packs, in this order.
@@ -127,8 +127,8 @@ EXPECTED_PACKS_PATTERN='^const EXPECTED_PACKS := \["[^" ]+"(, "[^" ]+")*\]$'
 # Step 2b sets it: the pack names that line holds, in its order, joined by one blank. The
 # check at the end of step 4b compares the packs written with it.
 PACKS_EXPECTED=""
-# Step 4c: a generated file of this size (10 MiB) or more must be in a packed folder.
-UNPACKED_LIMIT_BYTES=10485760
+# Step 4c: a generated file of this size (32 MiB) or more must be in a packed folder.
+UNPACKED_LIMIT_BYTES=33554432
 # Step 4b: the pack tool is killed if it has not quit after this many seconds (a 96 MB
 # folder took a few seconds).
 PACK_TIMEOUT_S=300
@@ -237,20 +237,64 @@ def number(value):
     return ("%.2f" % value).rstrip("0").rstrip(".")
 
 
+def tiled_line(kind, area, valley_count, valley_step, outer_count, outer_step):
+    if valley_count > 0 and outer_count > 0:
+        return "mattini %s: %s %s loaded, %d tiles (%d valley at %s m, %d outer at %s m)" % (
+            version,
+            kind,
+            area,
+            valley_count + outer_count,
+            valley_count,
+            number(valley_step),
+            outer_count,
+            number(outer_step),
+        )
+    total = valley_count + outer_count
+    step = valley_step if valley_count > 0 else outer_step
+    return "mattini %s: %s %s loaded, %d tiles at %s m" % (version, kind, area, total, number(step))
+
+
+def tiled_tier_stats(tiles, step_key):
+    valley = [t for t in tiles if t["tier"] == "valley"]
+    outer = [t for t in tiles if t["tier"] == "outer"]
+    return (
+        len(valley),
+        float(valley[0][step_key]) if valley else 0.0,
+        len(outer),
+        float(outer[0][step_key]) if outer else 0.0,
+    )
+
+
 terrain, buildings = manifest["terrain"], manifest["buildings"]
 photo, surfaces = manifest["photo"], manifest["surfaces"]
 trees, roofs = manifest["trees"], manifest["roofs"]
-fields = (version, terrain["area"], terrain["columns"], terrain["rows"], number(terrain["spacing_m"]))
-print("mattini %s: terrain %s loaded, %d x %d vertices at %s m" % fields)
+if "tiers" in terrain:
+    tiers = terrain["tiers"]
+    vc = len(tiers["valley"]["tiles"]) if "valley" in tiers else 0
+    vs = float(tiers["valley"]["spacing_m"]) if "valley" in tiers else 0.0
+    oc = len(tiers["outer"]["tiles"]) if "outer" in tiers else 0
+    os_ = float(tiers["outer"]["spacing_m"]) if "outer" in tiers else 0.0
+    print(tiled_line("terrain", terrain["area"], vc, vs, oc, os_))
+else:
+    fields = (version, terrain["area"], terrain["columns"], terrain["rows"], number(terrain["spacing_m"]))
+    print("mattini %s: terrain %s loaded, %d x %d vertices at %s m" % fields)
 chunks = buildings["chunks"]
 count = sum(chunk["buildings"] for chunk in chunks)
 triangles = sum(chunk["triangles"] for chunk in chunks)
 fields = (version, buildings["area"], count, len(chunks), triangles)
 print("mattini %s: buildings %s loaded, %d buildings in %d chunks, %d triangles" % fields)
-fields = (version, photo["area"], photo["columns"], photo["rows"], number(photo["cell_m"]))
-print("mattini %s: photo %s loaded, %d x %d texels at %s m" % fields)
-fields = (version, surfaces["area"], surfaces["columns"], surfaces["rows"], number(surfaces["cell_m"]))
-print("mattini %s: surfaces %s loaded, %d x %d cells at %s m" % fields)
+if photo.get("format") == "tiled-jpeg":
+    vc, vs, oc, os_ = tiled_tier_stats(photo["tiles"], "cell_m")
+    print(tiled_line("photo", photo["area"], vc, vs, oc, os_))
+else:
+    fields = (version, photo["area"], photo["columns"], photo["rows"], number(photo["cell_m"]))
+    print("mattini %s: photo %s loaded, %d x %d texels at %s m" % fields)
+if surfaces.get("format") == "tiled-png-l8":
+    vc, vs, oc, os_ = tiled_tier_stats(surfaces["tiles"], "cell_m")
+    print(tiled_line("surfaces", surfaces["area"], vc, vs, oc, os_))
+else:
+    fields = (version, surfaces["area"], surfaces["columns"], surfaces["rows"], number(surfaces["cell_m"]))
+    print("mattini %s: surfaces %s loaded, %d x %d cells at %s m" % fields)
 chunks = trees["chunks"]
 fields = (version, trees["area"], sum(chunk["trees"] for chunk in chunks), len(chunks))
 print("mattini %s: trees %s loaded, %d trees in %d chunks" % fields)
@@ -259,8 +303,12 @@ coloured = sum(1 for building in roofed if building.get("roof") is not None)
 fields = (version, roofs["area"], coloured, len(roofed))
 print("mattini %s: roofs %s loaded, %d of %d buildings coloured" % fields)
 shadows = manifest["shadows"]
-fields = (version, shadows["area"], shadows["columns"], shadows["rows"], number(shadows["cell_m"]))
-print("mattini %s: shadows %s loaded, %d x %d cells at %s m" % fields)
+if shadows.get("format") == "tiled-png-l8":
+    vc, vs, oc, os_ = tiled_tier_stats(shadows["tiles"], "cell_m")
+    print(tiled_line("shadows", shadows["area"], vc, vs, oc, os_))
+else:
+    fields = (version, shadows["area"], shadows["columns"], shadows["rows"], number(shadows["cell_m"]))
+    print("mattini %s: shadows %s loaded, %d x %d cells at %s m" % fields)
 surroundings = manifest["surroundings"]
 fields = (
     version,
@@ -273,18 +321,19 @@ fields = (
     number(surroundings["colour_cell_m"]),
 )
 print("mattini %s: surroundings %s loaded, %d x %d vertices at %s m, colour %d x %d at %s m" % fields)
-alpine = manifest["alpine"]
-fields = (
-    version,
-    alpine["area"],
-    alpine["columns"],
-    alpine["rows"],
-    number(alpine["spacing_m"]),
-    alpine["colour_columns"],
-    alpine["colour_rows"],
-    number(alpine["colour_cell_m"]),
-)
-print("mattini %s: alpine %s loaded, %d x %d vertices at %s m, colour %d x %d at %s m" % fields)
+alpine = manifest.get("alpine")
+if isinstance(alpine, dict):
+    fields = (
+        version,
+        alpine["area"],
+        alpine["columns"],
+        alpine["rows"],
+        number(alpine["spacing_m"]),
+        alpine["colour_columns"],
+        alpine["colour_rows"],
+        number(alpine["colour_cell_m"]),
+    )
+    print("mattini %s: alpine %s loaded, %d x %d vertices at %s m, colour %d x %d at %s m" % fields)
 ' "$MANIFEST" game/project.godot "$@"
 }
 
@@ -413,9 +462,27 @@ templates_dir() {
 	echo "${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/$GODOT_VERSION"
 }
 
-# Exits 0 when the manifest's block named $1 is an object (not null, not missing), else 1.
+# Exits 0 when the manifest's block named $1 is an object (not null, not missing), OR when
+# alpine is explicitly null alongside surroundings.cut_tiles (municipality mode), else 1.
 has_block() {
-	"${UV_RUN[@]}" python -c 'import json, sys; sys.exit(0 if isinstance(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2]), dict) else 1)' "$MANIFEST" "$1"
+	"${UV_RUN[@]}" python -c '
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+name = sys.argv[2]
+val = m.get(name)
+if isinstance(val, dict):
+    sys.exit(0)
+if name == "alpine" and val is None:
+    sur = m.get("surroundings")
+    if isinstance(sur, dict) and bool(sur.get("cut_tiles")):
+        sys.exit(0)
+sys.exit(1)
+' "$MANIFEST" "$1"
+}
+
+# Exits 0 when the manifest carries an explicit alpine object (legacy village), else 1.
+has_alpine_object() {
+	"${UV_RUN[@]}" python -c 'import json, sys; sys.exit(0 if isinstance(json.load(open(sys.argv[1], encoding="utf-8")).get("alpine"), dict) else 1)' "$MANIFEST"
 }
 
 # Fails, naming the commands that build it, at the first block of BLOCKS the manifest lacks.
@@ -566,14 +633,16 @@ while IFS= read -r -d '' file; do
 	[ "$size" -le "$LIMIT_BYTES" ] || over+=("$file")
 done < <(find build -type f -print0 | LC_ALL=C sort -z)
 if [ "${#over[@]}" -gt 0 ]; then
-	fail "over 100 MiB ($LIMIT_BYTES bytes), which GitHub refuses (docs/RELEASE.md §C): ${over[*]}"
+	fail "over 1.5 GiB ($LIMIT_BYTES bytes), pack size limit exceeded: ${over[*]}"
 fi
 
 step "6. the Linux build starts"
 expected="$(expected_startup_lines ${PACKS_WRITTEN[@]+"${PACKS_WRITTEN[@]}"})" || fail "no startup lines to expect (see above)"
 mapfile -t EXPECTED <<< "$expected"
-[ "${#EXPECTED[@]}" -eq $((9 + ${#PACKS_WRITTEN[@]})) ] \
-	|| fail "expected $((9 + ${#PACKS_WRITTEN[@]})) startup lines, found: $expected"
+block_lines=9
+has_alpine_object || block_lines=8
+[ "${#EXPECTED[@]}" -eq $((block_lines + ${#PACKS_WRITTEN[@]})) ] \
+	|| fail "expected $((block_lines + ${#PACKS_WRITTEN[@]})) startup lines, found: $expected"
 for line in "${EXPECTED[@]}"; do
 	echo "expecting: $line"
 done

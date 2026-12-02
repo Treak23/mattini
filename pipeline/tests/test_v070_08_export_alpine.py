@@ -110,4 +110,4 @@ def test_section_c_names_alpine_hashes_and_startup_line():
 
 def test_release_notes_mention_alpine_ring():
     text = NOTES_MD.read_text(encoding="utf-8")
-    assert "16 km x 12 km" in text and "10 m" in text
+    assert "60 km x 50 km" in text and "10 m" in text and "466-tile" in text

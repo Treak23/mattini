@@ -106,6 +106,12 @@ from mattini.download import (
 )
 from mattini.farcolour import FarColourError, built_farcolour_block
 from mattini.lock import LOCK_PATH, entries_sha256, fit_problem, load_lock
+from mattini.municipality_manifest import (
+    DERIVED_SUMMARY_FILE,
+    MUNICIPALITY_CONFIG_PATH,
+    MUNICIPALITY_LOCK_PATH,
+    build_municipality_manifest,
+)
 from mattini.photo import (
     PHOTO_CONFIG_NAME,
     PHOTO_CONFIG_PATH,
@@ -216,13 +222,32 @@ def build_manifest(
     surroundings_config_path: Path | str = SURROUNDINGS_CONFIG_PATH,
     alpine_config_path: Path | str = ALPINE_CONFIG_PATH,
     sky_config_path: Path | str = SKY_CONFIG_PATH,
+    target: str | None = None,
+    municipality_config_path: Path | str = MUNICIPALITY_CONFIG_PATH,
+    municipality_lock_path: Path | str = MUNICIPALITY_LOCK_PATH,
 ) -> dict:
     """The manifest's contents; refuses a world config the loader refuses and any built block
     that no longer matches. The lock is read only when a block is built."""
+    if target not in (None, "area", "municipality"):
+        raise ValueError(f"unknown manifest target {target!r}")
     config_path = Path(config_path)
     raw = read_config_bytes(config_path)
     world = parse_world(raw, config_path)
     world_sha256 = hashlib.sha256(raw).hexdigest()
+    use_municipality = target == "municipality" or (
+        target is None and (Path(out_dir) / DERIVED_SUMMARY_FILE).exists()
+    )
+    if use_municipality:
+        return build_municipality_manifest(
+            out_dir,
+            raw,
+            world,
+            world_sha256,
+            municipality_config_path=municipality_config_path,
+            municipality_lock_path=municipality_lock_path,
+            datasets_path=datasets_path,
+            sky_config_path=sky_config_path,
+        )
     terrain_config = load_terrain_config(terrain_config_path)
     datasets = load_datasets(datasets_path)
     buildings_config = load_buildings_config(buildings_config_path)
@@ -380,6 +405,9 @@ def write_manifest(
     surroundings_config_path: Path | str = SURROUNDINGS_CONFIG_PATH,
     alpine_config_path: Path | str = ALPINE_CONFIG_PATH,
     sky_config_path: Path | str = SKY_CONFIG_PATH,
+    target: str | None = None,
+    municipality_config_path: Path | str = MUNICIPALITY_CONFIG_PATH,
+    municipality_lock_path: Path | str = MUNICIPALITY_LOCK_PATH,
 ) -> Path:
     """Write `<out_dir>/manifest.json` and return its path; a refusal writes nothing.
 
@@ -402,6 +430,9 @@ def write_manifest(
         surroundings_config_path=surroundings_config_path,
         alpine_config_path=alpine_config_path,
         sky_config_path=sky_config_path,
+        target=target,
+        municipality_config_path=municipality_config_path,
+        municipality_lock_path=municipality_lock_path,
     )
     text = json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,94 @@
+{
+  "area": "municipality",
+  "inputs_sha256": "58860706d7829f6db09ed48138c28c71743c674a028c277134d42b05619e11bd",
+  "lock_file": "config/municipality.lock.json",
+  "lock_sha256": "87fbf49b9dee8f27d0d5bf2386299295164b6ddc8f9531257de41765080a615f",
+  "lv95_box": {
+    "e_max": 2639000.0,
+    "e_min": 2608000.0,
+    "n_max": 1104000.0,
+    "n_min": 1083000.0
+  },
+  "municipality_derived_sha256": "a23ea6dd4345704ae23aa8c588fb4ebdd88c92daf9b13d3b9ef04cc4c7db813d",
+  "outer_tile_count": 441,
+  "schema": 1,
+  "subsystems": {
+    "buildings": {
+      "buildings": 2554,
+      "chunks": 84,
+      "file": "buildings/municipality.json",
+      "sha256": "bd5590cfb7f40da4a099695c6b313e997989d0e03ed102ad83d8774cef461966",
+      "triangles": 302130,
+      "vertices": 156420
+    },
+    "photo": {
+      "file": "photo/municipality.json",
+      "sha256": "034ffef8d30ca53b3014e9cff7c8a18c00eef39e04b4db87f8d7f24296bc5415",
+      "tiles": 466
+    },
+    "roofs": {
+      "buildings": 2554,
+      "chunks": 84,
+      "file": "roofs/municipality.json",
+      "sha256": "1183c4747d9afcbe2ba977c6225cf58fdf44485fbe706ae754559a2670a86fef",
+      "triangles": 302130,
+      "vertices": 156420
+    },
+    "shadows": {
+      "file": "shadows/municipality.json",
+      "sha256": "1ece11d708bcc6284ee0d6fa1575b9f5e0400cfc3e838b665fbc6caeb3211222",
+      "tiles": 466
+    },
+    "surfaces": {
+      "file": "surfaces/municipality.json",
+      "sha256": "91a966ac97f6255c5cd911d974f61fd8ce1cc00bd8c386bc6eed0311647ccf22",
+      "tiles": 466
+    },
+    "surroundings_colour": {
+      "columns": 6000,
+      "data_sha256": "e0cf19b21f0fb38566b5ac88114666384d863193c3e5de6a0a84dcf08e637ab4",
+      "file": "surroundings/municipality_colour.json",
+      "pixels_sha256": "008382c3ea11c6a8963945cf192e9af158c63c217ac40da8657a0348df0cc5cf",
+      "rows": 5000,
+      "sha256": "56366adb8531277431e5763a8ef0c4d0cf347ec90560e0821dc3f2ccb3adc3ed"
+    },
+    "surroundings_heights": {
+      "columns": 1201,
+      "cut_tiles": 466,
+      "data_sha256": "68b7a51a1a4c37def714c24ec6045df3901139e7b0e627143b56ae14dcf0a1cb",
+      "file": "surroundings/municipality.json",
+      "rows": 1001,
+      "sha256": "f18344a6086de50aa2ca09183b8528c7a1e89702423045de5e0f52b80b46e54c"
+    },
+    "surroundings_shadows": {
+      "columns": 6000,
+      "data_sha256": "79e030d6411a3b70d69ff5cb9bef630f7c15fe553a40b772953255164c26b890",
+      "file": "surroundings/municipality_shadows.json",
+      "pixels_sha256": "90a0212778f7282ba2b3146303b88f82520802d7ae303430e413528279f53c20",
+      "rows": 5000,
+      "sha256": "f0a533ed8550d4616ed8ae94eee09eca5d17c9fc36c1c07108b17c7fd16f79dd"
+    },
+    "terrain": {
+      "file": "terrain/municipality.json",
+      "outer_tiles": 441,
+      "sha256": "24a68f0cba03467d49f750818fa6461448df217ff0df2d051acfa65c10aa7390",
+      "tiles": 466,
+      "valley_tiles": 25
+    },
+    "trees": {
+      "chunks": 368,
+      "file": "trees/municipality.json",
+      "sha256": "2aafd536f1b76994a5722ce872197902a27105d0599c5f79324bc0417fbf27d1",
+      "trees": 1972453
+    }
+  },
+  "surroundings_box": {
+    "e_max": 2655000.0,
+    "e_min": 2595000.0,
+    "n_max": 1120000.0,
+    "n_min": 1070000.0
+  },
+  "tile_count": 466,
+  "valley_tile_count": 25,
+  "world_sha256": "d2607d1362f3c7ec26b7e00c38d873b36d29db83aa169eebf60e0dd6f299509b"
+}

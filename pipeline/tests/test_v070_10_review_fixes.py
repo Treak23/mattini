@@ -30,12 +30,10 @@ def test_r1_a_release_notes_say_beyond_inner_ring_and_mention_alpine_startup():
     text = NOTES_MD.read_text(encoding="utf-8")
     flat = " ".join(text.split())
     assert "And outside the area it is smooth up close" not in flat
+    assert "smooth up close rather than high-frequency ground." in flat
     assert (
-        "And beyond the inner ring it is smooth up close, a smear and not the real ground." in flat
-    )
-    assert (
-        "At the start the window may stay blank for several seconds while the terrain, "
-        "the alpine ring and the far terrain are built." in flat
+        "At the start the window may stay blank for several seconds while the tiled terrain tiers, "
+        "buildings, trees and far terrain are built." in flat
     )
     assert "; directional shadows reach 30 km across the scene" in flat
 

@@ -65,7 +65,7 @@ const ANGLE_JITTER := 0.12
 ## is in world space as well: the parent must sit at the origin, unturned and unscaled, as
 ## the main scene's root does.
 static func create(
-	chunks: TreeChunks, parent: Node, photo: Texture2D = null, photo_rect: Vector4 = Vector4.ZERO
+	chunks: TreeChunks, parent: Node, photo: Variant = null, photo_rect: Vector4 = Vector4.ZERO
 ) -> Node3D:
 	var trees := Node3D.new()
 	trees.name = NODE_NAME
@@ -144,11 +144,21 @@ static func _cells(chunks: TreeChunks) -> Dictionary:
 	return cells
 
 
-## The one material of every tree: the shader, and with a photo its texture and rectangle.
-static func _material(photo: Texture2D, photo_rect: Vector4) -> ShaderMaterial:
+## The one material of every tree: the shader, and with a photo its texture and rectangle
+## (or tiled photo Texture2DArray uniforms when passed a tiled PhotoGrid).
+static func _material(photo: Variant, photo_rect: Vector4) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = load(SHADER)
-	if photo != null:
+	if photo is PhotoGrid:
+		var pgrid: PhotoGrid = photo
+		if pgrid.is_tiled:
+			var params := pgrid.shader_params()
+			for param_name: String in params:
+				material.set_shader_parameter(param_name, params[param_name])
+		elif pgrid.texture != null:
+			material.set_shader_parameter("photo", pgrid.texture)
+			material.set_shader_parameter("photo_rect", pgrid.rect())
+	elif photo is Texture2D:
 		material.set_shader_parameter("photo", photo)
 		material.set_shader_parameter("photo_rect", photo_rect)
 	return material

@@ -77,6 +77,8 @@ PIPELINE_ORDER = [
     "shadows",
     "sky",
     "manifest",
+    "source",
+    "derive",
 ]
 
 

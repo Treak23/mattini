@@ -329,20 +329,15 @@ def test_non_village_alpine_wrong_or_missing_line_fails(tmp_path, twin):
 
 
 def test_release_notes_placeholders_section_names_alpine_ring_from_config():
-    """V4: check ## Placeholders and limits directly (never Credits attribution) against
-    config/alpine.json dimensions and spacings."""
-    village = json.loads(ALPINE_CFG.read_text(encoding="utf-8"))["areas"]["village"]
-    box = village["expected_lv95_box"]
-    e_km = (box["e_max"] - box["e_min"]) / 1000
-    n_km = (box["n_max"] - box["n_min"]) / 1000
-    spacing_m = village["spacing_m"]
-    colour_cell_m = village["colour"]["cell_m"]
+    """Check ## Placeholders and limits directly against config/municipality.json extents."""
+    cfg = json.loads((REPO / "config" / "municipality.json").read_text(encoding="utf-8"))
+    sbox = cfg["surroundings_box"]
+    e_km = (sbox["e_max"] - sbox["e_min"]) / 1000
+    n_km = (sbox["n_max"] - sbox["n_min"]) / 1000
     section = _section_text()
-    expected = (
-        f"The inner alpine ring ({e_km:g} km x {n_km:g} km around the village) is drawn at "
-        f"{spacing_m:g} m height spacing with {colour_cell_m:g} m colour"
-    )
-    assert expected in section, section
+    assert f"{cfg['tile_count']}-tile Zermatt municipality" in section, section
+    assert f"{e_km:g} km x {n_km:g} km" in section, section
+    assert "Contains modified Copernicus Sentinel data [2023]" in section, section
 
 
 def test_release_md_section_c_manifest_pair_matches_v070_plan():
