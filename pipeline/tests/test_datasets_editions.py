@@ -55,6 +55,11 @@ EXPECTED = {
         "edition": "2024",
         "resolution_m": 0.5,
     },
+    "swissboundaries3d": {
+        "attribution": "© swisstopo",
+        "collection": "ch.swisstopo.swissboundaries3d",
+        "edition": "2026-01",
+    },
     "swissbuildings3d": {
         "attribution": "© swisstopo",
         "collection": "ch.swisstopo.swissbuildings3d_3_0",

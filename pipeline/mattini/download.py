@@ -109,7 +109,7 @@ import re
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -124,12 +124,15 @@ SURFACE = "swisssurface3d"
 TLM = "swisstlm3d"
 REGIO = "swissaltiregio"
 FARPHOTO = "swissimage_far"  # SWISSIMAGE's 2 m asset over the surroundings (brief v0.6.0-05)
+BOUNDARIES = "swissboundaries3d"
 BUILDINGS_ITEM = "swissbuildings3d_3_0_{edition}_{sheet}"  # a STAC item of the collection
 BUILDINGS_SUFFIX = "_2056_5728.gdb.zip"  # the zipped FileGDB; the item also holds a DWG
 PHOTO_ITEM = "swissimage-dop10_{edition}_{tile}"
 SURFACE_ITEM = "swisssurface3d-raster_{year}_{tile}"
 TLM_ITEM = "swisstlm3d_{edition}"
 TLM_SUFFIX = "_2056_5728.gdb.zip"  # the zipped FileGDB; the item also holds three other formats
+BOUNDARIES_ITEM = "swissboundaries3d_{edition}"
+BOUNDARIES_SUFFIX = "_2056_5728.gdb.zip"  # the zipped FileGDB
 REGIO_ITEM = "swissaltiregio_{tile}"  # the id names no edition: only `properties.datetime` does
 REGIO_SUFFIX = "_2056_5728.xyz.zip"  # the zipped XYZ text, the tile item's one asset
 STAC_ITEM = "https://data.geo.admin.ch/api/stac/v1/collections/{collection}/items/{item_id}"
@@ -140,7 +143,8 @@ TILE_M = 1000  # swissALTI3D tiles are 1 km squares named by their south-west co
 REGIO_TILE_M = 10_000  # swissALTIRegio tiles are 10 km squares, named by their corner in km
 REGIO_ORIGIN_M = (5_000, 4_000)  # their corners lie at E = 5 km + 10 km·i, N = 4 km + 10 km·j
 ATTEMPTS = 2  # the first fetch and the one retry
-FARPHOTO_WORKERS = 8  # the far photo's STAC reads, and its file fetches, run this many at once
+DOWNLOAD_WORKERS = 8  # concurrent STAC reads and file fetches via ThreadPoolExecutor
+FARPHOTO_WORKERS = DOWNLOAD_WORKERS  # kept for existing callers/tests
 TLM_GETS = 5  # the GETs a round of the TLM file may make: a cut transfer is resumed
 SHA256_MULTIHASH = re.compile(r"1220([0-9A-Fa-f]{64})")
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -154,6 +158,7 @@ SURFACE_LOCK_COMMAND = "python -m mattini lock surface"
 TLM_LOCK_COMMAND = "python -m mattini lock tlm"
 REGIO_LOCK_COMMAND = "python -m mattini lock regio"
 FARPHOTO_LOCK_COMMAND = "python -m mattini lock farphoto"
+BOUNDARIES_LOCK_COMMAND = "python -m mattini lock boundaries"
 TLM_DOWNLOAD_COMMAND = "python -m mattini download tlm"
 LOCK_COMMAND_OF = {  # dataset -> the command that writes its lock entry
     DATASET: LOCK_COMMAND,
@@ -163,6 +168,7 @@ LOCK_COMMAND_OF = {  # dataset -> the command that writes its lock entry
     TLM: TLM_LOCK_COMMAND,
     REGIO: REGIO_LOCK_COMMAND,
     FARPHOTO: FARPHOTO_LOCK_COMMAND,
+    BOUNDARIES: BOUNDARIES_LOCK_COMMAND,
 }
 DATASETS_CONFIG_NAME = "config/datasets.json"  # the home of the datasets, for messages
 # the config whose expected values design recomputes when a dataset's inputs change, and
@@ -175,6 +181,7 @@ EXPECTED_CONFIG_NAMES = {
     TLM: "config/surfaces.json and config/trees.json",
     REGIO: "config/surroundings.json",
     FARPHOTO: "config/surroundings.json",
+    BOUNDARIES: "config/terrain.json",
 }
 _RECOMPUTE = {
     name: f"then design recomputes the expected values in {config} (docs/SPEC.md §8)"
@@ -375,42 +382,120 @@ _TILE_SETS = {
 }
 
 
+def _resolve_workers(workers: int | None, *, default_parallel: bool) -> int:
+    """Resolve worker count: explicit `workers`, else `DOWNLOAD_WORKERS` or 1 for legacy runs."""
+    if workers is None:
+        return DOWNLOAD_WORKERS if default_parallel else 1
+    if type(workers) is not int or workers < 1:
+        raise DownloadError(f"workers must be a positive integer, found {workers!r}")
+    return workers
+
+
 def published_assets(
-    world: World, datasets: dict, fetch_json: FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    workers: int | None = None,
 ) -> list[PublishedAsset]:
     """Read the STAC item of every swissALTI3D tile of `area`, in tile order; no file is fetched."""
-    return _published_tiles(DATASET, world, datasets, fetch_json, area)
+    return _published_tiles(
+        DATASET, world, datasets, fetch_json, area, tiles=tiles, workers=workers
+    )
 
 
 def published_photo(
-    world: World, datasets: dict, fetch_json: FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    workers: int | None = None,
 ) -> list[PublishedAsset]:
     """Read the STAC item of every SWISSIMAGE tile of `area`, in tile order; no file is fetched.
 
     Item `swissimage-dop10_<edition>_<tile>`, the asset ending `_<resolution>_2056.tif` (the
     item also holds the 2 m image, which is not it).
     """
-    return _published_tiles(PHOTO, world, datasets, fetch_json, area)
+    return _published_tiles(PHOTO, world, datasets, fetch_json, area, tiles=tiles, workers=workers)
 
 
-def _published_tiles(
-    dataset: str, world: World, datasets: dict, fetch_json: FetchJson, area: str
-) -> list[PublishedAsset]:
+def published_tiles_with_absent(
+    dataset: str,
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = True,
+    workers: int | None = None,
+    check: Callable[[str, PublishedAsset | None], None] | None = None,
+) -> tuple[list[PublishedAsset], list[str]]:
+    """Read STAC items for `dataset` (`swissalti3d` or `swissimage`), returning `(assets, absent)`.
+
+    When `allow_absent` is True, HTTP 404 items are recorded in `absent` (in tile order) instead
+    of failing; any non-404 error still raises `DownloadError`.
+    """
     config = dataset_of(datasets, dataset)
     spec = _TILE_SETS[dataset]
     edition = edition_of(datasets, dataset)
     suffix = spec.suffix.format(tag=_resolution_tag(config["resolution_m"], dataset))
-    assets = []
-    for tile in area_tiles(world, area):
+    tile_ids = list(tiles) if tiles is not None else area_tiles(world, area)
+    resolved = _resolve_workers(workers, default_parallel=allow_absent or tiles is not None)
+
+    def read(tile: str) -> PublishedAsset | None:
         item_id = spec.item.format(edition=edition, tile=tile)
         item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
-        name, href, sha256 = _published_asset(fetch_json, item_url, item_id, tile, area, suffix)
-        assets.append(PublishedAsset(tile, item_id, name, href, sha256))
+        published = _published_asset(
+            fetch_json, item_url, item_id, tile, area, suffix, absent_ok=allow_absent
+        )
+        asset = None if published is None else PublishedAsset(tile, item_id, *published)
+        if check is not None:
+            check(tile, asset)
+        return asset
+
+    answers = _in_parallel(read, tile_ids, resolved)
+    return (
+        [asset for asset in answers if asset is not None],
+        [tile for tile, asset in zip(tile_ids, answers, strict=True) if asset is None],
+    )
+
+
+def _published_tiles(
+    dataset: str,
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    area: str,
+    *,
+    tiles: Iterable[str] | None = None,
+    workers: int | None = None,
+) -> list[PublishedAsset]:
+    assets, _ = published_tiles_with_absent(
+        dataset,
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        tiles=tiles,
+        allow_absent=False,
+        workers=workers,
+    )
     return assets
 
 
 def published_surface(
-    world: World, datasets: dict, fetch_json: FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    workers: int | None = None,
 ) -> list[PublishedAsset]:
     """Read, for every tile of `area`, the item of every year in the `editions`; no file is fetched.
 
@@ -419,27 +504,59 @@ def published_surface(
     the years found (`found none`, `found ['2021', '2022']`). The result is in tile order,
     each with its edition. This is `lock surface`'s read.
     """
+    assets, _ = published_surface_with_absent(
+        world, datasets, fetch_json, area=area, tiles=tiles, allow_absent=False, workers=workers
+    )
+    return assets
+
+
+def published_surface_with_absent(
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = True,
+    workers: int | None = None,
+    check: Callable[[str, PublishedAsset | None], None] | None = None,
+) -> tuple[list[PublishedAsset], list[str]]:
+    """Read `editions` per tile for swissSURFACE3D, returning `(assets, absent)`.
+
+    When `allow_absent` is True, tiles with 0 editions (all HTTP 404) are placed in `absent`
+    instead of raising; tiles in >1 edition are always refused.
+    """
     config = dataset_of(datasets, SURFACE)
     editions = editions_of(datasets, SURFACE)
     suffix = f"_{_resolution_tag(config['resolution_m'], SURFACE)}_2056_5728.tif"
-    assets = []
-    for tile in area_tiles(world, area):
+    tile_ids = list(tiles) if tiles is not None else area_tiles(world, area)
+    resolved = _resolve_workers(workers, default_parallel=allow_absent or tiles is not None)
+
+    def read(tile: str) -> PublishedAsset | None:
         found = []
         for year in editions:
             item_id = SURFACE_ITEM.format(year=year, tile=tile)
             item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
-            read = _published_asset(
+            read_item = _published_asset(
                 fetch_json, item_url, item_id, tile, area, suffix, absent_ok=True
             )
-            if read is not None:
-                found.append(PublishedAsset(tile, item_id, *read, edition=year))
-        if len(found) != 1:
+            if read_item is not None:
+                found.append(PublishedAsset(tile, item_id, *read_item, edition=year))
+        if len(found) > 1 or (len(found) == 0 and not allow_absent):
             raise DownloadError(
                 f"tile {tile} of area {area!r}: {SURFACE} is published in exactly one of the "
                 f"editions {editions} per tile, found {[asset.edition for asset in found] or 'none'}"
             )
-        assets.append(found[0])
-    return assets
+        asset = found[0] if found else None
+        if check is not None:
+            check(tile, asset)
+        return asset
+
+    answers = _in_parallel(read, tile_ids, resolved)
+    return (
+        [asset for asset in answers if asset is not None],
+        [tile for tile, asset in zip(tile_ids, answers, strict=True) if asset is None],
+    )
 
 
 def published_regio(
@@ -562,23 +679,70 @@ def _in_parallel(work: Callable, items: list, workers: int) -> list:
 
 
 def _published_surface_pinned(
-    world: World, datasets: dict, fetch_json: FetchJson, locked: dict, area: str
-) -> list[PublishedAsset]:
-    """Read, per tile of `area`, only the item of the edition the lock pins (`download surface`).
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    entry: dict,
+    area: str,
+    *,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
+    check: Callable[[str, PublishedAsset | None], None] | None = None,
+) -> tuple[list[PublishedAsset], list[str]]:
+    """Read, per tile, the edition the lock pins (or all editions for an `absent` tile).
 
     Choosing the edition is the lock's: an edition swisstopo publishes later stops no download
-    of the pinned files. `locked` is the lock's `tiles` object, already shown to fit.
+    of the pinned files. `entry` is the lock's `swisssurface3d` object, already shown to fit.
     """
     config = dataset_of(datasets, SURFACE)
+    editions = editions_of(datasets, SURFACE)
     suffix = f"_{_resolution_tag(config['resolution_m'], SURFACE)}_2056_5728.tif"
-    assets = []
-    for tile in area_tiles(world, area):
-        year = locked[tile]["edition"]
-        item_id = SURFACE_ITEM.format(year=year, tile=tile)
-        item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
-        name, href, sha256 = _published_asset(fetch_json, item_url, item_id, tile, area, suffix)
-        assets.append(PublishedAsset(tile, item_id, name, href, sha256, edition=year))
-    return assets
+    pinned = entry["tiles"]
+    absent_set = set(entry.get("absent", ()))
+    has_absent = allow_absent or "absent" in entry
+    tile_ids = list(tiles) if tiles is not None else area_tiles(world, area)
+    resolved = _resolve_workers(workers, default_parallel=has_absent or tiles is not None)
+
+    def read(tile: str) -> PublishedAsset | None:
+        if tile in pinned:
+            year = pinned[tile]["edition"]
+            item_id = SURFACE_ITEM.format(year=year, tile=tile)
+            item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
+            read_item = _published_asset(
+                fetch_json, item_url, item_id, tile, area, suffix, absent_ok=has_absent
+            )
+            asset = (
+                None
+                if read_item is None
+                else PublishedAsset(tile, item_id, *read_item, edition=year)
+            )
+        else:
+            assert tile in absent_set
+            found = []
+            for year in editions:
+                item_id = SURFACE_ITEM.format(year=year, tile=tile)
+                item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
+                read_item = _published_asset(
+                    fetch_json, item_url, item_id, tile, area, suffix, absent_ok=True
+                )
+                if read_item is not None:
+                    found.append(PublishedAsset(tile, item_id, *read_item, edition=year))
+            if len(found) > 1:
+                raise DownloadError(
+                    f"tile {tile} of area {area!r}: {SURFACE} is published in exactly one of the "
+                    f"editions {editions} per tile, found {[a.edition for a in found]}"
+                )
+            asset = found[0] if found else None
+        if check is not None:
+            check(tile, asset)
+        return asset
+
+    answers = _in_parallel(read, tile_ids, resolved)
+    return (
+        [asset for asset in answers if asset is not None],
+        [tile for tile, asset in zip(tile_ids, answers, strict=True) if asset is None],
+    )
 
 
 @dataclass(frozen=True)
@@ -593,23 +757,75 @@ class PublishedSheet:
 
 
 def published_sheets(
-    world: World, datasets: dict, fetch_json: FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    sheets: Iterable[str] | None = None,
+    workers: int | None = None,
 ) -> list[PublishedSheet]:
     """Read the STAC item of every sheet of `area`, in sheet order; no file is fetched.
 
     A sheet with no item in the pinned edition is a DownloadError naming the sheet and the
     item's URL.
     """
+    found, _ = published_sheets_with_absent(
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        sheets=sheets,
+        allow_absent=False,
+        workers=workers,
+    )
+    return found
+
+
+def published_sheets_with_absent(
+    world: World,
+    datasets: dict,
+    fetch_json: FetchJson,
+    *,
+    area: str,
+    sheets: Iterable[str] | None = None,
+    allow_absent: bool = True,
+    workers: int | None = None,
+    check: Callable[[str, PublishedSheet | None], None] | None = None,
+) -> tuple[list[PublishedSheet], list[str]]:
+    """Read STAC items for swissBUILDINGS3D sheets, returning `(sheets, absent)`.
+
+    When `allow_absent` is True, HTTP 404 items (glaciers/Italy) are returned in `absent`
+    instead of failing; any non-404 error raises `DownloadError`.
+    """
     buildings = dataset_of(datasets, BUILDINGS)
-    sheets = []
-    for sheet in area_sheets(world, area):
-        item_id = BUILDINGS_ITEM.format(edition=buildings["edition"], sheet=sheet)
+    edition = edition_of(datasets, BUILDINGS)
+    sheet_ids = list(sheets) if sheets is not None else area_sheets(world, area)
+    resolved = _resolve_workers(workers, default_parallel=allow_absent or sheets is not None)
+
+    def read(sheet: str) -> PublishedSheet | None:
+        item_id = BUILDINGS_ITEM.format(edition=edition, sheet=sheet)
         item_url = STAC_ITEM.format(collection=buildings["collection"], item_id=item_id)
-        name, href, sha256 = _published_asset(
-            fetch_json, item_url, item_id, sheet, area, BUILDINGS_SUFFIX, kind="sheet"
+        published = _published_asset(
+            fetch_json,
+            item_url,
+            item_id,
+            sheet,
+            area,
+            BUILDINGS_SUFFIX,
+            kind="sheet",
+            absent_ok=allow_absent,
         )
-        sheets.append(PublishedSheet(sheet, item_id, name, href, sha256))
-    return sheets
+        result = None if published is None else PublishedSheet(sheet, item_id, *published)
+        if check is not None:
+            check(sheet, result)
+        return result
+
+    answers = _in_parallel(read, sheet_ids, resolved)
+    return (
+        [item for item in answers if item is not None],
+        [sheet for sheet, item in zip(sheet_ids, answers, strict=True) if item is None],
+    )
 
 
 def download_terrain(
@@ -621,6 +837,9 @@ def download_terrain(
     *,
     lock: dict,
     area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> list[dict]:
     """Fetch and verify the tiles of `area` into `<out_root>/swissalti3d/<edition>/`.
 
@@ -631,7 +850,19 @@ def download_terrain(
     tile in tile order, and writes them with the dataset's edition and attribution to
     `provenance.json` in the same directory.
     """
-    return _download_tiles(DATASET, world, datasets, out_root, fetch_json, fetch_file, lock, area)
+    return _download_tiles(
+        DATASET,
+        world,
+        datasets,
+        out_root,
+        fetch_json,
+        fetch_file,
+        lock,
+        area,
+        tiles=tiles,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
 
 
 def download_photo(
@@ -643,13 +874,28 @@ def download_photo(
     *,
     lock: dict,
     area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> list[dict]:
     """Fetch and verify the SWISSIMAGE tiles of `area` into `<out_root>/swissimage/<edition>/`.
 
     As `download_terrain`, for the lock's `swissimage` entry (naming `lock photo`); the
     provenance.json has exactly the terrain's keys (brief M3-03).
     """
-    return _download_tiles(PHOTO, world, datasets, out_root, fetch_json, fetch_file, lock, area)
+    return _download_tiles(
+        PHOTO,
+        world,
+        datasets,
+        out_root,
+        fetch_json,
+        fetch_file,
+        lock,
+        area,
+        tiles=tiles,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
 
 
 def download_regio(
@@ -662,6 +908,7 @@ def download_regio(
     lock: dict,
     area: str,
     surroundings: dict,
+    workers: int | None = None,
 ) -> list[dict]:
     """Fetch and verify the swissALTIRegio tiles of `area` into `<out_root>/swissaltiregio/<edition>/`.
 
@@ -678,7 +925,16 @@ def download_regio(
     provenance.json (exactly the terrain's keys) are the shared flow's.
     """
     return _download_tiles(
-        REGIO, world, datasets, out_root, fetch_json, fetch_file, lock, area, surroundings
+        REGIO,
+        world,
+        datasets,
+        out_root,
+        fetch_json,
+        fetch_file,
+        lock,
+        area,
+        surroundings,
+        workers=workers,
     )
 
 
@@ -692,6 +948,7 @@ def download_farphoto(
     lock: dict,
     area: str,
     surroundings: dict,
+    workers: int | None = None,
 ) -> list[dict]:
     """Fetch and verify SWISSIMAGE's 2 m tiles of `area` into `<out_root>/swissimage_far/<edition>/`.
 
@@ -711,35 +968,54 @@ def download_farphoto(
     provenance entries of the tiles, in the lock's order.
     """
     return _download_tiles(
-        FARPHOTO, world, datasets, out_root, fetch_json, fetch_file, lock, area, surroundings
+        FARPHOTO,
+        world,
+        datasets,
+        out_root,
+        fetch_json,
+        fetch_file,
+        lock,
+        area,
+        surroundings,
+        workers=workers,
     )
 
 
-def _farphoto_check(entry: dict, area: str) -> Callable[[str, PublishedAsset | None], None]:
-    """What `download farphoto` asks of each cell's item, against the lock's `entry` (it fits)."""
-    pinned, absent = entry["tiles"], set(entry["absent"])
+def _part_check(
+    entry: dict,
+    dataset: str,
+    area: str,
+    *,
+    kind: str = "tile",
+    files_key: str = "tiles",
+) -> Callable[[str, PublishedAsset | PublishedSheet | None], None]:
+    """Verify one STAC item against `entry` (both pinned items and `absent` items)."""
+    pinned = entry[files_key]
+    absent = set(entry.get("absent", ()))
+    lock_noun = "tile lock" if kind == "tile" else "lock"
+    absent_noun = "cell" if dataset == FARPHOTO else kind
 
     def adopt(what: str) -> str:
         return (
             f"nothing was fetched. A {what} is adopted only on purpose: "
-            f"`{LOCK_COMMAND_OF[FARPHOTO]}`, then commit the lock, {_RECOMPUTE[FARPHOTO]}"
+            f"`{LOCK_COMMAND_OF[dataset]}`, then commit the lock, {_RECOMPUTE[dataset]}"
         )
 
-    def check(cell: str, asset: PublishedAsset | None) -> None:
-        where = f"tile {cell} of area {area!r}"
-        if asset is None and cell in pinned:
+    def check(part_id: str, item: PublishedAsset | PublishedSheet | None) -> None:
+        where = f"{kind} {part_id} of area {area!r}"
+        if item is None and part_id in pinned:
             raise DownloadError(
-                f"{where}: swisstopo no longer publishes {pinned[cell]['file']} (its STAC item "
-                f"answers HTTP 404), the tile lock pins it with SHA-256 {pinned[cell]['sha256']}; "
-                f"{adopt('vanished item')}"
+                f"{where}: swisstopo no longer publishes {pinned[part_id]['file']} (its STAC item "
+                f"answers HTTP 404), the {lock_noun} pins it with SHA-256 "
+                f"{pinned[part_id]['sha256']}; {adopt('vanished item')}"
             )
-        if asset is not None and cell in absent:
+        if item is not None and part_id in absent:
             raise DownloadError(
-                f"{where}: swisstopo now publishes {asset.name} with SHA-256 {asset.sha256}, "
-                f"the tile lock records the cell as without an item; {adopt('new item')}"
+                f"{where}: swisstopo now publishes {item.name} with SHA-256 {item.sha256}, "
+                f"the {lock_noun} records the {absent_noun} as without an item; {adopt('new item')}"
             )
-        if asset is not None:
-            _compare_with_lock([asset], pinned, FARPHOTO, area)
+        if item is not None:
+            _compare_part_with_lock(part_id, item.name, item.sha256, pinned, dataset, area, kind)
 
     return check
 
@@ -754,6 +1030,10 @@ def _download_tiles(
     lock: dict,
     area: str,
     surroundings: dict | None = None,
+    *,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> list[dict]:
     """The shared flow: the lock's fit, every item read and compared, then the files.
 
@@ -764,35 +1044,49 @@ def _download_tiles(
 
     config = dataset_of(datasets, dataset)
     _resolution_tag(config["resolution_m"], dataset)
-    problem = fit_problem(lock, datasets, world, area, dataset, surroundings=surroundings)
+    tile_ids = list(tiles) if tiles is not None else None
+    problem = fit_problem(
+        lock, datasets, world, area, dataset, surroundings=surroundings, ids=tile_ids
+    )
     if problem:
         raise DownloadError(problem)
-    pinned = lock["datasets"][dataset]["tiles"]
+    entry = lock["datasets"][dataset]
+    pinned = entry["tiles"]
     far = dataset == FARPHOTO
-    absent: list[str] = []  # the far photo's cells without an item
-    if far:  # its cells are the surroundings' too, and some have no item
-        # every cell is compared with the lock as its item is read (`_farphoto_check`), so that
-        # the refusal raised is the first in cell order, whatever kind it is
+    has_absent = far or allow_absent or "absent" in entry
+    resolved = _resolve_workers(workers, default_parallel=has_absent or tile_ids is not None)
+    absent: list[str] = []
+    if far:
         assets, absent = published_farphoto(
             world,
             datasets,
             fetch_json,
             area=area,
             surroundings=surroundings,
-            check=_farphoto_check(lock["datasets"][dataset], area),
+            check=_part_check(entry, FARPHOTO, area),
+        )
+    elif dataset == REGIO:
+        assets = published_regio(world, datasets, fetch_json, area=area, surroundings=surroundings)
+        _compare_with_lock(assets, pinned, dataset, area)
+    elif has_absent:
+        assets, absent = published_tiles_with_absent(
+            dataset,
+            world,
+            datasets,
+            fetch_json,
+            area=area,
+            tiles=tile_ids,
+            allow_absent=True,
+            workers=resolved,
+            check=_part_check(entry, dataset, area),
         )
     else:
-        if dataset == REGIO:  # its tiles are the surroundings', not the area's 1 km tiles
-            assets = published_regio(
-                world, datasets, fetch_json, area=area, surroundings=surroundings
-            )
-        else:
-            assets = _published_tiles(dataset, world, datasets, fetch_json, area)
+        assets = _published_tiles(
+            dataset, world, datasets, fetch_json, area, tiles=tile_ids, workers=resolved
+        )
         _compare_with_lock(assets, pinned, dataset, area)
     out_dir = Path(out_root) / dataset / edition_of(datasets, dataset)
-    entries = _fetch_tiles(
-        out_dir, assets, fetch_file, area, workers=FARPHOTO_WORKERS if far else 1
-    )
+    entries = _fetch_tiles(out_dir, assets, fetch_file, area, workers=resolved)
     provenance = {
         "attribution": config["attribution"],
         "collection": config["collection"],
@@ -802,7 +1096,7 @@ def _download_tiles(
         "schema": PROVENANCE_SCHEMA,
         "tiles": entries,
     }
-    if far:
+    if far or "absent" in entry or absent:
         provenance["absent"] = absent
     _write_provenance(out_dir, provenance)
     return entries
@@ -817,6 +1111,9 @@ def download_surface(
     *,
     lock: dict,
     area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> list[dict]:
     """Fetch and verify the swissSURFACE3D tiles of `area` into `<out_root>/swisssurface3d/<editions>/`.
 
@@ -830,41 +1127,64 @@ def download_surface(
 
     config = dataset_of(datasets, SURFACE)
     _resolution_tag(config["resolution_m"], SURFACE)
-    problem = fit_problem(lock, datasets, world, area, SURFACE)
+    tile_ids = list(tiles) if tiles is not None else None
+    problem = fit_problem(lock, datasets, world, area, SURFACE, ids=tile_ids)
     if problem:
         raise DownloadError(problem)
-    pinned = lock["datasets"][SURFACE]["tiles"]
-    assets = _published_surface_pinned(world, datasets, fetch_json, pinned, area)
-    _compare_with_lock(assets, pinned, SURFACE, area)
-    out_dir = Path(out_root) / SURFACE / raw_folder(datasets, SURFACE)
-    entries = _fetch_tiles(out_dir, assets, fetch_file, area)
-    _write_provenance(
-        out_dir,
-        {
-            "attribution": config["attribution"],
-            "collection": config["collection"],
-            "dataset": SURFACE,
-            "editions": config["editions"],
-            "resolution_m": config["resolution_m"],
-            "schema": PROVENANCE_SCHEMA,
-            "tiles": entries,
-        },
+    entry = lock["datasets"][SURFACE]
+    has_absent = allow_absent or "absent" in entry
+    resolved = _resolve_workers(workers, default_parallel=has_absent or tile_ids is not None)
+    check = _part_check(entry, SURFACE, area) if has_absent else None
+    assets, absent = _published_surface_pinned(
+        world,
+        datasets,
+        fetch_json,
+        entry,
+        area,
+        tiles=tile_ids,
+        allow_absent=has_absent,
+        workers=resolved,
+        check=check,
     )
+    if not has_absent:
+        _compare_with_lock(assets, entry["tiles"], SURFACE, area)
+    out_dir = Path(out_root) / SURFACE / raw_folder(datasets, SURFACE)
+    entries = _fetch_tiles(out_dir, assets, fetch_file, area, workers=resolved)
+    provenance = {
+        "attribution": config["attribution"],
+        "collection": config["collection"],
+        "dataset": SURFACE,
+        "editions": config["editions"],
+        "resolution_m": config["resolution_m"],
+        "schema": PROVENANCE_SCHEMA,
+        "tiles": entries,
+    }
+    if "absent" in entry or absent:
+        provenance["absent"] = absent
+    _write_provenance(out_dir, provenance)
     return entries
+
+
+def _compare_part_with_lock(
+    part_id: str, name: str, sha256: str, pinned: dict, dataset: str, area: str, kind: str
+) -> None:
+    """Refuse when published file name or SHA-256 differs from the lock; nothing fetched."""
+    locked = pinned[part_id]
+    if (name, sha256) != (locked["file"], locked["sha256"]):
+        lock_noun = "tile lock" if kind == "tile" else "lock"
+        raise DownloadError(
+            f"{kind} {part_id} of area {area!r}: swisstopo now publishes {name} with "
+            f"SHA-256 {sha256}, the {lock_noun} pins {locked['file']} with SHA-256 "
+            f"{locked['sha256']}; nothing was fetched. A republished {kind} is adopted "
+            f"only on purpose: `{LOCK_COMMAND_OF[dataset]}`, then commit the lock, "
+            f"{_RECOMPUTE[dataset]}"
+        )
 
 
 def _compare_with_lock(assets: list[PublishedAsset], pinned: dict, dataset: str, area: str) -> None:
     """Refuse the first tile whose published name or SHA-256 is not the lock's; nothing fetched."""
     for asset in assets:
-        locked = pinned[asset.tile]
-        if (asset.name, asset.sha256) != (locked["file"], locked["sha256"]):
-            raise DownloadError(
-                f"tile {asset.tile} of area {area!r}: swisstopo now publishes {asset.name} with "
-                f"SHA-256 {asset.sha256}, the tile lock pins {locked['file']} with SHA-256 "
-                f"{locked['sha256']}; nothing was fetched. A republished tile is adopted "
-                f"only on purpose: `{LOCK_COMMAND_OF[dataset]}`, then commit the lock, "
-                f"{_RECOMPUTE[dataset]}"
-            )
+        _compare_part_with_lock(asset.tile, asset.name, asset.sha256, pinned, dataset, area, "tile")
 
 
 def _fetch_tiles(
@@ -875,40 +1195,63 @@ def _fetch_tiles(
     *,
     workers: int = 1,
 ) -> list[dict]:
-    """Make every asset's file the verified file in `out_dir`; return the provenance entries.
+    """Make every asset's file the verified file in `out_dir`; return the provenance entries."""
+    return _fetch_parts(out_dir, assets, fetch_file, area, kind="tile", workers=workers)
 
-    `workers` files at once (the far photo's `FARPHOTO_WORKERS`; one: in order, in this thread);
-    the entries are in asset order either way, and a refusal is the first in asset order
-    (`_in_parallel`).
-    """
+
+def _fetch_parts(
+    out_dir: Path,
+    items: list[PublishedAsset] | list[PublishedSheet],
+    fetch_file: FetchFile,
+    area: str,
+    *,
+    kind: str,
+    workers: int = 1,
+) -> list[dict]:
+    """Fetch and verify each tile or sheet into `out_dir`; preserve input order."""
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    def fetch(asset: PublishedAsset) -> dict:
-        where = f"tile {asset.tile} of area {area!r}"
-        size = _fetch_into(out_dir, asset.name, asset.href, asset.sha256, fetch_file, where)
+    def fetch(item: PublishedAsset | PublishedSheet) -> dict:
+        part_id = item.tile if kind == "tile" else item.sheet
+        where = f"{kind} {part_id} of area {area!r}"
+        size = _fetch_into(out_dir, item.name, item.href, item.sha256, fetch_file, where)
         entry = {
-            "file": asset.name,
-            "item": asset.item_id,
-            "sha256": asset.sha256,
+            "file": item.name,
+            "item": item.item_id,
+            kind: part_id,
+            "sha256": item.sha256,
             "size_bytes": size,
-            "tile": asset.tile,
-            "url": asset.href,
+            "url": item.href,
         }
-        if asset.edition is not None:
-            entry["edition"] = asset.edition
+        if isinstance(item, PublishedAsset) and item.edition is not None:
+            entry["edition"] = item.edition
         return entry
 
-    return _in_parallel(fetch, assets, workers)
+    return _in_parallel(fetch, items, workers)
 
 
 @dataclass(frozen=True)
 class PublishedFile:
-    """What the STAC item of the national swissTLM3D publishes for the pinned edition."""
+    """What the STAC item of a national FileGDB dataset (swissTLM3D / swissBOUNDARIES3D) publishes."""
 
     item_id: str
     name: str
     href: str
     sha256: str
+
+
+def _published_national(
+    dataset: str, item_template: str, suffix: str, datasets: dict, fetch_json: FetchJson
+) -> PublishedFile:
+    """Read the STAC item of a national FileGDB dataset; no file is fetched."""
+    config = dataset_of(datasets, dataset)
+    edition = edition_of(datasets, dataset)
+    item_id = item_template.format(edition=edition)
+    item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
+    name, href, sha256 = _published_asset(
+        fetch_json, item_url, item_id, "", "", suffix, where=f"{dataset} {edition}"
+    )
+    return PublishedFile(item_id, name, href, sha256)
 
 
 def published_tlm(datasets: dict, fetch_json: FetchJson) -> PublishedFile:
@@ -917,14 +1260,67 @@ def published_tlm(datasets: dict, fetch_json: FetchJson) -> PublishedFile:
     The one asset ending `_2056_5728.gdb.zip`, not the GeoPackage, Shapefile or INTERLIS zip.
     Every refusal starts `swisstlm3d <edition>: `.
     """
-    config = dataset_of(datasets, TLM)
-    edition = edition_of(datasets, TLM)
-    item_id = TLM_ITEM.format(edition=edition)
-    item_url = STAC_ITEM.format(collection=config["collection"], item_id=item_id)
-    name, href, sha256 = _published_asset(
-        fetch_json, item_url, item_id, "", "", TLM_SUFFIX, where=f"{TLM} {edition}"
+    return _published_national(TLM, TLM_ITEM, TLM_SUFFIX, datasets, fetch_json)
+
+
+def published_boundaries(datasets: dict, fetch_json: FetchJson) -> PublishedFile:
+    """Read the STAC item `swissboundaries3d_<edition>`; no file is fetched."""
+    return _published_national(BOUNDARIES, BOUNDARIES_ITEM, BOUNDARIES_SUFFIX, datasets, fetch_json)
+
+
+def download_boundaries(
+    datasets: dict,
+    out_root: Path | str,
+    fetch_json: FetchJson,
+    fetch_file: FetchFile,
+    *,
+    lock: dict,
+) -> dict:
+    """Fetch and verify swissBOUNDARIES3D into `<out_root>/swissboundaries3d/<edition>/`."""
+    from mattini.lock import fit_problem  # lock imports this module
+
+    config = dataset_of(datasets, BOUNDARIES)
+    edition = edition_of(datasets, BOUNDARIES)
+
+    def fail(message: str) -> DownloadError:
+        return DownloadError(f"{BOUNDARIES} {edition}: {message}")
+
+    problem = fit_problem(lock, datasets, None, None, BOUNDARIES)
+    if problem:
+        raise fail(problem)
+    entry = lock["datasets"][BOUNDARIES]
+    published = published_boundaries(datasets, fetch_json)
+    if (published.name, published.sha256) != (entry["file"], entry["sha256"]):
+        raise fail(
+            f"swisstopo now publishes {published.name} with SHA-256 {published.sha256}, the "
+            f"lock pins {entry['file']} with SHA-256 {entry['sha256']}; nothing was fetched. "
+            f"A republished file is adopted only on purpose: `{BOUNDARIES_LOCK_COMMAND}`, then "
+            f"commit the lock, {_RECOMPUTE[BOUNDARIES]}"
+        )
+    out_dir = Path(out_root) / BOUNDARIES / edition
+    out_dir.mkdir(parents=True, exist_ok=True)
+    size = _fetch_into(
+        out_dir,
+        published.name,
+        published.href,
+        published.sha256,
+        fetch_file,
+        f"{BOUNDARIES} {edition}",
     )
-    return PublishedFile(item_id, name, href, sha256)
+    provenance = {
+        "attribution": config["attribution"],
+        "collection": config["collection"],
+        "dataset": BOUNDARIES,
+        "edition": edition,
+        "file": published.name,
+        "item": published.item_id,
+        "schema": PROVENANCE_SCHEMA,
+        "sha256": published.sha256,
+        "size_bytes": size,
+        "url": published.href,
+    }
+    _write_provenance(out_dir, provenance)
+    return provenance
 
 
 def download_tlm(
@@ -1075,63 +1471,64 @@ def download_buildings(
     *,
     lock: dict,
     area: str,
+    sheets: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> list[dict]:
     """Fetch and verify the map sheets of `area` into `<out_root>/swissbuildings3d/<edition>/`.
 
     `lock` is the lock (`mattini.lock.load_lock()`): its `swissbuildings3d` entry must fit
-    the config and pin exactly the sheets of the area (`lock.fit_problem`, as the buildings
-    step and the manifest require, naming `lock buildings`), and every published file name
-    and SHA-256 must equal it, all checked before anything on disk changes (M2 R1 I-02,
-    I-04). Returns the provenance entries, one per sheet in sheet order, and writes them
-    with the dataset's edition and attribution to `provenance.json` in the same directory.
+    the config and pin the sheets of the area (`lock.fit_problem`, naming `lock buildings`),
+    and every published file name and SHA-256 must equal it, all checked before anything on
+    disk changes (M2 R1 I-02, I-04). When `allow_absent` or `"absent"` in the lock is set,
+    HTTP 404 sheets (glaciers/Italy) are recorded in `absent` and skipped.
     """
     from mattini.lock import fit_problem  # lock imports this module
 
     buildings = dataset_of(datasets, BUILDINGS)
-    problem = fit_problem(lock, datasets, world, area, BUILDINGS)
+    edition = edition_of(datasets, BUILDINGS)
+    sheet_ids = list(sheets) if sheets is not None else None
+    problem = fit_problem(lock, datasets, world, area, BUILDINGS, ids=sheet_ids)
     if problem:
         raise DownloadError(problem)
-    pinned = lock["datasets"][BUILDINGS]["sheets"]
-    published = published_sheets(world, datasets, fetch_json, area=area)
-    for sheet in published:
-        locked = pinned[sheet.sheet]
-        if (sheet.name, sheet.sha256) != (locked["file"], locked["sha256"]):
-            raise DownloadError(
-                f"sheet {sheet.sheet} of area {area!r}: swisstopo now publishes {sheet.name} "
-                f"with SHA-256 {sheet.sha256}, the lock pins {locked['file']} with SHA-256 "
-                f"{locked['sha256']}; nothing was fetched. A republished sheet is adopted "
-                f"only on purpose: `{BUILDINGS_LOCK_COMMAND}`, then commit the lock, "
-                f"{_RECOMPUTE[BUILDINGS]}"
+    entry = lock["datasets"][BUILDINGS]
+    pinned = entry["sheets"]
+    has_absent = allow_absent or "absent" in entry
+    resolved = _resolve_workers(workers, default_parallel=has_absent or sheet_ids is not None)
+    absent: list[str] = []
+    if has_absent:
+        published, absent = published_sheets_with_absent(
+            world,
+            datasets,
+            fetch_json,
+            area=area,
+            sheets=sheet_ids,
+            allow_absent=True,
+            workers=resolved,
+            check=_part_check(entry, BUILDINGS, area, kind="sheet", files_key="sheets"),
+        )
+    else:
+        published = published_sheets(
+            world, datasets, fetch_json, area=area, sheets=sheet_ids, workers=resolved
+        )
+        for sheet in published:
+            _compare_part_with_lock(
+                sheet.sheet, sheet.name, sheet.sha256, pinned, BUILDINGS, area, "sheet"
             )
 
-    out_dir = Path(out_root) / BUILDINGS / buildings["edition"]
-    out_dir.mkdir(parents=True, exist_ok=True)
-    entries = []
-    for sheet in published:
-        where = f"sheet {sheet.sheet} of area {area!r}"
-        size = _fetch_into(out_dir, sheet.name, sheet.href, sheet.sha256, fetch_file, where)
-        entries.append(
-            {
-                "file": sheet.name,
-                "item": sheet.item_id,
-                "sha256": sheet.sha256,
-                "sheet": sheet.sheet,
-                "size_bytes": size,
-                "url": sheet.href,
-            }
-        )
-
-    _write_provenance(
-        out_dir,
-        {
-            "attribution": buildings["attribution"],
-            "collection": buildings["collection"],
-            "dataset": BUILDINGS,
-            "edition": buildings["edition"],
-            "schema": PROVENANCE_SCHEMA,
-            "sheets": entries,
-        },
-    )
+    out_dir = Path(out_root) / BUILDINGS / edition
+    entries = _fetch_parts(out_dir, published, fetch_file, area, kind="sheet", workers=resolved)
+    provenance = {
+        "attribution": buildings["attribution"],
+        "collection": buildings["collection"],
+        "dataset": BUILDINGS,
+        "edition": edition,
+        "schema": PROVENANCE_SCHEMA,
+        "sheets": entries,
+    }
+    if "absent" in entry or absent:
+        provenance["absent"] = absent
+    _write_provenance(out_dir, provenance)
     return entries
 
 

@@ -349,6 +349,7 @@ def test_the_command_line_says_the_resolution_refusal(
 def test_the_other_datasets_need_no_resolution():
     datasets = load_datasets()
     assert sorted(name for name in datasets if "resolution_m" not in datasets[name]) == [
+        "swissboundaries3d",
         "swissbuildings3d",
         "swisstlm3d",
     ]

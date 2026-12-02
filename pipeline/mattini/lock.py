@@ -6,7 +6,8 @@ pinned edition, every file's published name and SHA-256, read from the STAC item
 file is fetched):
 
 - `swissalti3d`, `swissimage` and `swissaltiregio` (brief v0.6.0-01): exactly {collection,
-  edition, resolution_m, tiles: {<tile>: {file, sha256}}}; swissALTIRegio's tiles are the 10 km
+  edition, resolution_m, tiles: {<tile>: {file, sha256}}} (with optional sorted `absent` list
+  for tiles where swisstopo returns HTTP 404); swissALTIRegio's tiles are the 10 km
   items the far terrain's surroundings need (`download.regio_tiles`), its edition a year and
   month (`2026-06`) that only the items' `properties.datetime` names;
 - `swissimage_far` (brief v0.6.0-05): exactly {absent, collection, edition, resolution_m,
@@ -15,15 +16,17 @@ file is fetched):
   a sorted list of distinct tile ids, the cells that have none (HTTP 404: Italy), none of them in
   `tiles`, so that an item swisstopo adds or withdraws later is a refusal and never a change of
   the far colour;
-- `swissbuildings3d`: exactly {collection, edition, sheets: {<sheet>: {file, sha256}}}, every
-  sheet id an LK25 sixteenth (`sheets.SHEET_ID`);
-- `swisssurface3d` (brief M3-03): exactly {collection, resolution_m,
-  tiles: {<tile>: {edition, file, sha256}}}: each tile's edition is its own, one of the
-  config's `editions`, since a tile is published in one of several;
-- `swisstlm3d`: exactly {collection, edition, file, sha256}, the one national file.
+- `swissbuildings3d`: {collection, edition, sheets: {<sheet>: {file, sha256}}} (plus optional
+  sorted `absent` list for sheets with HTTP 404), every sheet id an LK25 sixteenth (`sheets.SHEET_ID`);
+- `swisssurface3d` (brief M3-03): {collection, resolution_m,
+  tiles: {<tile>: {edition, file, sha256}}} (plus optional sorted `absent` list): each tile's
+  edition is its own, one of the config's `editions`, since a tile is published in one of several;
+- `swisstlm3d`: exactly {collection, edition, file, sha256}, the one national file;
+- `swissboundaries3d`: exactly {collection, edition, file, sha256}, the one national FileGDB zip.
 
 Any other dataset is refused. The lock is written only by `python -m mattini lock terrain`,
-`lock buildings`, `lock photo`, `lock surface`, `lock tlm`, `lock regio` and `lock farphoto`,
+`lock buildings`, `lock photo`, `lock surface`, `lock tlm`, `lock regio`, `lock farphoto` and
+`lock boundaries`,
 each of which replaces its own entry and keeps every other (`with_entry`), and committed, like `uv.lock`; the
 `download` commands refuse a published checksum that differs from it (Hard Rule 5). Written
 deterministically: sorted keys, 2-space indent, UTF-8, LF, a final newline. A malformed
@@ -69,7 +72,7 @@ from mattini.world import REPO, World
 
 LOCK_PATH = REPO / "config" / "datasets.lock.json"
 LOCK_COMMAND = download.LOCK_COMMAND
-LOCK_COMMANDS = tuple(  # the seven commands that write the lock, in the order the help lists them
+LOCK_COMMANDS = tuple(  # the eight commands that write the lock, in the order the help lists them
     download.LOCK_COMMAND_OF[name]
     for name in (
         download.DATASET,
@@ -79,11 +82,12 @@ LOCK_COMMANDS = tuple(  # the seven commands that write the lock, in the order t
         download.TLM,
         download.REGIO,
         download.FARPHOTO,
+        download.BOUNDARIES,
     )
 )
 SCHEMA = 1
 TOP_LEVEL_KEYS = {"schema", "datasets"}
-DATASET_KEYS = {  # every dataset the lock knows, with its entry's exact key set
+DATASET_KEYS = {  # every dataset the lock knows, with its entry's required key set
     download.DATASET: {"collection", "edition", "resolution_m", "tiles"},
     download.BUILDINGS: {"collection", "edition", "sheets"},
     download.PHOTO: {"collection", "edition", "resolution_m", "tiles"},
@@ -91,7 +95,11 @@ DATASET_KEYS = {  # every dataset the lock knows, with its entry's exact key set
     download.TLM: {"collection", "edition", "file", "sha256"},
     download.REGIO: {"collection", "edition", "resolution_m", "tiles"},
     download.FARPHOTO: {"absent", "collection", "edition", "resolution_m", "tiles"},
+    download.BOUNDARIES: {"collection", "edition", "file", "sha256"},
 }
+OPTIONAL_ABSENT_DATASETS = frozenset(
+    {download.DATASET, download.PHOTO, download.SURFACE, download.BUILDINGS}
+)
 TILE_ENTRY_KEYS = {"file", "sha256"}  # one file of a tile or a sheet
 SURFACE_TILE_ENTRY_KEYS = {"edition", "file", "sha256"}  # a swissSURFACE3D tile: its edition too
 YEAR = re.compile(r"[0-9]{4}")
@@ -103,8 +111,50 @@ class LockError(ValueError):
     """The lock is missing or malformed; the message names the file and the commands."""
 
 
+def _tile_entry(
+    dataset: str,
+    world: World,
+    datasets: dict,
+    fetch_json: download.FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
+) -> dict:
+    """Build a 1 km tile lock entry (`swissalti3d` or `swissimage`)."""
+    config = download.dataset_of(datasets, dataset)
+    edition = download.edition_of(datasets, dataset)
+    assets, absent = download.published_tiles_with_absent(
+        dataset,
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        tiles=tiles,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
+    entry: dict = {
+        "collection": config["collection"],
+        "edition": edition,
+        "resolution_m": config["resolution_m"],
+        "tiles": {asset.tile: {"file": asset.name, "sha256": asset.sha256} for asset in assets},
+    }
+    if absent:
+        entry["absent"] = sorted(absent)
+    return entry
+
+
 def terrain_entry(
-    world: World, datasets: dict, fetch_json: download.FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: download.FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> dict:
     """The lock's swissALTI3D entry: the tiles of `area` at the pinned edition and resolution.
 
@@ -112,71 +162,133 @@ def terrain_entry(
     (brief M2-01, M1 R1 T-06). A datasets config without `swissalti3d` is a DownloadError
     naming config/datasets.json.
     """
-    alti = download.dataset_of(datasets, download.DATASET)
-    return {
-        "collection": alti["collection"],
-        "edition": download.edition_of(datasets, download.DATASET),
-        "resolution_m": alti["resolution_m"],
-        "tiles": {
-            asset.tile: {"file": asset.name, "sha256": asset.sha256}
-            for asset in download.published_assets(world, datasets, fetch_json, area=area)
-        },
-    }
+    return _tile_entry(
+        download.DATASET,
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        tiles=tiles,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
 
 
 def buildings_entry(
-    world: World, datasets: dict, fetch_json: download.FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: download.FetchJson,
+    *,
+    area: str,
+    sheets: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> dict:
     """The lock's swissBUILDINGS3D entry: the map sheets of `area` at the pinned edition.
 
-    From the STAC items only; the sheets are `download.area_sheets(world, area)`. A datasets
-    config without `swissbuildings3d` is a DownloadError naming config/datasets.json.
+    From the STAC items only; the sheets are `download.area_sheets(world, area)` unless
+    explicit `sheets` are passed. When `allow_absent` is True, HTTP 404 sheets (glaciers/Italy)
+    are recorded in sorted `absent` instead of failing.
     """
     buildings = download.dataset_of(datasets, download.BUILDINGS)
-    return {
+    found, absent = download.published_sheets_with_absent(
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        sheets=sheets,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
+    entry: dict = {
         "collection": buildings["collection"],
         "edition": download.edition_of(datasets, download.BUILDINGS),
-        "sheets": {
-            sheet.sheet: {"file": sheet.name, "sha256": sheet.sha256}
-            for sheet in download.published_sheets(world, datasets, fetch_json, area=area)
-        },
+        "sheets": {sheet.sheet: {"file": sheet.name, "sha256": sheet.sha256} for sheet in found},
     }
+    if absent:
+        entry["absent"] = sorted(absent)
+    return entry
 
 
-def photo_entry(world: World, datasets: dict, fetch_json: download.FetchJson, *, area: str) -> dict:
+def photo_entry(
+    world: World,
+    datasets: dict,
+    fetch_json: download.FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
+) -> dict:
     """The lock's SWISSIMAGE entry: the tiles of `area` at the pinned edition and resolution.
 
     From the STAC items only (brief M3-03); the checksum is stored in lower case.
     """
-    photo = download.dataset_of(datasets, download.PHOTO)
-    return {
-        "collection": photo["collection"],
-        "edition": download.edition_of(datasets, download.PHOTO),
-        "resolution_m": photo["resolution_m"],
-        "tiles": {
-            asset.tile: {"file": asset.name, "sha256": asset.sha256}
-            for asset in download.published_photo(world, datasets, fetch_json, area=area)
-        },
-    }
+    return _tile_entry(
+        download.PHOTO,
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        tiles=tiles,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
 
 
 def surface_entry(
-    world: World, datasets: dict, fetch_json: download.FetchJson, *, area: str
+    world: World,
+    datasets: dict,
+    fetch_json: download.FetchJson,
+    *,
+    area: str,
+    tiles: Iterable[str] | None = None,
+    allow_absent: bool = False,
+    workers: int | None = None,
 ) -> dict:
     """The lock's swissSURFACE3D entry: for every tile of `area`, the one edition it is in.
 
     From the STAC items only: every year in the config's `editions` is read per tile, and
-    exactly one must exist (`download.published_surface`), else a DownloadError names the
-    tile and the years found and nothing is written (brief M3-03).
+    exactly one must exist (`download.published_surface`), unless `allow_absent` is True (when
+    0 editions goes to `absent`).
     """
     surface = download.dataset_of(datasets, download.SURFACE)
-    return {
+    assets, absent = download.published_surface_with_absent(
+        world,
+        datasets,
+        fetch_json,
+        area=area,
+        tiles=tiles,
+        allow_absent=allow_absent,
+        workers=workers,
+    )
+    entry: dict = {
         "collection": surface["collection"],
         "resolution_m": surface["resolution_m"],
         "tiles": {
             asset.tile: {"edition": asset.edition, "file": asset.name, "sha256": asset.sha256}
-            for asset in download.published_surface(world, datasets, fetch_json, area=area)
+            for asset in assets
         },
+    }
+    if absent:
+        entry["absent"] = sorted(absent)
+    return entry
+
+
+def _national_entry(
+    dataset: str,
+    datasets: dict,
+    fetch_json: download.FetchJson,
+    published_fn: Callable[[dict, download.FetchJson], download.PublishedFile],
+) -> dict:
+    """Build a national FileGDB lock entry (`swisstlm3d` or `swissboundaries3d`)."""
+    config = download.dataset_of(datasets, dataset)
+    published = published_fn(datasets, fetch_json)
+    return {
+        "collection": config["collection"],
+        "edition": download.edition_of(datasets, dataset),
+        "file": published.name,
+        "sha256": published.sha256,
     }
 
 
@@ -185,14 +297,12 @@ def tlm_entry(datasets: dict, fetch_json: download.FetchJson) -> dict:
 
     From the STAC item only: no request goes to the file host, not even a HEAD (brief M3-03).
     """
-    tlm = download.dataset_of(datasets, download.TLM)
-    published = download.published_tlm(datasets, fetch_json)
-    return {
-        "collection": tlm["collection"],
-        "edition": download.edition_of(datasets, download.TLM),
-        "file": published.name,
-        "sha256": published.sha256,
-    }
+    return _national_entry(download.TLM, datasets, fetch_json, download.published_tlm)
+
+
+def boundaries_entry(datasets: dict, fetch_json: download.FetchJson) -> dict:
+    """The lock's swissBOUNDARIES3D entry: the one national FileGDB zip of the pinned edition."""
+    return _national_entry(download.BOUNDARIES, datasets, fetch_json, download.published_boundaries)
 
 
 def regio_entry(
@@ -313,6 +423,7 @@ _FITS = {
         absent=True,
         surrounds=True,
     ),
+    download.BOUNDARIES: _Fit(("collection", "edition"), None),
 }
 
 
@@ -324,31 +435,20 @@ def fit_problem(
     dataset: str,
     *,
     surroundings: dict | None = None,
+    ids: Iterable[str] | None = None,
 ) -> str | None:
     """Why the lock's entry for `dataset` does not fit the configs and `area`, or None.
 
     It fits when it exists, is for the datasets config's collection, edition and (where it
     has one) resolution, and pins exactly the tiles or map sheets the area needs
-    (`download.area_tiles`, `download.area_sheets`), none missing and none beside them: a
-    lock that pins others too would download and then be refused by the step and by
-    `manifest` (brief M3-01, M2 R1 I-04, M2 V1-P-01, V1-P-02, V1-P-07). swissSURFACE3D has
-    no one edition: every tile's own must be one of the config's `editions`. swissTLM3D is
-    one national file, so `world` and `area` are not read for it (None is fine). The text is
-    the whole refusal for the caller to raise in its own error class; it names the area (not
-    for the TLM) and the lock command that fixes it, `python -m mattini lock <x>`, and no
-    other command. A datasets config without `dataset` is a DownloadError naming
-    config/datasets.json (`download.dataset_of`), and so is one that lists `editions` where the
-    dataset needs one `edition` or the other way round (`download.edition_of`); an area the
-    sheet grid cannot place is one too. swissALTIRegio's tiles depend on the margin and
-    spacing of config/surroundings.json, and swissimage_far's cells on the margin alone: the
-    caller reads the file once (`surroundings.load_surroundings_config`) and gives its config as
-    `surroundings`, which is never read from the committed file here (the manifest and the steps
-    pass the one they were given). For those two datasets a call without it is a TypeError, a
-    caller's bug and no refusal; a config without settings for the area is a DownloadError
-    naming config/surroundings.json and the area; every other dataset ignores the keyword.
-    The two rules are `download.regio_tiles` and `download.farphoto_cells`, looked up when the
-    fit runs: swissimage_far's `tiles` and its `absent` cells together must be exactly the area's
-    cells, none missing, none beside them and none in both.
+    (`download.area_tiles`, `download.area_sheets`, or explicit `ids`), none missing and none
+    beside them: a lock that pins others too would download and then be refused by the step
+    and by `manifest` (brief M3-01, M2 R1 I-04, M2 V1-P-01, V1-P-02, V1-P-07). swissSURFACE3D
+    has no one edition: every tile's own must be one of the config's `editions`. swissTLM3D and
+    swissBOUNDARIES3D are national files, so `world` and `area` are not read for them (None
+    is fine). The text is the whole refusal for the caller to raise in its own error class; it
+    names the area (not for national files) and the lock command that fixes it,
+    `python -m mattini lock <x>`, and no other command.
     """
     if dataset not in _FITS:
         raise ValueError(f"no fit rule for dataset {dataset!r}: the lock knows {sorted(_FITS)}")
@@ -385,16 +485,29 @@ def fit_problem(
     pinned = entry.get(fit.files)
     if not isinstance(pinned, dict):
         return problem(f"has no {fit.files}")
-    needed = fit.ids(world, area, surroundings) if fit.surrounds else fit.ids(world, area)
-    if fit.absent:
-        return _absent_fit_problem(entry, pinned, needed, fit.files, problem)
-    missing = [part for part in needed if part not in pinned]
-    if missing:
-        return problem(f"pins no checksum for the {fit.files} {missing} of the area")
-    if set(pinned) != set(needed):
-        return problem(f"pins the {fit.files} {sorted(pinned)}, the area needs exactly {needed}")
+    if ids is not None:
+        needed = list(ids)
+    elif fit.surrounds:
+        needed = fit.ids(world, area, surroundings)
+    else:
+        needed = fit.ids(world, area)
+    has_absent = fit.absent or (dataset in OPTIONAL_ABSENT_DATASETS and "absent" in entry)
+    if has_absent:
+        absent_msg = _absent_fit_problem(entry, pinned, needed, fit.files, problem)
+        if absent_msg:
+            return absent_msg
+    else:
+        missing = [part for part in needed if part not in pinned]
+        if missing:
+            return problem(f"pins no checksum for the {fit.files} {missing} of the area")
+        if set(pinned) != set(needed):
+            return problem(
+                f"pins the {fit.files} {sorted(pinned)}, the area needs exactly {needed}"
+            )
     if fit.editions:
         for part in needed:
+            if part not in pinned:
+                continue
             edition = pinned[part].get("edition") if isinstance(pinned[part], dict) else None
             if edition not in config["editions"]:
                 return problem(
@@ -407,17 +520,19 @@ def fit_problem(
 def _absent_fit_problem(
     entry: dict, pinned: dict, needed: list[str], files: str, problem: Callable[[str], str]
 ) -> str | None:
-    """`fit_problem`'s rest for an entry with `absent` cells: they and the files are the ids.
+    """`fit_problem`'s rest for an entry with `absent` ids: they and the files are the ids.
 
-    Each refusal names the cells at fault (the first few: a margin changed from 0 to 20'000 would
+    Each refusal names the ids at fault (the first few: a margin changed from 0 to 20'000 would
     otherwise list some 1800 cells in one line).
     """
+    kind = files[:-1]
     absent = entry.get("absent")
     if not isinstance(absent, list) or not all(isinstance(cell, str) for cell in absent):
-        return problem("has no absent list of tile ids")
+        return problem(f"has no absent list of {kind} ids")
     both = [cell for cell in absent if cell in pinned]
     if both:
-        return problem(f"records the cells {_some(both)} both as pinned {files} and as absent")
+        noun = "cells" if files == "tiles" else files
+        return problem(f"records the {noun} {_some(both)} both as pinned {files} and as absent")
     missing = [cell for cell in needed if cell not in pinned and cell not in absent]
     if missing:
         return problem(
@@ -442,7 +557,7 @@ def shape_problem(lock: object) -> str | None:
     For the steps, which are given a lock in memory and refuse it in their own error class
     (brief M3-13): `fit_problem` asks whether the entries fit the configs and the area, this
     asks whether the lock is the lock's exact structure, every entry's key set, file name and
-    SHA-256 included. It names `the lock` and all seven lock commands, as `validate_lock` does.
+    SHA-256 included. It names `the lock` and all eight lock commands, as `validate_lock` does.
     """
     try:
         validate_lock(lock, "the lock")
@@ -570,7 +685,8 @@ def validate_lock(lock: object, path: Path | str) -> None:
         if name not in DATASET_KEYS:
             raise fail(f"unknown dataset {name!r}: the lock knows {sorted(DATASET_KEYS)}")
         keys = DATASET_KEYS[name]
-        if not isinstance(dataset, dict) or set(dataset) != keys:
+        allowed = keys | {"absent"} if name in OPTIONAL_ABSENT_DATASETS else keys
+        if not isinstance(dataset, dict) or not (keys <= set(dataset) <= allowed):
             raise fail(f"dataset {name!r} must have exactly the keys {sorted(keys)}")
         for key in ("collection", "edition"):
             if key in keys and (not isinstance(dataset[key], str) or not dataset[key]):
@@ -581,7 +697,7 @@ def validate_lock(lock: object, path: Path | str) -> None:
                 math.isfinite(resolution) and resolution > 0
             ):
                 raise fail(f"dataset {name!r}: resolution_m must be a positive number of metres")
-        if name == download.TLM:
+        if name in (download.TLM, download.BOUNDARIES):
             _check_file(f"dataset {name!r}", dataset, fail)
             continue
         if name == download.BUILDINGS:
@@ -604,22 +720,39 @@ def validate_lock(lock: object, path: Path | str) -> None:
                     f"{where}: edition must be a year like '2021', found {entry['edition']!r}"
                 )
             _check_file(where, entry, fail)
-        if name == download.FARPHOTO:
-            _check_absent(f"dataset {name!r}", dataset["absent"], parts, fail)
+        if "absent" in dataset:
+            _check_absent(
+                f"dataset {name!r}",
+                dataset["absent"],
+                parts,
+                fail,
+                pattern=pattern,
+                form=form,
+                kind=kind,
+            )
 
 
-def _check_absent(where: str, absent: object, tiles: dict, fail) -> None:
-    """Refuse an `absent` that is not a sorted list of distinct tile ids, none of them in `tiles`."""
+def _check_absent(
+    where: str,
+    absent: object,
+    parts: dict,
+    fail,
+    *,
+    pattern: re.Pattern[str] = TILE_ID,
+    form: str = "'<e km>-<n km>'",
+    kind: str = "tile",
+) -> None:
+    """Refuse an `absent` that is not a sorted list of distinct ids, none of them in `parts`."""
     if not isinstance(absent, list):
-        raise fail(f"{where}: absent must be a list of tile ids")
-    for cell in absent:
-        if not isinstance(cell, str) or not TILE_ID.fullmatch(cell):
-            raise fail(f"{where}: absent holds {cell!r}, but a tile id is '<e km>-<n km>'")
+        raise fail(f"{where}: absent must be a list of {kind} ids")
+    for part in absent:
+        if not isinstance(part, str) or not pattern.fullmatch(part):
+            raise fail(f"{where}: absent holds {part!r}, but a {kind} id is {form}")
     if absent != sorted(set(absent)):
         raise fail(f"{where}: absent must be sorted and without repeats")
-    for cell in absent:
-        if cell in tiles:
-            raise fail(f"{where}, tile {cell!r}: pinned in tiles and also listed in absent")
+    for part in absent:
+        if part in parts:
+            raise fail(f"{where}, {kind} {part!r}: pinned in {kind}s and also listed in absent")
 
 
 def _check_file(where: str, entry: dict, fail) -> None:

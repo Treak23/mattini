@@ -520,6 +520,13 @@ def _on(name, change):
     """A change to the dataset's entry, applied to the lock's `datasets` object."""
 
     def apply(datasets):
+        if name not in datasets and name == "swissboundaries3d":
+            datasets[name] = {
+                "collection": "ch.swisstopo.swissboundaries3d",
+                "edition": "2026-01",
+                "file": "swissboundaries3d_2026-01_2056_5728.gdb.zip",
+                "sha256": "0" * 64,
+            }
         change(datasets[name], datasets)
 
     return apply
@@ -527,7 +534,7 @@ def _on(name, change):
 
 def _field_cases():
     for name in lock.DATASET_KEYS:
-        if name not in COMMITTED_LOCK["datasets"]:
+        if name not in COMMITTED_LOCK["datasets"] and name != "swissboundaries3d":
             continue
         keys = lock.DATASET_KEYS[name]
         for value in ("", 5, None):

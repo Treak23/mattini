@@ -46,6 +46,7 @@ REGIO_SOURCE_TEXT = (  # config/datasets.json's swissaltiregio attribution (brie
 SPEC_LINES = [
     "swissalti3d 2024, © swisstopo",
     f"swissaltiregio 2026-06, {REGIO_SOURCE_TEXT}",
+    "swissboundaries3d 2026-01, © swisstopo",
     "swissbuildings3d 2020, © swisstopo",
     "swissimage 2023, © swisstopo",
     "swisssurface3d 2021-2022, © swisstopo",

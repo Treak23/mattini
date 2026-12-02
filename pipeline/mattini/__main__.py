@@ -1,15 +1,18 @@
 """Command line: `python -m mattini <command>`.
 
-`lock` and `download` take the same seven choices: terrain, buildings, photo, surface, tlm,
-regio or farphoto (swissALTIRegio, briefs v0.6.0-01 and v0.6.0-02: `lock regio` pins its tiles and
-`download regio` fetches and verifies them; SWISSIMAGE's 2 m asset over the surroundings, brief
-v0.6.0-05: `lock farphoto` pins its tiles and the cells that have none, `download farphoto`
-fetches and verifies the tiles, eight at once); they, `terrain` and `buildings` all serve the one
-area config/terrain.json names (briefs M2-01, M2-03, M2-04, M3-03; M1 R1 T-06): the area has one
-home. swissTLM3D (`tlm`) is national and has none. `lock <dataset>` writes that dataset's
-entry of config/datasets.lock.json and keeps every other entry (brief M2-03); the seven lock
-entries are written by the seven `lock` choices. `lock regio` and `download regio` take the
-tiles' margin and spacing for that area from config/surroundings.json, and `lock farphoto` and
+`lock` and `download` take the same eight choices: terrain, buildings, photo, surface, tlm,
+regio, farphoto or boundaries (swissALTIRegio, briefs v0.6.0-01 and v0.6.0-02: `lock regio`
+pins its tiles and `download regio` fetches and verifies them; SWISSIMAGE's 2 m asset over the
+surroundings, brief v0.6.0-05: `lock farphoto` pins its tiles and the cells that have none,
+`download farphoto` fetches and verifies the tiles, eight at once; swissBOUNDARIES3D,
+`lock boundaries` and `download boundaries` pin and fetch the national FileGDB zip); they,
+`terrain` and `buildings` all serve the one area config/terrain.json names (briefs M2-01,
+M2-03, M2-04, M3-03; M1 R1 T-06): the area has one home. swissTLM3D (`tlm`) and
+swissBOUNDARIES3D (`boundaries`) are national and have none. `lock <dataset>` writes that
+dataset's entry of config/datasets.lock.json and keeps every other entry (brief M2-03); the
+eight lock entries are written by the eight `lock` choices. `lock regio` and `download regio`
+take the tiles' margin and spacing for that area from config/surroundings.json, and
+`lock farphoto` and
 `download farphoto` its margin; the file is read once, by `surroundings.load_surroundings_config`
 (brief v0.6.0-07), and the config goes to the lock's entry, the download and the lock's fit; each
 ends in one `mattini: error:` line naming the file when it cannot, before swisstopo is asked
@@ -59,6 +62,7 @@ from pathlib import Path
 
 from mattini import (
     alpine,
+    boundaries,
     buildings,
     download,
     farcolour,
@@ -79,6 +83,7 @@ from mattini.world import WorldConfigError, load_world
 # the datasets `lock` and `download` serve: (their name in the configs and the lock, what
 # they are made of)
 DATASETS = {
+    "boundaries": (download.BOUNDARIES, "file"),
     "buildings": (download.BUILDINGS, "sheets"),
     "farphoto": (download.FARPHOTO, "tiles"),
     "photo": (download.PHOTO, "tiles"),
@@ -87,7 +92,7 @@ DATASETS = {
     "terrain": (download.DATASET, "tiles"),
     "tlm": (download.TLM, "file"),
 }
-# `lock` serves the same seven datasets as `download` (swissALTIRegio's download is brief
+# `lock` serves the same eight datasets as `download` (swissALTIRegio's download is brief
 # v0.6.0-02's, the far photo's brief v0.6.0-05's): one table, under both its names
 LOCK_DATASETS = DATASETS
 # the M3 steps, in pipeline order: what each builds from the downloads
@@ -107,7 +112,8 @@ DATASETS_HELP = (
     "tiles around the area, grown by the margin and spacing config/surroundings.json gives it; "
     "farphoto: SWISSIMAGE 2 m, its 1 km cells around the area, grown by the margin "
     "config/surroundings.json gives it; "
-    "all for the area config/terrain.json names; tlm: swissTLM3D, national (2.9 GB)"
+    "all for the area config/terrain.json names; tlm: swissTLM3D, national (2.9 GB); "
+    "boundaries: swissBOUNDARIES3D, national (18 MiB)"
 )
 
 
@@ -196,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         DatasetsConfigError,
         lock.LockError,
         download.DownloadError,
+        boundaries.BoundariesError,
         terrain.TerrainError,
         buildings.BuildingsError,
         photo.PhotoError,
@@ -226,10 +233,11 @@ def _lock(dataset: str) -> Path:
     before the first request, and its config goes to the entry; a config that reader refuses ends
     the command before swisstopo is asked anything.
     """
-    if dataset == "tlm":
+    if dataset in ("tlm", "boundaries"):
         datasets = load_datasets()
         current = lock.load_lock_or_none(lock.LOCK_PATH)
-        entry = lock.tlm_entry(datasets, download.urllib_fetch_json)
+        entry_fn = lock.tlm_entry if dataset == "tlm" else lock.boundaries_entry
+        entry = entry_fn(datasets, download.urllib_fetch_json)
     elif dataset in ("regio", "farphoto"):
         area = terrain.configured_area(terrain.load_terrain_config())
         world, datasets = load_world(), load_datasets()
@@ -295,6 +303,17 @@ def _download(dataset: str, out_root: Path) -> int:
             fetch_range,
             lock=pinned,
             progress=say,
+        )
+        count = 1
+    elif dataset == "boundaries":
+        datasets = load_datasets()
+        pinned = lock.load_lock(lock.LOCK_PATH)
+        download.download_boundaries(
+            datasets,
+            out_root,
+            download.urllib_fetch_json,
+            fetch_file,
+            lock=pinned,
         )
         count = 1
     else:

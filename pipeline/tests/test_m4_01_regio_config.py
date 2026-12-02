@@ -50,6 +50,7 @@ def test_the_committed_config_holds_swissaltiregio_as_measured():
     assert set(datasets) == {
         "swissaltiregio",
         "swissalti3d",
+        "swissboundaries3d",
         "swissbuildings3d",
         "swissimage",
         "swissimage_far",

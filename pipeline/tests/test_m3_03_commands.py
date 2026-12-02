@@ -155,6 +155,12 @@ def _pins_one_edition(name):
         (["lock", "photo"], "swissimage", _lists_editions("swissimage"), "one pinned edition"),
         (["lock", "tlm"], "swisstlm3d", _lists_editions("swisstlm3d"), "one pinned edition"),
         (
+            ["lock", "boundaries"],
+            "swissboundaries3d",
+            _lists_editions("swissboundaries3d"),
+            "one pinned edition",
+        ),
+        (
             ["lock", "buildings"],
             "swissbuildings3d",
             _lists_editions("swissbuildings3d"),
@@ -167,7 +173,7 @@ def _pins_one_edition(name):
             "a list of editions",
         ),
     ],
-    ids=["terrain", "photo", "tlm", "buildings", "surface"],
+    ids=["terrain", "photo", "tlm", "boundaries", "buildings", "surface"],
 )
 def test_the_wrong_kind_of_edition_is_a_refusal_before_any_request(
     monkeypatch, capsys, tmp_path, argv, name, change, needs
@@ -187,6 +193,7 @@ def test_raw_folder_is_the_edition_or_the_editions_joined():
     assert [download.raw_folder(datasets, name) for name in sorted(datasets)] == [
         "2024",  # swissalti3d
         "2026-06",  # swissaltiregio (brief v0.6.0-01): "swissalti3d" sorts before it
+        "2026-01",  # swissboundaries3d
         "2020",  # swissbuildings3d
         "2023",  # swissimage
         "2023",  # swissimage_far (brief v0.6.0-05): its own edition, the same year
