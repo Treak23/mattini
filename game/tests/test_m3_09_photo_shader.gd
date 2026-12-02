@@ -42,7 +42,7 @@ const PHOTO_LOOK := "\t// The photo look."
 const PLACEMENT_NAMES := "\\b(puv|muv|photo_rect|surfaces_rect|capture_shadow_rect)\\b"
 ## The calls that sample the photo, the flow and the mask.
 const PLACEMENT_SAMPLES := "texture\\(photo|texture\\(water_flow|texture\\(capture_shadow"
-const PLACEMENT_CALLS := "class_weights\\(|vec2 xz =|" + PLACEMENT_SAMPLES
+const PLACEMENT_CALLS := "\\bclass_weights\\(|vec2 xz =|" + PLACEMENT_SAMPLES
 const PLACEMENT_LINES := [
 	"uniform vec4 photo_rect = vec4(0.0, 0.0, 1.0, 1.0);",
 	# Brief v0.5.0-04: the capture shadows' rectangle, declared in its group after the photo's.
@@ -59,10 +59,10 @@ const PLACEMENT_LINES := [
 	"vec2 muv = (v_vertex.xz - capture_shadow_rect.xy) / capture_shadow_rect.zw;",
 	"float m = texture(capture_shadow, muv).r;",
 	"if (any(lessThan(muv, vec2(0.0))) || any(greaterThan(muv, vec2(1.0)))) {",
-	"if (any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0)))) {",
-	"vec4 classes = class_weights(xz);",
+	"bool in_photo = !(any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0))));",
+	"vec4 classes = tiled_enabled ? tiled_class_weights(xz) : class_weights(xz);",
 	# Brief v0.4.0-03: the flow is read on the classes' rectangle, its texel centres the cells'.
-	"vec4 t = texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);",
+	": texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);",
 ]
 ## class_weights, line by line: texel (c, r) at ((c + 0.5) / columns, (r + 0.5) / rows) of
 ## surfaces_rect, rows from the north, the four nearest texels read exactly and blended.
@@ -188,4 +188,29 @@ func test_exactly_one_statement_assigns_the_mask_uv() -> void:
 	assert_eq(assignments.size(), 1, "one assignment to muv: %s" % [assignments])
 	assert_eq(
 		assignments, PackedStringArray([PLACEMENT_LINES[MUV_LINE]]), "and it is the pinned one"
+	)
+
+
+func test_tiled_mode_uses_continuous_derivatives_and_texture_grad() -> void:
+	var text := FileAccess.get_file_as_string(PHOTO)
+	assert_true(
+		text.contains("uniform bool tiled_enabled = false;"), "tiled_enabled defaults false"
+	)
+	for fn in [
+		"tiled_photo_valley",
+		"tiled_photo_outer",
+		"tiled_shadow_valley",
+		"tiled_shadow_outer",
+		"tiled_flow_valley",
+		"tiled_flow_outer",
+	]:
+		assert_true(
+			text.contains("textureGrad(%s," % fn),
+			"%s is sampled with explicit continuous world derivatives via textureGrad" % fn
+		)
+	assert_true(
+		text.contains("texelFetch(tiled_surface_valley"), "valley surface classes use texelFetch"
+	)
+	assert_true(
+		text.contains("texelFetch(tiled_surface_outer"), "outer surface classes use texelFetch"
 	)

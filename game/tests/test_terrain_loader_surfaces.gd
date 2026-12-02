@@ -158,7 +158,11 @@ func _texture_uniforms() -> PackedStringArray:
 		return names
 	for uniform: Dictionary in shader.get_shader_uniform_list():
 		var uniform_name: String = uniform["name"]
-		if uniform["hint_string"] == "Texture2D" and not uniform_name.begins_with("_"):
+		if (
+			uniform["hint_string"] == "Texture2D"
+			and not uniform_name.begins_with("_")
+			and not uniform_name.begins_with("tiled_")
+		):
 			names.append(uniform_name)
 	return names
 
@@ -208,7 +212,7 @@ func test_the_flow_reaches_the_shader_on_the_classes_rectangle() -> void:
 		assert_eq(uniforms["water_flow"]["hint_string"], "Texture2D", "a sampler2D")
 	var flows := PackedStringArray()
 	for uniform_name: String in uniforms:
-		if uniform_name.contains("flow"):
+		if uniform_name.contains("flow") and not uniform_name.begins_with("tiled_"):
 			flows.append(uniform_name)
 	assert_eq(
 		flows,
@@ -329,3 +333,24 @@ func test_the_classes_without_a_photo_keep_the_clay_look() -> void:
 	assert_eq(_shader_path(_surfaces_only), CLAY_SHADER, "the photo shader needs the photo")
 	var params := _params(_surfaces_only)
 	assert_false(params.has("surfaces") and params["surfaces"] != null, "no classes are set")
+
+
+func test_tiled_flow_and_surface_array_uniforms_are_declared() -> void:
+	var uniforms := _public_uniforms()
+	for name in [
+		"tiled_photo_valley",
+		"tiled_photo_outer",
+		"tiled_shadow_valley",
+		"tiled_shadow_outer",
+		"tiled_surface_valley",
+		"tiled_surface_outer",
+		"tiled_flow_valley",
+		"tiled_flow_outer",
+	]:
+		assert_true(uniforms.has(name), "%s declared" % name)
+		assert_eq(
+			uniforms[name].get("hint_string"), "TextureLayered", "%s is TextureLayered" % name
+		)
+	for idx_name in ["tiled_photo_index", "tiled_shadow_index", "tiled_surface_index"]:
+		assert_true(uniforms.has(idx_name), "%s declared" % idx_name)
+		assert_eq(uniforms[idx_name].get("hint_string"), "Texture2D", "%s is Texture2D" % idx_name)

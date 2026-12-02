@@ -287,3 +287,183 @@ func test_a_png_that_is_not_greyscale_is_refused() -> void:
 	image.load_png_from_buffer(_fixture_png())
 	image.convert(Image.FORMAT_RGB8)
 	_assert_refused(_png_case(image.get_data(), Image.FORMAT_RGB8), "an RGB PNG", "L8")
+
+
+func _l8_png_info(cols: int, rows: int, fill_byte: int, overrides := {}) -> Dictionary:
+	var pixels := PackedByteArray()
+	pixels.resize(cols * rows)
+	pixels.fill(fill_byte)
+	for pos: Vector2i in overrides:
+		pixels[pos.y * cols + pos.x] = overrides[pos]
+	var img := Image.create_from_data(cols, rows, false, Image.FORMAT_L8, pixels)
+	var png := img.save_png_to_buffer()
+	return {"png": png, "sha256": _sha256(png), "pixels_sha256": _sha256(pixels)}
+
+
+func _write_tiled_surfaces_case(tile_m: float, box: Dictionary, specs: Array) -> String:
+	_cases += 1
+	var dir := SCRATCH_DIR.path_join("tiled_%d" % _cases)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("surfaces"))
+	var base := _parse(_manifest_path())
+	var world: Dictionary = base["world"]
+	world["origin_lv95"] = {"e": float(box["e_min"]), "n": float(box["n_max"])}
+	world["areas"] = {"tiled_test": box}
+	var world_sha := _sha256(JSON.stringify(world, "  ", true, true).to_utf8_buffer())
+	var tile_entries := []
+	for spec: Dictionary in specs:
+		var rel: String = spec["file"]
+		var f := FileAccess.open(dir.path_join(rel), FileAccess.WRITE)
+		f.store_buffer(spec["png"])
+		f.close()
+		var entry := {
+			"tile": spec["tile"],
+			"tier": spec["tier"],
+			"cell_m": spec["cell_m"],
+			"columns": spec["columns"],
+			"rows": spec["rows"],
+			"file": rel,
+			"sha256": spec["sha256"],
+			"pixels_sha256": spec["pixels_sha256"],
+		}
+		if spec.has("flow"):
+			var fspec: Dictionary = spec["flow"]
+			var ff := FileAccess.open(dir.path_join(fspec["file"]), FileAccess.WRITE)
+			ff.store_buffer(fspec["png"])
+			ff.close()
+			entry["flow"] = {
+				"cell_m": fspec["cell_m"],
+				"columns": fspec["columns"],
+				"rows": fspec["rows"],
+				"encoding": SurfaceGrid.FLOW_ENCODING,
+				"file": fspec["file"],
+				"sha256": fspec["sha256"],
+				"pixels_sha256": fspec["pixels_sha256"],
+			}
+		tile_entries.append(entry)
+	var manifest := {
+		"schema": 1,
+		"world": world,
+		"world_sha256": world_sha,
+		"surfaces":
+		{
+			"area": "tiled_test",
+			"format": SurfaceGrid.TILED_FORMAT,
+			"classes": SurfaceGrid.CLASSES,
+			"tile_m": tile_m,
+			"lv95_box": box,
+			"source":
+			{
+				"attribution": "© swisstopo",
+				"collection": "ch.swisstopo.swisstlm3d",
+				"dataset": "swisstlm3d",
+				"edition": "2026-02",
+			},
+			"tiles": tile_entries,
+			"world_sha256": world_sha,
+		},
+	}
+	var path := dir.path_join("manifest.json")
+	var out := FileAccess.open(path, FileAccess.WRITE)
+	out.store_string(JSON.stringify(manifest, "  ", true, true))
+	out.close()
+	return path
+
+
+func test_tiled_mixed_resolution_surface_grid_class_at_and_flow_at() -> void:
+	var tile_m := 8.0
+	var box := {"e_min": 2623000.0, "e_max": 2623016.0, "n_min": 1095992.0, "n_max": 1096008.0}
+	var e0 := roundi(float(box["e_min"]) / tile_m)
+	var n0 := roundi(float(box["n_min"]) / tile_m)
+	var nw_cls := _l8_png_info(40, 40, 1, {Vector2i(2, 3): 2})  # valley 0.2 m, water at (2, 3)
+	var nw_flw := _l8_png_info(4, 4, 0, {Vector2i(1, 2): 61})  # flow 2 m, code 61 = 90 deg (east)
+	var ne_cls := _l8_png_info(8, 8, 4, {Vector2i(5, 6): 3})  # outer 1.0 m, road=4, path=3 at (5,6)
+	var ne_flw := _l8_png_info(4, 4, 0, {Vector2i(0, 0): 1})  # code 1 = 0 deg (north, -z)
+	var sw_cls := _l8_png_info(8, 8, 0)  # outer 1.0 m, no flow object
+	var path := _write_tiled_surfaces_case(
+		tile_m,
+		box,
+		[
+			{
+				"tile": "%d-%d" % [e0, n0 + 1],
+				"tier": "valley",
+				"cell_m": 0.2,
+				"columns": 40,
+				"rows": 40,
+				"file": "surfaces/nw.png",
+				"png": nw_cls["png"],
+				"sha256": nw_cls["sha256"],
+				"pixels_sha256": nw_cls["pixels_sha256"],
+				"flow":
+				{
+					"cell_m": 2.0,
+					"columns": 4,
+					"rows": 4,
+					"file": "surfaces/nw_flow.png",
+					"png": nw_flw["png"],
+					"sha256": nw_flw["sha256"],
+					"pixels_sha256": nw_flw["pixels_sha256"],
+				},
+			},
+			{
+				"tile": "%d-%d" % [e0 + 1, n0 + 1],
+				"tier": "outer",
+				"cell_m": 1.0,
+				"columns": 8,
+				"rows": 8,
+				"file": "surfaces/ne.png",
+				"png": ne_cls["png"],
+				"sha256": ne_cls["sha256"],
+				"pixels_sha256": ne_cls["pixels_sha256"],
+				"flow":
+				{
+					"cell_m": 2.0,
+					"columns": 4,
+					"rows": 4,
+					"file": "surfaces/ne_flow.png",
+					"png": ne_flw["png"],
+					"sha256": ne_flw["sha256"],
+					"pixels_sha256": ne_flw["pixels_sha256"],
+				},
+			},
+			{
+				"tile": "%d-%d" % [e0, n0],
+				"tier": "outer",
+				"cell_m": 1.0,
+				"columns": 8,
+				"rows": 8,
+				"file": "surfaces/sw.png",
+				"png": sw_cls["png"],
+				"sha256": sw_cls["sha256"],
+				"pixels_sha256": sw_cls["pixels_sha256"],
+			},
+		]
+	)
+	var grid := SurfaceGrid.from_manifest(path, WorldConfig.from_manifest(path))
+	assert_not_null(grid, "tiled surface grid loads")
+	if grid == null:
+		return
+	assert_true(grid.is_tiled)
+	assert_eq(grid.valley_texture.get_layers(), 1)
+	assert_eq(grid.outer_texture.get_layers(), 2)
+	assert_eq(grid.flow_valley_texture.get_layers(), 1)
+	assert_eq(grid.flow_outer_texture.get_layers(), 2)
+	# Valley class_at: (2, 3) at 0.2 m is [0.4, 0.6) x [0.6, 0.8)
+	assert_eq(grid.class_at(0.5, 0.7), 2, "valley water texel")
+	assert_eq(grid.class_at(0.1, 0.1), 1, "valley rock texel")
+	# Outer class_at: NE starts at x = 8.0, z = 0.0 -> (5, 6) at 1.0 m is (13.5, 6.5)
+	assert_eq(grid.class_at(13.5, 6.5), 3, "outer path texel")
+	assert_eq(grid.class_at(8.5, 0.5), 4, "outer road texel")
+	# Absent SE tile and outside grid -> -1
+	assert_eq(grid.class_at(10.0, 10.0), -1, "absent SE tile returns -1")
+	assert_eq(grid.class_at(16.0, 0.0), -1, "east boundary is half-open")
+	# Flow checks
+	var f_nw := grid.flow_at(3.0, 5.0)  # cell (1, 2) in NW -> bearing 90 deg -> (+1, 0)
+	assert_almost_eq(f_nw, Vector2(1.0, 0.0), Vector2(0.02, 0.02), "NW valley flow east")
+	var f_ne := grid.flow_at(9.0, 1.0)  # cell (0, 0) in NE -> bearing 0 deg -> (0, -1)
+	assert_almost_eq(f_ne, Vector2(0.0, -1.0), Vector2(0.02, 0.02), "NE outer flow north")
+	assert_eq(grid.flow_at(2.0, 10.0), Vector2.ZERO, "SW tile without flow returns ZERO")
+	assert_eq(grid.flow_at(10.0, 10.0), Vector2.ZERO, "absent SE tile flow returns ZERO")
+	var params := grid.shader_params()
+	assert_same(params.get("tiled_surface_valley"), grid.valley_texture)
+	assert_same(params.get("tiled_flow_outer"), grid.flow_outer_texture)
+	assert_same(params.get("tiled_surface_index"), grid.index_texture)

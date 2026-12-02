@@ -402,3 +402,125 @@ func test_a_png_that_is_not_greyscale_is_refused() -> void:
 	image.load_png_from_buffer(_fixture_png())
 	image.convert(Image.FORMAT_RGB8)
 	_assert_refused(_png_case(image.get_data(), Image.FORMAT_RGB8), "an RGB PNG", "L8")
+
+
+func _l8_shadow_info(cols: int, rows: int, fill_byte: int, overrides := {}) -> Dictionary:
+	var pixels := PackedByteArray()
+	pixels.resize(cols * rows)
+	pixels.fill(fill_byte)
+	for pos: Vector2i in overrides:
+		pixels[pos.y * cols + pos.x] = overrides[pos]
+	var img := Image.create_from_data(cols, rows, false, Image.FORMAT_L8, pixels)
+	var png := img.save_png_to_buffer()
+	return {"png": png, "sha256": _sha256(png), "pixels_sha256": _sha256(pixels)}
+
+
+func _write_tiled_shadows_case(tile_m: float, box: Dictionary, specs: Array) -> String:
+	_cases += 1
+	var dir := SCRATCH_DIR.path_join("tiled_%d" % _cases)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("shadows"))
+	var base := _fixture_manifest()
+	var world: Dictionary = base["world"]
+	world["origin_lv95"] = {"e": float(box["e_min"]), "n": float(box["n_max"])}
+	world["areas"] = {"tiled_test": box}
+	var world_sha := _sha256(JSON.stringify(world, "  ", true, true).to_utf8_buffer())
+	var tile_entries := []
+	for spec: Dictionary in specs:
+		var rel: String = spec["file"]
+		var f := FileAccess.open(dir.path_join(rel), FileAccess.WRITE)
+		f.store_buffer(spec["png"])
+		f.close()
+		(
+			tile_entries
+			. append(
+				{
+					"tile": spec["tile"],
+					"tier": spec["tier"],
+					"cell_m": spec["cell_m"],
+					"columns": spec["columns"],
+					"rows": spec["rows"],
+					"file": rel,
+					"sha256": spec["sha256"],
+					"pixels_sha256": spec["pixels_sha256"],
+				}
+			)
+		)
+	var manifest := {
+		"schema": 1,
+		"world": world,
+		"world_sha256": world_sha,
+		"shadows":
+		{
+			"area": "tiled_test",
+			"format": CaptureShadowGrid.TILED_FORMAT,
+			"tile_m": tile_m,
+			"lv95_box": box,
+			"source": base["shadows"]["source"],
+			"sun": base["shadows"]["sun"],
+			"tiles": tile_entries,
+			"world_sha256": world_sha,
+		},
+	}
+	var path := dir.path_join("manifest.json")
+	var out := FileAccess.open(path, FileAccess.WRITE)
+	out.store_string(JSON.stringify(manifest, "  ", true, true))
+	out.close()
+	return path
+
+
+func test_tiled_mixed_resolution_shadow_grid_value_at_and_mipmaps() -> void:
+	var tile_m := 8.0
+	var box := {"e_min": 2623000.0, "e_max": 2623016.0, "n_min": 1095992.0, "n_max": 1096008.0}
+	var e0 := roundi(float(box["e_min"]) / tile_m)
+	var n0 := roundi(float(box["n_min"]) / tile_m)
+	var nw := _l8_shadow_info(16, 16, 0, {Vector2i(3, 4): 255})  # valley 0.5 m
+	var ne := _l8_shadow_info(4, 4, 255, {Vector2i(1, 2): 0})  # outer 2.0 m
+	var path := _write_tiled_shadows_case(
+		tile_m,
+		box,
+		[
+			{
+				"tile": "%d-%d" % [e0, n0 + 1],
+				"tier": "valley",
+				"cell_m": 0.5,
+				"columns": 16,
+				"rows": 16,
+				"file": "shadows/nw.png",
+				"png": nw["png"],
+				"sha256": nw["sha256"],
+				"pixels_sha256": nw["pixels_sha256"],
+			},
+			{
+				"tile": "%d-%d" % [e0 + 1, n0 + 1],
+				"tier": "outer",
+				"cell_m": 2.0,
+				"columns": 4,
+				"rows": 4,
+				"file": "shadows/ne.png",
+				"png": ne["png"],
+				"sha256": ne["sha256"],
+				"pixels_sha256": ne["pixels_sha256"],
+			},
+		]
+	)
+	var grid := _read(path)
+	assert_not_null(grid, "tiled capture shadow grid loads")
+	if grid == null:
+		return
+	assert_true(grid.is_tiled)
+	assert_eq([grid.valley_tile_count, grid.outer_tile_count], [1, 1])
+	assert_true(grid.valley_texture.has_mipmaps(), "valley shadows have mip chain")
+	assert_true(grid.outer_texture.has_mipmaps(), "outer shadows have mip chain")
+	# NW valley (0.5 m): texel (3, 4) is [1.5, 2.0) x [2.0, 2.5)
+	assert_eq(grid.value_at(1.75, 2.25), 255, "NW valley shadow texel")
+	assert_eq(grid.value_at(0.25, 0.25), 0, "NW valley lit texel")
+	# NE outer (2.0 m): starts at x=8.0, texel (1, 2) is [10.0, 12.0) x [4.0, 6.0)
+	assert_eq(grid.value_at(11.0, 5.0), 0, "NE outer lit texel")
+	assert_eq(grid.value_at(9.0, 1.0), 255, "NE outer shadow texel")
+	# Absent SW/SE tiles & outside -> -1
+	assert_eq(grid.value_at(2.0, 10.0), -1, "absent SW tile returns -1")
+	assert_eq(grid.value_at(16.0, 0.0), -1, "east edge half-open")
+	var params := grid.shader_params()
+	assert_same(params.get("tiled_shadow_valley"), grid.valley_texture)
+	assert_same(params.get("tiled_shadow_outer"), grid.outer_texture)
+	assert_same(params.get("tiled_shadow_index"), grid.index_texture)

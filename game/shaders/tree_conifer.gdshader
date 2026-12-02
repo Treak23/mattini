@@ -13,7 +13,8 @@
 //   level of the crown's width,
 //   times a look value. It is sampled here, in the vertex shader, from a source_color sampler:
 //   colours never ride on instance data, because the renderers treat that differently
-//   (brain.md H21).
+//   (brain.md H21). In tiled mode (tiled_enabled), 0.2 m valley tiles are sampled inside the
+//   valley mask and 1.0 m outer tiles outside it.
 // - Without a photo (photo_rect has no width or depth): a PLACEHOLDER green for the crown,
 //   labelled as one. The trunk's brown is a PLACEHOLDER too: the data gives no species and no
 //   bark. Neither is a measured colour.
@@ -27,6 +28,12 @@ uniform sampler2D photo : source_color, filter_linear_mipmap, repeat_disable;
 // Local x0, z0, width and depth of the photo, in metres: the rectangle the terrain's photo
 // covers. The default has no width: no photo.
 uniform vec4 photo_rect = vec4(0.0);
+// Tiled dual-tier photo sampling (disabled by default to preserve legacy single-texture mode).
+uniform bool tiled_enabled = false;
+uniform sampler2DArray tiled_photo_valley : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2DArray tiled_photo_outer : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D tiled_photo_index : hint_default_black, filter_nearest, repeat_disable;
+uniform vec4 tiled_photo_grid = vec4(0.0);
 // A look value (brief M3-11): the photo shows crowns in their own shadow, darker than the
 // trees' sunlit tops.
 uniform float crown_boost = 1.25;
@@ -58,7 +65,38 @@ void vertex() {
 	}
 	trunk = UV.x;
 	shade = mix(rim_shade, 1.0, UV.y);
-	if (photo_rect.z > 0.0 && photo_rect.w > 0.0) {
+	if (tiled_enabled && tiled_photo_grid.z > 0.0) {
+		float crown_width = 2.0 * length(MODEL_MATRIX[0].xyz);
+		vec2 rel = origin.xz - tiled_photo_grid.xy;
+		vec2 f_tile = floor(rel / tiled_photo_grid.z);
+		ivec2 tc = ivec2(f_tile);
+		ivec2 dims = textureSize(tiled_photo_index, 0);
+		if (tc.x >= 0 && tc.y >= 0 && tc.x < dims.x && tc.y < dims.y) {
+			vec4 idx = texelFetch(tiled_photo_index, tc, 0);
+			int tier = int(round(idx.b * 255.0));
+			int layer = int(round(idx.r * 255.0)) + int(round(idx.g * 255.0)) * 256;
+			vec2 tile_uv = (rel - f_tile * tiled_photo_grid.z) / tiled_photo_grid.z;
+			if (tier == 1) {
+				float texel = tiled_photo_grid.z / float(textureSize(tiled_photo_valley, 0).x);
+				float lod = log2(max(crown_width / texel, 1.0));
+				crown_color = min(
+					textureLod(tiled_photo_valley, vec3(tile_uv, float(layer)), lod).rgb * crown_boost,
+					vec3(1.0)
+				);
+			} else if (tier == 2) {
+				float texel = tiled_photo_grid.z / float(textureSize(tiled_photo_outer, 0).x);
+				float lod = log2(max(crown_width / texel, 1.0));
+				crown_color = min(
+					textureLod(tiled_photo_outer, vec3(tile_uv, float(layer)), lod).rgb * crown_boost,
+					vec3(1.0)
+				);
+			} else {
+				crown_color = placeholder_crown;
+			}
+		} else {
+			crown_color = placeholder_crown;
+		}
+	} else if (photo_rect.z > 0.0 && photo_rect.w > 0.0) {
 		// The crown's width in photo texels picks the mip level: a wide crown averages the
 		// photo under it.
 		float crown_width = 2.0 * length(MODEL_MATRIX[0].xyz);

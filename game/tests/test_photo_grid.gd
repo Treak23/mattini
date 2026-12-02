@@ -226,3 +226,182 @@ func test_jpegs_that_do_not_match_are_refused() -> void:
 	manifest["photo"]["sha256"] = _sha256(jpeg)
 	var path := _write_case(manifest, jpeg)
 	_assert_refused(path, _read(path), "a JPEG of another size")
+
+
+func _write_tiled_photo_case(
+	tile_m: float, box: Dictionary, tiles_spec: Array, tweak := Callable()
+) -> String:
+	_cases += 1
+	var dir := SCRATCH_DIR.path_join("tiled_%d" % _cases)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("photo"))
+	var base := _fixture_manifest()
+	var world: Dictionary = base["world"]
+	world["origin_lv95"] = {"e": float(box["e_min"]), "n": float(box["n_max"])}
+	world["areas"] = {"tiled_test": box}
+	var world_text := JSON.stringify(world, "  ", true, true)
+	var world_sha := _sha256(world_text.to_utf8_buffer())
+	var tile_entries := []
+	for spec: Dictionary in tiles_spec:
+		var rel: String = spec["file"]
+		var abs_path := dir.path_join(rel)
+		var jpg_bytes: PackedByteArray = spec["bytes"]
+		var file := FileAccess.open(abs_path, FileAccess.WRITE)
+		file.store_buffer(jpg_bytes)
+		file.close()
+		var entry := {
+			"tile": spec["tile"],
+			"tier": spec["tier"],
+			"cell_m": spec["cell_m"],
+			"columns": spec["columns"],
+			"rows": spec["rows"],
+			"file": rel,
+			"sha256": spec.get("sha256", _sha256(jpg_bytes)),
+		}
+		tile_entries.append(entry)
+	var manifest := {
+		"schema": 1,
+		"world": world,
+		"world_sha256": world_sha,
+		"photo":
+		{
+			"area": "tiled_test",
+			"format": PhotoGrid.TILED_FORMAT,
+			"tile_m": tile_m,
+			"lv95_box": box,
+			"source":
+			{
+				"attribution": "© swisstopo / Copernicus",
+				"dataset": "swissimage",
+				"edition": "2023",
+			},
+			"tiles": tile_entries,
+			"world_sha256": world_sha,
+		},
+	}
+	if tweak.is_valid():
+		tweak.call(manifest)
+	var path := dir.path_join("manifest.json")
+	var out := FileAccess.open(path, FileAccess.WRITE)
+	out.store_string(JSON.stringify(manifest, "  ", true, true))
+	out.close()
+	return path
+
+
+func _solid_jpg(cols: int, rows: int, color: Color) -> PackedByteArray:
+	var img := Image.create(cols, rows, false, Image.FORMAT_RGB8)
+	img.fill(color)
+	return img.save_jpg_to_buffer(0.95)
+
+
+func test_tiled_mixed_resolution_photo_grid_loads_valley_and_outer_arrays() -> void:
+	var tile_m := 8.0
+	var box := {"e_min": 2623000.0, "e_max": 2623016.0, "n_min": 1095992.0, "n_max": 1096008.0}
+	var e0 := roundi(float(box["e_min"]) / tile_m)
+	var n0 := roundi(float(box["n_min"]) / tile_m)
+	# 2x2 grid: NW (e0, n0+1) valley 0.2 m (40x40), NE (e0+1, n0+1) outer 1.0 m (8x8),
+	# SW (e0, n0) outer 1.0 m (8x8), SE (e0+1, n0) omitted/absent!
+	var tiles := [
+		{
+			"tile": "%d-%d" % [e0, n0 + 1],
+			"tier": "valley",
+			"cell_m": 0.2,
+			"columns": 40,
+			"rows": 40,
+			"file": "photo/nw.jpg",
+			"bytes": _solid_jpg(40, 40, Color(1.0, 0.0, 0.0)),
+		},
+		{
+			"tile": "%d-%d" % [e0 + 1, n0 + 1],
+			"tier": "outer",
+			"cell_m": 1.0,
+			"columns": 8,
+			"rows": 8,
+			"file": "photo/ne.jpg",
+			"bytes": _solid_jpg(8, 8, Color(0.0, 1.0, 0.0)),
+		},
+		{
+			"tile": "%d-%d" % [e0, n0],
+			"tier": "outer",
+			"cell_m": 1.0,
+			"columns": 8,
+			"rows": 8,
+			"file": "photo/sw.jpg",
+			"bytes": _solid_jpg(8, 8, Color(0.0, 0.0, 1.0)),
+		},
+	]
+	var path := _write_tiled_photo_case(tile_m, box, tiles)
+	var grid := _read(path)
+	assert_not_null(grid, "mixed-res tiled photo grid loads")
+	if grid == null:
+		return
+	assert_true(grid.is_tiled, "is_tiled is true")
+	assert_eq(grid.tile_m, 8.0)
+	assert_eq([grid.tiles_e, grid.tiles_n], [2, 2])
+	assert_eq([grid.valley_tile_count, grid.outer_tile_count], [1, 2])
+	assert_almost_eq(grid.valley_cell_m, 0.2, 1e-5)
+	assert_almost_eq(grid.outer_cell_m, 1.0, 1e-5)
+	assert_eq(grid.rect(), Vector4(0.0, 0.0, 16.0, 16.0))
+	assert_eq(grid.tile_grid_rect(), Vector4(0.0, 0.0, 8.0, 0.0))
+	assert_true(grid.valley_texture is Texture2DArray)
+	assert_true(grid.outer_texture is Texture2DArray)
+	assert_eq(grid.valley_texture.get_layers(), 1)
+	assert_eq(grid.outer_texture.get_layers(), 2)
+	assert_true(grid.valley_texture.has_mipmaps(), "valley Texture2DArray has mipmaps")
+	assert_true(grid.outer_texture.has_mipmaps(), "outer Texture2DArray has mipmaps")
+	var idx_img := grid.index_texture.get_image()
+	assert_eq(idx_img.get_size(), Vector2i(2, 2))
+	# NW (0,0) -> valley tier 1, layer 0
+	var p_nw := idx_img.get_pixel(0, 0)
+	assert_eq([p_nw.r8, p_nw.g8, p_nw.b8], [0, 0, PhotoGrid.TIER_VALLEY])
+	# NE (1,0) -> outer tier 2, layer 0
+	var p_ne := idx_img.get_pixel(1, 0)
+	assert_eq([p_ne.r8, p_ne.g8, p_ne.b8], [0, 0, PhotoGrid.TIER_OUTER])
+	# SW (0,1) -> outer tier 2, layer 1
+	var p_sw := idx_img.get_pixel(0, 1)
+	assert_eq([p_sw.r8, p_sw.g8, p_sw.b8], [1, 0, PhotoGrid.TIER_OUTER])
+	# SE (1,1) -> absent tier 0
+	var p_se := idx_img.get_pixel(1, 1)
+	assert_eq(p_se.b8, PhotoGrid.TIER_NONE)
+	var params := grid.shader_params()
+	assert_true(params.get("tiled_enabled"))
+	assert_same(params.get("tiled_photo_valley"), grid.valley_texture)
+	assert_same(params.get("tiled_photo_outer"), grid.outer_texture)
+	assert_same(params.get("tiled_photo_index"), grid.index_texture)
+
+
+func test_tiled_photo_refuses_bad_entries_and_oversized_tiles() -> void:
+	var tile_m := 8.0
+	var box := {"e_min": 2623000.0, "e_max": 2623008.0, "n_min": 1096000.0, "n_max": 1096008.0}
+	var e0 := roundi(float(box["e_min"]) / tile_m)
+	var n0 := roundi(float(box["n_min"]) / tile_m)
+	var jpg := _solid_jpg(8, 8, Color(0.2, 0.4, 0.6))
+	var base_tile := {
+		"tile": "%d-%d" % [e0, n0],
+		"tier": "outer",
+		"cell_m": 1.0,
+		"columns": 8,
+		"rows": 8,
+		"file": "photo/t.jpg",
+		"bytes": jpg,
+	}
+	var p_dup := _write_tiled_photo_case(
+		tile_m,
+		box,
+		[base_tile, base_tile],
+		func(m: Dictionary) -> void: m["photo"]["tiles"][1]["file"] = "photo/t.jpg"
+	)
+	_assert_refused(p_dup, _read(p_dup), "duplicate tiled photo entry", "duplicate")
+	var p_over := _write_tiled_photo_case(
+		tile_m,
+		box,
+		[base_tile],
+		func(m: Dictionary) -> void: m["photo"]["tiles"][0]["columns"] = 20000
+	)
+	_assert_refused(p_over, _read(p_over), "tile wider than 16384", "16384")
+	var p_sha := _write_tiled_photo_case(
+		tile_m,
+		box,
+		[base_tile],
+		func(m: Dictionary) -> void: m["photo"]["tiles"][0]["sha256"] = "0".repeat(64)
+	)
+	_assert_refused(p_sha, _read(p_sha), "bad tiled photo sha256", PHOTO_COMMAND)

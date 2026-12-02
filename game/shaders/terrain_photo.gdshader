@@ -21,7 +21,9 @@
 // ripples from two noise normal maps (NoiseTexture2D, made by TerrainLoader) tiling every 2 m
 // and 3.4 m that drift downstream along swissTLM3D's watercourse lines at 0.8 and 0.5 m/s
 // (brief v0.4.0-03: the flow texture water_flow, two phases crossfaded), the water's weight
-// eased over 1 m at the bank (water_weight).
+// eased over 1 m at the bank (water_weight). In tiled mode (tiled_enabled), 1 km valley/outer
+// Texture2DArray layers are indexed per tile and sampled via textureGrad with continuous world
+// derivatives to prevent mipmap seams at 1 km boundaries.
 
 shader_type spatial;
 render_mode blend_mix,depth_draw_opaque,cull_back,diffuse_burley,specular_schlick_ggx,skip_vertex_transform;
@@ -141,6 +143,24 @@ uniform float water_speed_b = 0.5;
 uniform float water_normal_strength = 0.35;
 // On water the photo's colour is multiplied by this: the photo's own river, a little darker.
 uniform float water_albedo = 0.9;
+
+group_uniforms tiled;
+// Tiled mixed-resolution mode (0.2 m / 0.5 m valley + 1.0 m / 2.0 m outer 1 km tiles).
+uniform bool tiled_enabled = false;
+uniform sampler2DArray tiled_photo_valley : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2DArray tiled_photo_outer : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D tiled_photo_index : hint_default_black, filter_nearest, repeat_disable;
+uniform vec4 tiled_photo_grid = vec4(0.0, 0.0, 1.0, 0.0);
+uniform sampler2DArray tiled_shadow_valley : hint_default_black, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2DArray tiled_shadow_outer : hint_default_black, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D tiled_shadow_index : hint_default_black, filter_nearest, repeat_disable;
+uniform vec4 tiled_shadow_grid = vec4(0.0, 0.0, 1.0, 0.0);
+uniform sampler2DArray tiled_surface_valley : hint_default_black, filter_nearest, repeat_disable;
+uniform sampler2DArray tiled_surface_outer : hint_default_black, filter_nearest, repeat_disable;
+uniform sampler2D tiled_surface_index : hint_default_black, filter_nearest, repeat_disable;
+uniform vec4 tiled_surface_grid = vec4(0.0, 0.0, 1.0, 0.0);
+uniform sampler2DArray tiled_flow_valley : hint_default_black, filter_linear, repeat_disable;
+uniform sampler2DArray tiled_flow_outer : hint_default_black, filter_linear, repeat_disable;
 group_uniforms;
 
 const float PHOTO_ROUGHNESS = 0.95;
@@ -264,6 +284,155 @@ void ground_detail(sampler2D albedo_tex, sampler2D normal_tex, vec2 xz, float sc
 		/ mean_luminance(albedo_tex);
 	vec3 t = unpack_normal(textureGrad(normal_tex, uv, ddx / scale, ddy / scale));
 	bump = vec3(t.x, 0.0, t.y);
+}
+
+// Looks up (col_tile, row_tile) in an RGBA8 index texture for world xz.
+// Returns ivec2(tier, layer): tier 0 outside/absent, 1 valley, 2 outer.
+ivec2 tiled_lookup(sampler2D index_tex, vec4 tile_grid, vec2 xz, out ivec2 tile_coord, out vec2 tile_uv) {
+	float tile_m = tile_grid.z;
+	if (tile_m <= 0.0) {
+		tile_coord = ivec2(0);
+		tile_uv = vec2(0.0);
+		return ivec2(0, 0);
+	}
+	vec2 rel = xz - tile_grid.xy;
+	vec2 f_tile = floor(rel / tile_m);
+	tile_coord = ivec2(f_tile);
+	tile_uv = (rel - f_tile * tile_m) / tile_m;
+	ivec2 dims = textureSize(index_tex, 0);
+	if (tile_coord.x < 0 || tile_coord.y < 0 || tile_coord.x >= dims.x || tile_coord.y >= dims.y) {
+		return ivec2(0, 0);
+	}
+	vec4 idx = texelFetch(index_tex, tile_coord, 0);
+	int tier = int(round(idx.b * 255.0));
+	int layer = int(round(idx.r * 255.0)) + int(round(idx.g * 255.0)) * 256;
+	return ivec2(tier, layer);
+}
+
+bool tiled_sample_photo(vec2 xz, vec2 ddx_xz, vec2 ddy_xz, out vec3 out_rgb) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_photo_index, tiled_photo_grid, xz, tc, tuv);
+	vec2 dpdx = ddx_xz / max(tiled_photo_grid.z, 1e-6);
+	vec2 dpdy = ddy_xz / max(tiled_photo_grid.z, 1e-6);
+	if (tl.x == 1) {
+		out_rgb = textureGrad(tiled_photo_valley, vec3(tuv, float(tl.y)), dpdx, dpdy).rgb;
+		return true;
+	}
+	if (tl.x == 2) {
+		out_rgb = textureGrad(tiled_photo_outer, vec3(tuv, float(tl.y)), dpdx, dpdy).rgb;
+		return true;
+	}
+	out_rgb = outside_albedo;
+	return false;
+}
+
+float tiled_sample_shadow(vec2 xz, vec2 ddx_xz, vec2 ddy_xz) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_shadow_index, tiled_shadow_grid, xz, tc, tuv);
+	vec2 dpdx = ddx_xz / max(tiled_shadow_grid.z, 1e-6);
+	vec2 dpdy = ddy_xz / max(tiled_shadow_grid.z, 1e-6);
+	if (tl.x == 1) {
+		return textureGrad(tiled_shadow_valley, vec3(tuv, float(tl.y)), dpdx, dpdy).r;
+	}
+	if (tl.x == 2) {
+		return textureGrad(tiled_shadow_outer, vec3(tuv, float(tl.y)), dpdx, dpdy).r;
+	}
+	return 0.0;
+}
+
+int tiled_fetch_class_at(vec2 sample_xz) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_surface_index, tiled_surface_grid, sample_xz, tc, tuv);
+	if (tl.x == 1) {
+		ivec2 px = textureSize(tiled_surface_valley, 0).xy;
+		ivec2 p = clamp(ivec2(floor(tuv * vec2(px))), ivec2(0), px - 1);
+		return int(texelFetch(tiled_surface_valley, ivec3(p, tl.y), 0).r * 255.0 + 0.5);
+	}
+	if (tl.x == 2) {
+		ivec2 px = textureSize(tiled_surface_outer, 0).xy;
+		ivec2 p = clamp(ivec2(floor(tuv * vec2(px))), ivec2(0), px - 1);
+		return int(texelFetch(tiled_surface_outer, ivec3(p, tl.y), 0).r * 255.0 + 0.5);
+	}
+	return 0;
+}
+
+int tiled_fetch_class_local(ivec2 tc, ivec2 p, ivec2 px, ivec2 tl) {
+	if (p.x >= 0 && p.y >= 0 && p.x < px.x && p.y < px.y) {
+		if (tl.x == 1) {
+			return int(texelFetch(tiled_surface_valley, ivec3(p, tl.y), 0).r * 255.0 + 0.5);
+		}
+		return int(texelFetch(tiled_surface_outer, ivec3(p, tl.y), 0).r * 255.0 + 0.5);
+	}
+	vec2 sample_xz = tiled_surface_grid.xy + (vec2(tc) + (vec2(p) + 0.5) / vec2(px)) * tiled_surface_grid.z;
+	return tiled_fetch_class_at(sample_xz);
+}
+
+vec4 tiled_class_weights(vec2 xz) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_surface_index, tiled_surface_grid, xz, tc, tuv);
+	if (tl.x == 0) {
+		return vec4(0.0);
+	}
+	ivec2 px = tl.x == 1 ? textureSize(tiled_surface_valley, 0).xy : textureSize(tiled_surface_outer, 0).xy;
+	vec2 t = tuv * vec2(px) - 0.5;
+	vec2 base = floor(t);
+	vec2 f = t - base;
+	ivec2 i0 = ivec2(base);
+	vec4 w = vec4(0.0);
+	for (int k = 0; k < 4; k++) {
+		ivec2 o = ivec2(k % 2, k / 2);
+		int c = tiled_fetch_class_local(tc, i0 + o, px, tl);
+		float b = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+		w += b * vec4(float(c == 1), float(c == 2), float(c == 3), float(c == 4));
+	}
+	return w;
+}
+
+float tiled_water_weight(vec2 xz) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_surface_index, tiled_surface_grid, xz, tc, tuv);
+	if (tl.x == 0) {
+		return 0.0;
+	}
+	ivec2 px = tl.x == 1 ? textureSize(tiled_surface_valley, 0).xy : textureSize(tiled_surface_outer, 0).xy;
+	float cell_m = tiled_surface_grid.z / float(px.x);
+	if (cell_m > 0.35) {
+		return smoothstep(0.0, 1.0, tiled_class_weights(xz).y);
+	}
+	vec2 t = tuv * vec2(px) - 0.5;
+	vec2 base = floor(t);
+	vec2 f = t - base;
+	ivec2 i0 = ivec2(base);
+	float share = 0.0;
+	for (int j = -2; j <= 3; j++) {
+		float wy = j == -2 ? 1.0 - f.y : (j == 3 ? f.y : 1.0);
+		for (int i = -2; i <= 3; i++) {
+			float wx = i == -2 ? 1.0 - f.x : (i == 3 ? f.x : 1.0);
+			int c = tiled_fetch_class_local(tc, i0 + ivec2(i, j), px, tl);
+			share += wx * wy * float(c == 2);
+		}
+	}
+	return smoothstep(0.0, 1.0, share / 25.0);
+}
+
+vec4 tiled_sample_flow(vec2 xz, vec2 ddx_xz, vec2 ddy_xz) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_surface_index, tiled_surface_grid, xz, tc, tuv);
+	vec2 dpdx = ddx_xz / max(tiled_surface_grid.z, 1e-6);
+	vec2 dpdy = ddy_xz / max(tiled_surface_grid.z, 1e-6);
+	if (tl.x == 1) {
+		return textureGrad(tiled_flow_valley, vec3(tuv, float(tl.y)), dpdx, dpdy);
+	}
+	if (tl.x == 2) {
+		return textureGrad(tiled_flow_outer, vec3(tuv, float(tl.y)), dpdx, dpdy);
+	}
+	return vec4(128.0 / 255.0, 128.0 / 255.0, 0.0, 1.0);
 }
 
 // Varyings & Types
@@ -467,14 +636,21 @@ void fragment() {
 	if (any(lessThan(muv, vec2(0.0))) || any(greaterThan(muv, vec2(1.0)))) {
 		m = 0.0;
 	}
+	bool in_photo = !(any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0))));
+	if (tiled_enabled) {
+		vec3 tiled_rgb = outside_albedo;
+		in_photo = tiled_sample_photo(xz, ddx_xz, ddy_xz, tiled_rgb);
+		albedo = tiled_rgb;
+		m = tiled_sample_shadow(xz, ddx_xz, ddy_xz);
+	}
 	albedo = min(albedo * (1.0 + (shadow_lift - 1.0) * m), vec3(1.0));
-	if (any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0)))) {
+	if (!in_photo) {
 		albedo = outside_albedo;
 	}
 	float roughness = PHOTO_ROUGHNESS;
 	vec3 bump = vec3(0.0);
 
-	vec4 classes = class_weights(xz); // rock, water, path, road
+	vec4 classes = tiled_enabled ? tiled_class_weights(xz) : class_weights(xz); // rock, water, path, road
 
 	// Rock: only on class rock, by the slope of the terrain.
 	float slope = acos(clamp(n.y, -1.0, 1.0));
@@ -511,9 +687,11 @@ void fragment() {
 	// Water: the photo's colour × water_albedo, roughness WATER_ROUGHNESS, its weight eased over
 	// 1 m at the bank; both ripple maps drift downstream along the flow, each read in two phases
 	// (p0, p1, half a period apart) whose weights (w0, w1) sum to 1 and are 0 at each restart.
-	float w_water = water_weight(xz);
+	float w_water = tiled_enabled ? tiled_water_weight(xz) : water_weight(xz);
 	if (w_water > 0.0) {
-		vec4 t = texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);
+		vec4 t = tiled_enabled
+			? tiled_sample_flow(xz, ddx_xz, ddy_xz)
+			: texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);
 		vec2 flow = (t.rg * 255.0 - 128.0) / 127.0 * t.b;
 		float p0 = fract(TIME / water_phase_s + water_phase(xz));
 		float p1 = fract(p0 + 0.5);

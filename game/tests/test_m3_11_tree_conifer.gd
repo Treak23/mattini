@@ -34,7 +34,7 @@ const PHOTO_LOOKUP_PATTERN := "\\buv\\b|photo_rect|textureLod\\(photo|vec3 origi
 const PHOTO_LOOKUP_LINES := [
 	"uniform vec4 photo_rect = vec4(0.0);",
 	"vec3 origin = MODEL_MATRIX[3].xyz;",
-	"if (photo_rect.z > 0.0 && photo_rect.w > 0.0) {",
+	"} else if (photo_rect.z > 0.0 && photo_rect.w > 0.0) {",
 	"float texel = photo_rect.z / float(textureSize(photo, 0).x);",
 	"vec2 uv = (origin.xz - photo_rect.xy) / photo_rect.zw;",
 	"crown_color = min(textureLod(photo, uv, lod).rgb * crown_boost, vec3(1.0));",
@@ -243,3 +243,22 @@ func test_the_crown_colour_is_read_from_the_photo_at_the_origin_by_the_pinned_li
 
 func _repo_file(rel: String) -> String:
 	return ProjectSettings.globalize_path("res://").path_join("..").path_join(rel)
+
+
+func test_tiled_dual_tier_uniforms_and_lookup() -> void:
+	var shader: Shader = load(TreeLoader.SHADER)
+	assert_not_null(shader)
+	var declared := {}
+	for uniform: Dictionary in shader.get_shader_uniform_list():
+		declared[uniform["name"]] = uniform
+	assert_eq(declared.get("tiled_enabled", {}).get("type"), TYPE_BOOL)
+	assert_eq(declared.get("tiled_photo_grid", {}).get("type"), TYPE_VECTOR4)
+	assert_eq(declared.get("tiled_photo_index", {}).get("hint_string"), "Texture2D")
+	assert_eq(declared.get("tiled_photo_valley", {}).get("hint_string"), "TextureLayered")
+	assert_eq(declared.get("tiled_photo_outer", {}).get("hint_string"), "TextureLayered")
+	var text := FileAccess.get_file_as_string(TreeLoader.SHADER)
+	assert_true(text.contains("uniform bool tiled_enabled = false;"))
+	assert_true(text.contains("uniform sampler2DArray tiled_photo_valley : source_color"))
+	assert_true(text.contains("uniform sampler2DArray tiled_photo_outer : source_color"))
+	assert_true(text.contains("textureLod(tiled_photo_valley"))
+	assert_true(text.contains("textureLod(tiled_photo_outer"))

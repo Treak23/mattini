@@ -77,8 +77,15 @@ const LIFT_LINES := [
 	"if (any(lessThan(muv, vec2(0.0))) || any(greaterThan(muv, vec2(1.0)))) {",
 	"m = 0.0;",
 	"}",
+	"bool in_photo = !(any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0))));",
+	"if (tiled_enabled) {",
+	"vec3 tiled_rgb = outside_albedo;",
+	"in_photo = tiled_sample_photo(xz, ddx_xz, ddy_xz, tiled_rgb);",
+	"albedo = tiled_rgb;",
+	"m = tiled_sample_shadow(xz, ddx_xz, ddy_xz);",
+	"}",
 	"albedo = min(albedo * (1.0 + (shadow_lift - 1.0) * m), vec3(1.0));",
-	"if (any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0)))) {",
+	"if (!in_photo) {",
 	"albedo = outside_albedo;",
 	"}",
 ]
@@ -86,6 +93,7 @@ const LIFT_LINES := [
 ## outside colour and the rules of rock, road, path and water (the water's: WATER_RULE_LINES).
 const ALBEDO_ASSIGNMENTS := [
 	"vec3 albedo = texture(photo, puv).rgb;",
+	"albedo = tiled_rgb;",
 	"albedo = min(albedo * (1.0 + (shadow_lift - 1.0) * m), vec3(1.0));",
 	"albedo = outside_albedo;",
 	"albedo *= mix(1.0, relative, w_rock);",
@@ -139,9 +147,11 @@ const WATER_PHASE_LINES := [
 ]
 ## The water rule in fragment(), from its weight to its end.
 const WATER_RULE_LINES := [
-	"float w_water = water_weight(xz);",
+	"float w_water = tiled_enabled ? tiled_water_weight(xz) : water_weight(xz);",
 	"if (w_water > 0.0) {",
-	"vec4 t = texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);",
+	"vec4 t = tiled_enabled",
+	"? tiled_sample_flow(xz, ddx_xz, ddy_xz)",
+	": texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);",
 	"vec2 flow = (t.rg * 255.0 - 128.0) / 127.0 * t.b;",
 	"float p0 = fract(TIME / water_phase_s + water_phase(xz));",
 	"float p1 = fract(p0 + 0.5);",
@@ -360,7 +370,11 @@ func test_without_a_mask_nothing_is_lifted_and_every_sampler_is_set() -> void:
 	var shader: Shader = load(PHOTO_SHADER)
 	for uniform: Dictionary in shader.get_shader_uniform_list():
 		var name: String = uniform["name"]
-		if uniform["hint_string"] == "Texture2D" and not name.begins_with("_"):
+		if (
+			uniform["hint_string"] == "Texture2D"
+			and not name.begins_with("_")
+			and not name.begins_with("tiled_")
+		):
 			assert_true(params.get(name) is Texture2D, "%s has a texture" % name)
 
 
@@ -409,7 +423,7 @@ func test_the_lift_is_the_first_rule_on_the_photo() -> void:
 				["group_uniforms capture_shadow;"]
 				+ MASK_UNIFORMS
 				+ LIFT_LINES.slice(1, 5)
-				+ [LIFT_LINES[6]]
+				+ [LIFT_LINES[11], LIFT_LINES[13]]
 			)
 		),
 		"no other line reads the mask or its rectangle"
@@ -449,18 +463,18 @@ func test_the_water_is_the_pinned_one() -> void:
 		_matching("\\bw_water\\b\\s*="), PackedStringArray([WATER_RULE_LINES[0]]), "one weight"
 	)
 	assert_eq(
-		_matching("water_weight\\("),
+		_matching("\\bwater_weight\\("),
 		PackedStringArray([WATER_WEIGHT_LINES[0], WATER_RULE_LINES[0]]),
 		"water_weight defined once and read once"
 	)
 	assert_eq(
 		_matching("water_phase\\("),
-		PackedStringArray([WATER_PHASE_LINES[0], WATER_RULE_LINES[4]]),
+		PackedStringArray([WATER_PHASE_LINES[0], WATER_RULE_LINES[6]]),
 		"the phase field defined once and read once"
 	)
 	assert_eq(
 		_matching("\\bwater_flow\\b"),
-		PackedStringArray([WATER_DECLARATIONS[2], WATER_RULE_LINES[2]]),
+		PackedStringArray([WATER_DECLARATIONS[2], WATER_RULE_LINES[4]]),
 		"the flow declared once and sampled once"
 	)
 
@@ -473,7 +487,7 @@ func test_a_whole_number_of_periods_fits_in_the_time_rollover() -> void:
 	# (brain.md H25).
 	assert_eq(
 		_matching("\\bTIME\\b"),
-		PackedStringArray([WATER_RULE_LINES[4]]),
+		PackedStringArray([WATER_RULE_LINES[6]]),
 		"TIME is read once, divided by water_phase_s inside fract"
 	)
 	var declared := _matching("^uniform float water_phase_s\\s*=")

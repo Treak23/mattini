@@ -178,7 +178,138 @@ func _check() -> bool:
 	var samples := _samples(camera, with_classes)
 	var ok := _check_photo(samples, with_classes, photo, surfaces)
 	ok = _check_classes(samples, with_classes, without_water, surfaces, classes) and ok
+	ok = await _check_tiled_seam(terrain, camera) and ok
 	return ok
+
+
+func _make_seam_tile_jpg(
+	cols: int, rows: int, seam_east: bool, seam_south: bool
+) -> PackedByteArray:
+	var img := Image.create(cols, rows, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.0, 0.0, 0.0))
+	var bw := maxi(cols / 4, 2)
+	var bh := maxi(rows / 4, 2)
+	var x_start := cols - bw if seam_east else 0
+	var y_start := rows - bh if seam_south else 0
+	for y in rows:
+		for x in cols:
+			if (x >= x_start and x < x_start + bw) or (y >= y_start and y < y_start + bh):
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0))
+	return img.save_jpg_to_buffer(0.95)
+
+
+func _check_tiled_seam(terrain: Terrain3D, camera: FreeFlyCamera) -> bool:
+	var tiled_dir := WORLD_DIR.path_join("tiled_seam")
+	DirAccess.make_dir_recursive_absolute(tiled_dir.path_join("photo"))
+	var box := {"e_min": 2623000.0, "e_max": 2623016.0, "n_min": 1095992.0, "n_max": 1096008.0}
+	var tile_m := 8.0
+	var e0 := roundi(float(box["e_min"]) / tile_m)
+	var n0 := roundi(float(box["n_min"]) / tile_m)
+	var specs := [
+		["%d-%d" % [e0, n0 + 1], "valley", 0.2, 40, 40, "photo/nw.jpg", true, true],
+		["%d-%d" % [e0 + 1, n0 + 1], "valley", 0.2, 40, 40, "photo/ne.jpg", false, true],
+		["%d-%d" % [e0, n0], "outer", 1.0, 8, 8, "photo/sw.jpg", true, false],
+		["%d-%d" % [e0 + 1, n0], "outer", 1.0, 8, 8, "photo/se.jpg", false, false],
+	]
+	var tile_entries := []
+	for s: Array in specs:
+		var jpg := _make_seam_tile_jpg(s[3], s[4], s[6], s[7])
+		var f := FileAccess.open(tiled_dir.path_join(s[5]), FileAccess.WRITE)
+		f.store_buffer(jpg)
+		f.close()
+		(
+			tile_entries
+			. append(
+				{
+					"tile": s[0],
+					"tier": s[1],
+					"cell_m": s[2],
+					"columns": s[3],
+					"rows": s[4],
+					"file": s[5],
+					"sha256": CompleteWorld.sha256(jpg),
+				}
+			)
+		)
+	var world := {
+		"schema": 1,
+		"crs": {"horizontal": "EPSG:2056", "vertical": "EPSG:5728"},
+		# Map e_min=2623000 -> x=1016, n_max=1096008 -> z=10 so 2x2 seam sits at (1024, 18).
+		"origin_lv95": {"e": 2621984.0, "n": 1096018.0},
+		"height_offset_m": 0.0,
+		"axes": {"x": "+e", "y": "+h", "z": "-n"},
+		"areas": {"seam": box},
+	}
+	var world_sha := CompleteWorld.sha256(JSON.stringify(world, "  ", true, true).to_utf8_buffer())
+	var manifest := {
+		"schema": 1,
+		"world": world,
+		"world_sha256": world_sha,
+		"photo":
+		{
+			"area": "seam",
+			"format": PhotoGrid.TILED_FORMAT,
+			"tile_m": tile_m,
+			"lv95_box": box,
+			"source": {"attribution": "© swisstopo", "dataset": "swissimage", "edition": "2023"},
+			"tiles": tile_entries,
+			"world_sha256": world_sha,
+		},
+	}
+	var mpath := tiled_dir.path_join("manifest.json")
+	var mf := FileAccess.open(mpath, FileAccess.WRITE)
+	mf.store_string(JSON.stringify(manifest, "  ", true, true))
+	mf.close()
+
+	var tiled_photo := PhotoGrid.from_manifest(mpath, WorldConfig.from_manifest(mpath))
+	if tiled_photo == null:
+		return Common.report(
+			"tiled_seam", PackedStringArray(["PhotoGrid.from_manifest failed"]), ""
+		)
+	var params := tiled_photo.shader_params()
+	for k: String in params:
+		terrain.material.set_shader_param(k, params[k])
+	# Clear single-image classes and shadows so only the tiled photo seam is measured.
+	var empty_cls := ImageTexture.create_from_image(
+		Image.create_empty(1, 1, false, Image.FORMAT_L8)
+	)
+	terrain.material.set_shader_param("surfaces", empty_cls)
+	terrain.material.set_shader_param("capture_shadow", empty_cls)
+	# Oblique grazing camera looking north across the 2x2 intersection (1024.0, LEVEL, 18.0).
+	camera.set_view(Vector3(1024.0, LEVEL + 2.5, 22.0), 0.0, -deg_to_rad(30.0))
+	var image := await Common.capture(self)
+	Common.save(image, "render_tiled_seam")
+
+	var lums := PackedFloat64Array()
+	for py in image.get_height():
+		for px in image.get_width():
+			var at := Vector2(px + 0.5, py + 0.5)
+			var origin := camera.project_ray_origin(at)
+			var direction := camera.project_ray_normal(at)
+			if direction.y >= -0.01:
+				continue
+			var p := origin + direction * ((LEVEL - origin.y) / direction.y)
+			if absf(p.x - 1024.0) <= 1.2 and absf(p.z - 18.0) <= 1.2:
+				lums.append(Common.lum(image.get_pixel(px, py)))
+
+	var failures := PackedStringArray()
+	if lums.size() < 200:
+		failures.append("only %d seam samples" % lums.size())
+	else:
+		var sorted := lums.duplicate()
+		sorted.sort()
+		var min_l := sorted[0]
+		var med_l := sorted[sorted.size() / 2]
+		if med_l < 100.0:
+			failures.append("median %.2f too dark" % med_l)
+		if min_l < 0.75 * med_l:
+			failures.append("mip seam drop: min %.2f < 75%% of median %.2f" % [min_l, med_l])
+		return Common.report(
+			"tiled_seam",
+			failures,
+			"min %.2f median %.2f over %d oblique pixels" % [min_l, med_l, lums.size()]
+		)
+	return Common.report("tiled_seam", failures, "")
 
 
 ## The pixels over the terrain with the world point under each: [px, py, x, z].
