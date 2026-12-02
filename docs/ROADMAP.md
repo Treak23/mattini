@@ -6,7 +6,7 @@ Open items only. Shipped and answered items live in `docs/history/` and
 
 ## Open now
 
-**Release 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.8.0; `docs/releases/v0.8.0.md`), built from `main` `b5908b6`.** `FB-011` fixed and archived; owner RTX 4090 test feedback (`FB-012`: glacier trees from DSM/DTM epoch gap, frame lag, and removing placeholder 3D trees from the base map) filed in `docs/feedback/INBOX.md` and decided as Option A (`SPEC §13 row 62`) for `0.9.0`.
+**Release 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.8.0; `docs/releases/v0.8.0.md`), built from `main` `b5908b6`.** `FB-011` fixed and archived; owner RTX 4090 test feedback (`FB-012`: glacier trees / removing placeholder 3D trees, decided as Option A `SPEC §13 row 62`; `FB-013`: dull slate daytime sky and valley horizon olive bleed) filed in `docs/feedback/INBOX.md` for `0.9.0`.
 
 **Release 0.7.0 ("The Alpine Ring & Far Shadows") — published by the owner 2026-12-02 (https://github.com/Treak23/mattini/releases/tag/v0.7.0; `docs/releases/v0.7.0.md`).** Owner RTX 4090 feedback `FB-011` addressed in `0.8.0` and archived.
 
@@ -16,7 +16,7 @@ DONE in two lanes (`docs/briefs/v0.6.0-plan.md`); the whole-range review's one P
 clone green (pytest 4309, GUT 78 scripts, 561 tests, 23'084 asserts; the manifest 328'184 bytes `a5a3ef65…`); the dry run (17 min)
 and the real run (12 min) green on GitHub. `mattini.pck` differs between builds (brain.md H15), so does each build's archives.
 
-**Next up:** `0.9.0`: `FB-012` Option A — remove generic placeholder 3D trees from the base map (`SPEC §13 row 62`), keeping the base map strictly true to real measured geodata and deferring 3D tree objects to specific game branches/forks. M5 Stages 1 and 2 are complete in `0.8.0` (466-tile Zermatt municipality source map, mixed-resolution derived game with 25 valley 0.5 m tiles + 441 outer 2.0 m tiles, `1,972,453` trees, `2,554` buildings, `60 × 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far, `FB-011` distant shadow fix). Subsequent releases: bridges as decks from swissTLM3D (about 3 batches); the move to Godot 4.8 when it is stable and GUT supports it (Terrain3D 1.1.0-stable, 2026-10-30, supports 4.5 to 4.8; GUT's latest 9.7.1 names no 4.8; Godot 4.8 beta 2, 2026-10-29); M6 weather and walking.
+**Next up:** `0.9.0`: `FB-012` Option A — remove generic placeholder 3D trees from the base map (`SPEC §13 row 62`, keeping the base map strictly true to real measured geodata and deferring 3D tree objects to specific game branches/forks); `FB-013` — alpine blue daytime sky and fix `GROUND_COLOUR` valley horizon olive bleed into sky and aerial perspective. M5 Stages 1 and 2 are complete in `0.8.0` (466-tile Zermatt municipality source map, mixed-resolution derived game with 25 valley 0.5 m tiles + 441 outer 2.0 m tiles, `1,972,453` trees, `2,554` buildings, `60 × 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far, `FB-011` distant shadow fix). Subsequent releases: bridges as decks from swissTLM3D (about 3 batches); the move to Godot 4.8 when it is stable and GUT supports it (Terrain3D 1.1.0-stable, 2026-10-30, supports 4.5 to 4.8; GUT's latest 9.7.1 names no 4.8; Godot 4.8 beta 2, 2026-10-29); M6 weather and walking.
 
 **Release 0.5.0 — published by the owner 2026-10-31 (https://github.com/Treak23/mattini/releases/tag/v0.5.0; `docs/releases/v0.5.0.md`).**
 
@@ -78,7 +78,7 @@ The project's direction (the owner, 2026-10-27; SPEC §13 row 50): this reposito
 accurate as the data allows; each game is a branch or fork that takes what it needs.
 
 1. (0.4.0 to 0.8.0, shipped/built: the river's direction, the moving sun, the softened photo shadows, the haze, GitHub Releases, the far mountains drawn, the 16 x 12 km alpine ring and 8K 30 km shadows, and M5 Stages 1 & 2 — the 466-tile Zermatt municipality with mixed-resolution terrain, trees, buildings, Sentinel-2 border/surroundings colour, 90 km camera far, and FB-011 distant shadow fix)
-2. 0.9.0: Remove generic placeholder 3D trees from the base map (`FB-012` Option A, `SPEC §13 row 62` — pure measured map data; 3D trees deferred to game branches/forks)
+2. 0.9.0: Remove generic placeholder 3D trees from the base map (`FB-012` Option A, `SPEC §13 row 62` — pure measured map data; 3D trees deferred to game branches/forks) and fix daytime alpine sky colour + valley horizon olive bleed (`FB-013`)
 3. Bridges as decks from swissTLM3D (about 3 batches)
 4. M6 Weather and walking
 - When Godot 4.8 is out of beta: the move to it (the owner, 2026-10-27), a release of its own once Terrain3D and

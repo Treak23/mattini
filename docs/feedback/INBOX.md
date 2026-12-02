@@ -6,6 +6,17 @@ sequential across both files. Pull --rebase before every commit.
 
 ## Open
 
+### FB-013 · 2026-12-02 · bug · Sky / 0.8.0 dull slate-grey daytime sky and olive-yellow valley horizon band
+Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
+Build: 0.8.0 (`build/release-0.8.0/mattini-0.8.0-linux/mattini.x86_64`)
+Impact: degraded
+Owner's words: "also sky colour is weird, should be blue? is that the haze again? note the horizon down the valley"
+What happened: Daytime sky reads dark muted slate-grey (`RGB ~72, 86, 105`) with a wide grey sun halo instead of clear alpine blue, and looking down the open Mattertal valley shows a glowing yellowish-olive band (`RGB 123, 133, 120`) at the horizon. Root cause in `game/shaders/sky_physical.gdshader` and `game/scripts/sky/sky_rig.gd`: (1) stock Godot `PhysicalSkyMaterial` defaults (`turbidity = 10.0`, dim `exposure = 1.0`) combined with `SkyRig.EXPOSURE_DAY = 0.70` and Filmic tonemapping crush the daytime sky to grey-slate; (2) `SkyRig.GROUND_COLOUR = Color(2.946, 3.032, 1.999)` (`SPEC §13 row 52`, bright yellow-green valley bounce) bleeds up to `+5.7°` above the geometric horizon via `smoothstep(-0.1, 0.1, dot(UP, EYEDIR))` and also tints the distant valley fog through `fog_aerial_perspective = 1.0`.
+Expected: Clear alpine blue daytime sky and clean horizon down the valley without yellow-green ground-bounce bleed (while preserving shaded vertical wall ambient light).
+Repro / where exactly: Free-fly camera in 0.8.0 looking toward the sun over the Matterhorn/peaks (`FB-013-a.png`) and looking north down the open Mattertal valley toward the 0° horizon (`FB-013-b.png`). Time of day not stated (daytime).
+Screenshots: shots/FB-013-a.png (daytime view toward the sun showing dark slate-grey sky and pale grey solar halo); shots/FB-013-b.png (elevated view north down the Mattertal valley showing dark slate upper sky and a yellowish-olive horizon band and distant valley haze).
+Possibly same as: FB-004 (item 1 READ note: "dull grey-blue sky")
+
 ### FB-012 · 2026-12-02 · design · Trees and performance / 0.8.0 owner test: trees on glacier, lag, and removing placeholder 3D trees from base map
 Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
 Build: 0.8.0 (`build/release-0.8.0/mattini-0.8.0-linux/mattini.x86_64`)
