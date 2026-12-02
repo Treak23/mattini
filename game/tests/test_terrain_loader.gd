@@ -114,3 +114,181 @@ func test_nothing_outside_the_regions() -> void:
 		assert_true(
 			is_nan(_terrain.data.get_height(_at(o["local_xz"]))), "%s: no height" % o["name"]
 		)
+
+
+func _make_tile(
+	id: String, spacing: float, cols: int, row_count: int, x0: float, z0: float, fill_fn: Callable
+) -> TerrainGrid.TerrainTile:
+	var t := TerrainGrid.TerrainTile.new()
+	t.tile = id
+	t.spacing_m = spacing
+	t.columns = cols
+	t.rows = row_count
+	t.x_min = x0
+	t.z_min = z0
+	t.heights = PackedFloat32Array()
+	t.heights.resize(cols * row_count)
+	var has_nan := false
+	for r in row_count:
+		for c in cols:
+			var h: float = fill_fn.call(x0 + c * spacing, z0 + r * spacing)
+			t.heights[r * cols + c] = h
+			if not is_finite(h):
+				has_nan = true
+	t.has_holes = has_nan
+	return t
+
+
+func _tiled_grid(spacing: float, tile_list: Array[TerrainGrid.TerrainTile]) -> TerrainGrid:
+	var g := TerrainGrid.new()
+	g.area = "synthetic"
+	g.spacing_m = spacing
+	g.height_offset_m = 0.0
+	g.attribution = "© swisstopo"
+	g.tiles = tile_list
+	var min_x := INF
+	var min_z := INF
+	var max_x := -INF
+	var max_z := -INF
+	var any_holes := false
+	for t in tile_list:
+		min_x = minf(min_x, t.x_min)
+		min_z = minf(min_z, t.z_min)
+		max_x = maxf(max_x, t.x_min + (t.columns - 1) * spacing)
+		max_z = maxf(max_z, t.z_min + (t.rows - 1) * spacing)
+		if t.has_holes:
+			any_holes = true
+	g.x_min = min_x
+	g.z_min = min_z
+	g.columns = roundi((max_x - min_x) / spacing) + 1
+	g.rows = roundi((max_z - min_z) / spacing) + 1
+	g.has_holes = any_holes
+	g._build_tile_index()
+	return g
+
+
+func test_sparse_tiled_grid_skips_empty_regions_and_pads_nan_holes() -> void:
+	# Tile 1 at (0, 0)..(1000, 1000) touches regions (0, 0).
+	# Tile 2 at (3072, 3072)..(4072, 4072) touches regions (3, 3) and (4, 4)? No: 3072..4072 -> (3, 3).
+	# Tile 3 at (5120, 0)..(6120, 1000) is all NaN -> its regions must be skipped!
+	var t1 := _make_tile(
+		"t1",
+		2.0,
+		501,
+		501,
+		0.0,
+		0.0,
+		func(x: float, z: float) -> float:
+			if x >= 100.0 and x <= 120.0 and z >= 100.0 and z <= 120.0:
+				return NAN
+			return 42.0
+	)
+	var t2 := _make_tile(
+		"t2", 2.0, 501, 501, 3072.0, 3072.0, func(_x: float, _z: float) -> float: return 88.0
+	)
+	var t3 := _make_tile(
+		"t3", 2.0, 501, 501, 5120.0, 0.0, func(_x: float, _z: float) -> float: return NAN
+	)
+	var grid := _tiled_grid(2.0, [t1, t2, t3])
+	var terrain := TerrainLoader.create(grid, self)
+	assert_not_null(terrain)
+	var locs := terrain.data.get_region_locations()
+	locs.sort()
+	assert_eq(locs, [Vector2i(0, 0), Vector2i(3, 3)], "empty and all-NaN regions are skipped")
+	assert_almost_eq(terrain.data.get_height(Vector3(10.0, 0.0, 10.0)), 42.0, 0.01)
+	assert_almost_eq(terrain.data.get_height(Vector3(3100.0, 0.0, 3100.0)), 88.0, 0.01)
+	assert_true(terrain.data.get_control_hole(Vector3(110.0, 0.0, 110.0)), "NaN vertex is a hole")
+	assert_true(
+		is_nan(terrain.data.get_height(Vector3(110.0, 0.0, 110.0))), "NaN vertex has NaN height"
+	)
+	terrain.free()
+
+
+func test_dual_tier_create_tiered_punches_interior_valley_and_prefers_valley_height_at() -> void:
+	var outer_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile(
+			"o0", 2.0, 501, 501, -1000.0, 0.0, func(_x: float, _z: float) -> float: return 100.0
+		),
+		_make_tile(
+			"o1", 2.0, 501, 501, 0.0, 0.0, func(_x: float, _z: float) -> float: return 100.0
+		),
+	]
+	var valley_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile(
+			"v1", 0.5, 2001, 2001, 0.0, 0.0, func(_x: float, _z: float) -> float: return 250.0
+		),
+	]
+	var outer := _tiled_grid(2.0, outer_tiles)
+	outer.valley_grid = _tiled_grid(0.5, valley_tiles)
+
+	var tiered := TerrainLoader.create_tiered(outer, self)
+	assert_not_null(tiered)
+	var outer_node := tiered.get_node_or_null(TerrainLoader.TERRAIN_NAME) as Terrain3D
+	var valley_node := tiered.get_node_or_null(TerrainLoader.VALLEY_TERRAIN_NAME) as Terrain3D
+	assert_not_null(outer_node, "outer Terrain node exists")
+	assert_not_null(valley_node, "TerrainValley node exists")
+	assert_eq(outer_node.vertex_spacing, 2.0)
+	assert_eq(outer_node.region_size, 512)
+	assert_eq(valley_node.vertex_spacing, 0.5)
+	assert_eq(valley_node.region_size, 2048)
+
+	# Strictly interior valley vertex in outer is punched as hole (prevents z-fighting).
+	assert_true(outer_node.data.get_control_hole(Vector3(200.0, 0.0, 200.0)))
+	# Boundary vertex at x = 0.0 stays solid in outer so no crack opens at the seam.
+	assert_false(outer_node.data.get_control_hole(Vector3(0.0, 0.0, 200.0)))
+	assert_almost_eq(outer_node.data.get_height(Vector3(-500.0, 0.0, 200.0)), 100.0, 0.01)
+
+	# TerrainLoader.height_at prefers valley 0.5 m inside [0, 1000], cleanly falls back outside.
+	assert_almost_eq(TerrainLoader.height_at(tiered, 200.0, 200.0), 250.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, 0.0, 200.0), 250.0, 0.01)
+	assert_almost_eq(
+		TerrainLoader.height_at(tiered, -0.2, 200.0),
+		100.0,
+		0.01,
+		"just outside valley falls back cleanly to 2.0 m outer without dipping toward 0.0"
+	)
+	assert_almost_eq(TerrainLoader.height_at(tiered, -500.0, 200.0), 100.0, 0.01)
+	assert_true(is_nan(TerrainLoader.height_at(tiered, -1050.0, 200.0)))
+	tiered.free()
+
+
+func test_large_span_over_10x10km_has_zero_max_pixels_errors() -> void:
+	# Spans 12 x 12 km outer ([-6000, +6000]) and 11 x 11 km valley ([-5500, +5500],
+	# >22k x 22k equivalent at 0.5 m = >484M pixels > Image::MAX_PIXELS = 268,435,456).
+	var outer_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile(
+			"ow", 2.0, 501, 501, -6000.0, -6000.0, func(_x: float, _z: float) -> float: return 310.0
+		),
+		_make_tile(
+			"oe", 2.0, 501, 501, 5000.0, 5000.0, func(_x: float, _z: float) -> float: return 320.0
+		),
+	]
+	var valley_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile(
+			"vw",
+			0.5,
+			2001,
+			2001,
+			-5500.0,
+			-5500.0,
+			func(_x: float, _z: float) -> float: return 410.0
+		),
+		_make_tile(
+			"ve", 0.5, 2001, 2001, 4500.0, 4500.0, func(_x: float, _z: float) -> float: return 420.0
+		),
+	]
+	var outer := _tiled_grid(2.0, outer_tiles)
+	outer.valley_grid = _tiled_grid(0.5, valley_tiles)
+	var before_errors := get_errors().size()
+	var tiered := TerrainLoader.create_tiered(outer, self)
+	assert_eq(
+		get_errors().size(), before_errors, "no MAX_PIXELS or engine errors on >10x10 km span"
+	)
+	var valley_node := tiered.get_node(TerrainLoader.VALLEY_TERRAIN_NAME) as Terrain3D
+	assert_lt(valley_node.data.get_region_count(), 16, "empty interior regions skipped")
+	assert_almost_eq(TerrainLoader.height_at(tiered, -5000.0, -5000.0), 410.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, 5000.0, 5000.0), 420.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, -5800.0, -5800.0), 310.0, 0.01)
+	assert_almost_eq(TerrainLoader.height_at(tiered, 5800.0, 5800.0), 320.0, 0.01)
+	assert_true(is_nan(TerrainLoader.height_at(tiered, 0.0, 0.0)), "unoccupied gap stays NaN")
+	tiered.free()

@@ -103,6 +103,7 @@ func _code_lines(path: String) -> PackedStringArray:
 func test_clay_terrain_uses_10_lods_of_size_64_and_sets_grid_rect() -> void:
 	assert_eq(_clay_terrain.mesh_lods, 10)
 	assert_eq(_clay_terrain.mesh_size, 64)
+	assert_almost_eq(TerrainLoader.VISIBILITY_END_M, 32768.0, 0.001)
 	var expected := Vector4(_clay_grid.x_min, _clay_grid.z_min, 4 * 0.5, 6 * 0.5)
 	assert_eq(_params(_clay_terrain).get("grid_rect"), expected)
 	var neg_grid := _flat_grid(2.0, 6, 4, -1020.0, -2040.0)

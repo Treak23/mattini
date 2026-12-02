@@ -204,3 +204,196 @@ func test_heights_files_that_do_not_match_are_refused() -> void:
 	for why: String in cases:
 		var path := _write_case(_fixture_manifest(), cases[why])
 		_assert_refused(path, _read(path), why)
+
+
+func _sha256_bytes(data: PackedByteArray) -> String:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(data)
+	return ctx.finish().hex_encode()
+
+
+func _make_tile_bytes(cols: int, rows: int, fill_fn: Callable) -> PackedByteArray:
+	var arr := PackedFloat32Array()
+	arr.resize(cols * rows)
+	for r in rows:
+		for c in cols:
+			arr[r * cols + c] = fill_fn.call(c, r)
+	return arr.to_byte_array()
+
+
+func _write_tiled_case(mutate_manifest := Callable(), skip_file := "") -> String:
+	_cases += 1
+	var dir := SCRATCH_DIR.path_join("case_%d" % _cases)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("terrain/outer"))
+	DirAccess.make_dir_recursive_absolute(dir.path_join("terrain/valley"))
+	var base := _fixture_manifest()
+	var origin_e := 2623000.0
+	var origin_n := 1096000.0
+	base["world"]["origin_lv95"] = {"e": origin_e, "n": origin_n}
+	base["world"]["height_offset_m"] = 0.0
+	base["world"]["areas"] = {
+		"municipality":
+		{
+			"e_min": 2622000.0,
+			"e_max": 2624000.0,
+			"n_min": 1095000.0,
+			"n_max": 1096000.0,
+		}
+	}
+	var outer_tiles := []
+	for e_km in [2622, 2623]:
+		var rel := "terrain/outer/%d-1095.f32" % e_km
+		var cols := 501
+		var rows := 501
+		var bytes := _make_tile_bytes(
+			cols,
+			rows,
+			func(c: int, _r: int) -> float:
+				return 100.0 + float(e_km - 2622) * 10.0 + float(c) * 0.01
+		)
+		if rel != skip_file:
+			var f := FileAccess.open(dir.path_join(rel), FileAccess.WRITE)
+			f.store_buffer(bytes)
+			f.close()
+		(
+			outer_tiles
+			. append(
+				{
+					"tile": "%d-1095" % e_km,
+					"file": rel,
+					"sha256": _sha256_bytes(bytes),
+					"columns": cols,
+					"rows": rows,
+					"lv95_box":
+					{
+						"e_min": float(e_km * 1000),
+						"e_max": float((e_km + 1) * 1000),
+						"n_min": 1095000.0,
+						"n_max": 1096000.0,
+					},
+				}
+			)
+		)
+	var v_rel := "terrain/valley/2623-1095.f32"
+	var v_bytes := _make_tile_bytes(
+		2001,
+		2001,
+		func(c: int, r: int) -> float: return 250.0 + float(c) * 0.001 + float(r) * 0.002
+	)
+	if v_rel != skip_file:
+		var vf := FileAccess.open(dir.path_join(v_rel), FileAccess.WRITE)
+		vf.store_buffer(v_bytes)
+		vf.close()
+	var valley_tiles := [
+		{
+			"tile": "2623-1095",
+			"file": v_rel,
+			"sha256": _sha256_bytes(v_bytes),
+			"columns": 2001,
+			"rows": 2001,
+		}
+	]
+	base["terrain"] = {
+		"area": "municipality",
+		"format": "float32-le",
+		"lv95_box":
+		{
+			"e_min": 2622000.0,
+			"e_max": 2624000.0,
+			"n_min": 1095000.0,
+			"n_max": 1096000.0,
+		},
+		"source": base["terrain"]["source"],
+		"world_sha256": base["world_sha256"],
+		"tiers":
+		{
+			"outer": {"spacing_m": 2.0, "tiles": outer_tiles},
+			"valley": {"spacing_m": 0.5, "tiles": valley_tiles},
+		},
+	}
+	if mutate_manifest.is_valid():
+		mutate_manifest.call(base)
+	var path := dir.path_join("manifest.json")
+	var mf := FileAccess.open(path, FileAccess.WRITE)
+	mf.store_string(JSON.stringify(base, "  ", true, true))
+	mf.close()
+	return path
+
+
+func test_dual_tier_tiled_manifest_prefers_valley_and_falls_back_to_outer() -> void:
+	var path := _write_tiled_case()
+	var world := WorldConfig.from_manifest(path)
+	var grid := TerrainGrid.from_tiled_manifest(path, world)
+	assert_not_null(grid, "from_tiled_manifest reads a dual-tier manifest")
+	if grid == null:
+		return
+	assert_true(grid.is_tiled())
+	assert_true(grid.has_dual_tiers())
+	assert_eq(grid.spacing_m, 2.0)
+	assert_eq(grid.tiles.size(), 2)
+	assert_eq(grid.x_min, -1000.0)
+	assert_eq(grid.z_min, 0.0)
+	assert_eq(grid.columns, 1001)
+	assert_eq(grid.rows, 501)
+	assert_not_null(grid.valley_grid)
+	assert_eq(grid.valley_grid.spacing_m, 0.5)
+	assert_eq(grid.valley_grid.x_min, 0.0)
+	assert_eq(grid.valley_grid.z_min, 0.0)
+	# Inside valley (x in [0, 1000]): height_at returns 0.5 m valley (~250+), not 2.0 m (~110+).
+	assert_almost_eq(grid.height_at(5.0, 10.0), 250.0 + 10.0 * 0.001 + 20.0 * 0.002, 0.001)
+	# Outside valley (x = -500.0): height_at falls back to 2.0 m outer height (~102.5).
+	assert_almost_eq(grid.height_at(-500.0, 10.0), 100.0 + 250.0 * 0.01, 0.001)
+	# Outside both tiers: NAN.
+	assert_true(is_nan(grid.height_at(-1005.0, 10.0)))
+	# from_manifest also accepts tiled manifests seamlessly.
+	var via_from_manifest := TerrainGrid.from_manifest(path, world)
+	assert_not_null(via_from_manifest)
+	assert_true(via_from_manifest.has_dual_tiers())
+
+
+func test_single_tier_tiled_manifest_is_read() -> void:
+	var path := _write_tiled_case(
+		func(m: Dictionary) -> void:
+			var outer: Dictionary = m["terrain"]["tiers"]["outer"]
+			m["terrain"].erase("tiers")
+			m["terrain"]["spacing_m"] = outer["spacing_m"]
+			m["terrain"]["tiles"] = outer["tiles"]
+	)
+	var grid := TerrainGrid.from_tiled_manifest(path, WorldConfig.from_manifest(path))
+	assert_not_null(grid)
+	if grid == null:
+		return
+	assert_true(grid.is_tiled())
+	assert_false(grid.has_dual_tiers())
+	assert_eq(grid.tiles.size(), 2)
+	assert_almost_eq(grid.height(250, 0), 102.5, 0.001)
+
+
+func test_tiled_manifest_refusals() -> void:
+	# Non-tiled manifest refused by from_tiled_manifest.
+	var legacy := _write_case(_fixture_manifest(), _fixture_heights())
+	var legacy_grid := TerrainGrid.from_tiled_manifest(legacy, WorldConfig.from_manifest(legacy))
+	_assert_refused(legacy, legacy_grid, "non-tiled manifest", "tiers or tiles")
+
+	# Missing tile .f32 names command / ReleaseBuild hint.
+	var missing := _write_tiled_case(Callable(), "terrain/valley/2623-1095.f32")
+	_assert_refused(
+		missing,
+		TerrainGrid.from_tiled_manifest(missing, WorldConfig.from_manifest(missing)),
+		"missing tile heights",
+		TERRAIN_COMMAND
+	)
+
+	# Wrong spacing on a tile, unknown tier, and tile outside lv95_box.
+	var cases := {
+		"wrong tile spacing":
+		func(m: Dictionary) -> void: m["terrain"]["tiers"]["valley"]["tiles"][0]["spacing_m"] = 1.0,
+		"unknown tier name": func(m: Dictionary) -> void: m["terrain"]["tiers"]["alpine"] = {},
+		"tile outside terrain lv95_box":
+		func(m: Dictionary) -> void: m["terrain"]["lv95_box"]["e_max"] = 2623000.0,
+		"wrong type tiers": func(m: Dictionary) -> void: m["terrain"]["tiers"] = [],
+	}
+	for why: String in cases:
+		var p := _write_tiled_case(cases[why])
+		_assert_refused(p, TerrainGrid.from_tiled_manifest(p, WorldConfig.from_manifest(p)), why)

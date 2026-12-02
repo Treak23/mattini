@@ -317,6 +317,10 @@ func _check() -> bool:
 
 	caster.free()
 	photo_terrain.free()
+	await process_frame
+
+	var tiered_res := await _check_dual_tier_12km(camera, reasons)
+
 	camera.free()
 	sun.free()
 	moon.free()
@@ -334,7 +338,7 @@ func _check() -> bool:
 		]
 	)
 	summary += (
-		"photo(2km=%d,6km=%d,27.5km=%d,strips6=%s,strips27.5=%s,out=%d) shadow_4.8km=%d px"
+		"photo(2km=%d,6km=%d,27.5km=%d,strips6=%s,strips27.5=%s,out=%d) "
 		% [
 			photo_res["px_2km"],
 			photo_res["px_6km"],
@@ -342,11 +346,105 @@ func _check() -> bool:
 			photo_res["strips_6km"],
 			photo_res["strips_far"],
 			photo_res["outside_far"],
-			shadow_px,
 		]
+	)
+	summary += (
+		"shadow_4.8km=%d px tiered_12km(total=%d,outer=%d,valley=%d)"
+		% [shadow_px, tiered_res["total"], tiered_res["outer"], tiered_res["valley"]]
 	)
 	if reasons.is_empty():
 		print("RENDER distance: PASS " + summary)
 		return true
 	print("RENDER distance: FAIL %s; %s" % ["; ".join(reasons), summary])
 	return false
+
+
+func _make_tile(
+	id: String, spacing: float, cols: int, row_count: int, x0: float, z0: float, h: float
+) -> TerrainGrid.TerrainTile:
+	var t := TerrainGrid.TerrainTile.new()
+	t.tile = id
+	t.spacing_m = spacing
+	t.columns = cols
+	t.rows = row_count
+	t.x_min = x0
+	t.z_min = z0
+	t.heights = PackedFloat32Array()
+	t.heights.resize(cols * row_count)
+	t.heights.fill(h)
+	return t
+
+
+func _make_tiled_grid(spacing: float, tile_list: Array[TerrainGrid.TerrainTile]) -> TerrainGrid:
+	var g := TerrainGrid.new()
+	g.area = "synthetic_12km"
+	g.spacing_m = spacing
+	g.height_offset_m = 1600.0
+	g.attribution = "© swisstopo"
+	g.tiles = tile_list
+	var min_x := INF
+	var min_z := INF
+	var max_x := -INF
+	var max_z := -INF
+	for t in tile_list:
+		min_x = minf(min_x, t.x_min)
+		min_z = minf(min_z, t.z_min)
+		max_x = maxf(max_x, t.x_min + (t.columns - 1) * spacing)
+		max_z = maxf(max_z, t.z_min + (t.rows - 1) * spacing)
+	g.x_min = min_x
+	g.z_min = min_z
+	g.columns = roundi((max_x - min_x) / spacing) + 1
+	g.rows = roundi((max_z - min_z) / spacing) + 1
+	g._build_tile_index()
+	return g
+
+
+func _check_dual_tier_12km(camera: Camera3D, reasons: PackedStringArray) -> Dictionary:
+	# 12 x 12 km outer (2.0 m) + >10 x 10 km valley span (0.5 m, >22k x 22k px equivalent).
+	var outer_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile("ow_nw", 2.0, 501, 501, -6000.0, -6000.0, H_LOCAL),
+		_make_tile("ow_se", 2.0, 501, 501, 5000.0, 5000.0, H_LOCAL),
+		_make_tile("ow_c", 2.0, 501, 501, -1000.0, 0.0, H_LOCAL),
+		_make_tile("ow_e", 2.0, 501, 501, 0.0, 0.0, H_LOCAL),
+	]
+	var valley_tiles: Array[TerrainGrid.TerrainTile] = [
+		_make_tile("vw_nw", 0.5, 2001, 2001, -5500.0, -5500.0, H_LOCAL),
+		_make_tile("vw_se", 0.5, 2001, 2001, 4500.0, 4500.0, H_LOCAL),
+		_make_tile("vw_c", 0.5, 2001, 2001, 0.0, 0.0, H_LOCAL),
+	]
+	var outer := _make_tiled_grid(2.0, outer_tiles)
+	outer.valley_grid = _make_tiled_grid(0.5, valley_tiles)
+
+	var tiered := TerrainLoader.create_tiered(outer, root)
+	var outer_node := tiered.get_node(TerrainLoader.TERRAIN_NAME) as Terrain3D
+	var valley_node := tiered.get_node(TerrainLoader.VALLEY_TERRAIN_NAME) as Terrain3D
+
+	camera.fov = 50.0
+	camera.position = Vector3(0.0, H_LOCAL + 4000.0, 14000.0)
+	camera.look_at(Vector3(0.0, H_LOCAL, 0.0), Vector3.UP)
+
+	tiered.visible = true
+	var both_img := await Common.capture(self)
+	tiered.visible = false
+	var none_img := await Common.capture(self)
+	tiered.visible = true
+
+	valley_node.visible = false
+	var outer_img := await Common.capture(self)
+	valley_node.visible = true
+	outer_node.visible = false
+	var valley_img := await Common.capture(self)
+	outer_node.visible = true
+
+	var total_px := _diff_pixels(both_img, none_img, THRESHOLD)
+	var outer_px := _diff_pixels(outer_img, none_img, THRESHOLD)
+	var valley_px := _diff_pixels(valley_img, none_img, THRESHOLD)
+	if total_px < MIN_PIXELS_2KM:
+		reasons.append("tiered_12km total %d below %d" % [total_px, MIN_PIXELS_2KM])
+	if outer_px < MIN_PIXELS_FAR:
+		reasons.append("tiered_12km outer %d below %d" % [outer_px, MIN_PIXELS_FAR])
+	if valley_px < MIN_PIXELS_FAR:
+		reasons.append("tiered_12km valley %d below %d" % [valley_px, MIN_PIXELS_FAR])
+
+	tiered.free()
+	return {"total": total_px, "outer": outer_px, "valley": valley_px}

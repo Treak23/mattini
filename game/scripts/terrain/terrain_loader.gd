@@ -1,31 +1,33 @@
 class_name TerrainLoader
 extends RefCounted
-## Builds the Terrain3D terrain from a TerrainGrid, every height on its own vertex
-## (docs/SPEC.md §8, the terrain grid; brain.md H11 for each measured trap it steps around).
+## Builds Terrain3D terrain node(s) from a TerrainGrid (single, tiled, or dual-tier), every
+## height on its own vertex (docs/SPEC.md §8, the terrain grid; brain.md H11 for each measured
+## trap it steps around).
 ##
 ## Terrain3D's vertices sit at whole multiples of its vertex spacing, in regions 1024 m wide
 ## here. import_images puts an image's first pixel at the corner of the region that holds
-## the position it is given, so the loader builds images that cover whole regions from a
-## region corner, with the grid blitted at its own vertex offset and every other vertex a
-## hole. Heights outside the grid are 0.0, never NaN (Terrain3D turns NaN into 0 m, not a
-## hole); the control map's hole bit is what hides them. Nothing is drawn outside the
-## regions (world background none) and there is no collision in M1.
+## the position it is given, so the loader imports each occupied 1024 x 1024 m region
+## individually (2048x2048 px at 0.5 m; 512x512 px at 2.0 m), skipping empty regions and
+## never allocating a monolithic image across all regions (which would exceed Godot's
+## Image::MAX_PIXELS = 268,435,456). Heights outside the grid or at NaN samples are 0.0,
+## never NaN (Terrain3D turns NaN into 0 m, not a hole); the control map's hole bit is what
+## hides them. Nothing is drawn outside the occupied regions (world background none) and
+## there is no collision in M1.
 ##
-## Given a PhotoGrid the terrain wears the aerial photo: the override shader is
-## terrain_photo.gdshader, which samples the photo by world position inside the PhotoGrid's
-## rectangle. Without one it keeps M2's clay look. Given a SurfaceGrid as well, the shader
-## also draws swissTLM3D's classes on the photo (rock, water, path, road) with the CC0
-## textures under res://textures/ and two generated water normal maps, which drift downstream
-## along the SurfaceGrid's flow texture (brief v0.4.0-03; placed by the classes' own rectangle,
-## whose box the flow grid shares); the classes alone, without a photo, change nothing. Given a
-## CaptureShadowGrid as well (brief v0.5.0-04) the shader lifts the photo where it lay in shadow
-## when it was flown: the mask's own texture and rect() are handed whether or not there are
-## classes; without a mask the shader gets one texel of 0 and lifts nothing.
+## Given a PhotoGrid the terrain wears the aerial photo (terrain_photo.gdshader); without one
+## it keeps M2's clay look. Given a SurfaceGrid and/or CaptureShadowGrid as well, the photo
+## shader receives classes, flow, and capture-shadow lift uniforms.
 
 const TERRAIN_NAME := "Terrain"
+const VALLEY_TERRAIN_NAME := "TerrainValley"
+const TIERED_NAME := "TerrainTiered"
 const REGION_WIDTH_M := 1024.0
 const MESH_LODS := 10
 const MESH_SIZE := 64
+## 10 clipmap LODs of size 64 reach 32,768 m at 0.5 m spacing (131,072 m at 2.0 m).
+const VISIBILITY_END_M := 32768.0
+const MAX_SINGLE_IMAGE_PIXELS := 16777216
+const MAX_STRIP_PIXELS := 134217728
 const CLAY_SHADER := "res://shaders/terrain_clay.gdshader"
 const PHOTO_SHADER := "res://shaders/terrain_photo.gdshader"
 const TEXTURES_DIR := "res://textures"
@@ -54,8 +56,7 @@ const NO_FLOW := [128, 128, 0]
 ## tree: Terrain3D builds its material and data only on entering it. With [param photo] the
 ## terrain shows that photo, otherwise the clay look; with [param surfaces] too, the classes
 ## are drawn on the photo. With [param shadows] (and a photo) the photo is lifted inside the
-## capture-shadow mask; without one the shader's mask is one texel of 0, no lift. Without a photo
-## the mask is not used.
+## capture-shadow mask; without one the shader's mask is one texel of 0, no lift.
 static func create(
 	grid: TerrainGrid,
 	parent: Node,
@@ -63,8 +64,86 @@ static func create(
 	surfaces: SurfaceGrid = null,
 	shadows: CaptureShadowGrid = null
 ) -> Terrain3D:
+	return _create_tier(grid, parent, TERRAIN_NAME, photo, surfaces, shadows, null)
+
+
+## Builds single- or dual-tier terrain under a new "TerrainTiered" Node3D added to
+## [param parent]. When [param grid] carries a finer [member TerrainGrid.valley_grid] (or
+## [param valley_override] is provided), creates "Terrain" (outer, with strictly interior
+## valley vertices punched as holes to prevent z-fighting) and "TerrainValley" (0.5 m valley).
+static func create_tiered(
+	grid: TerrainGrid,
+	parent: Node,
+	photo: PhotoGrid = null,
+	surfaces: SurfaceGrid = null,
+	shadows: CaptureShadowGrid = null,
+	valley_override: TerrainGrid = null
+) -> Node3D:
+	var container := Node3D.new()
+	container.name = TIERED_NAME
+	parent.add_child(container)
+	var valley: TerrainGrid = valley_override if valley_override != null else grid.valley_grid
+	if valley != null:
+		if grid != valley:
+			_create_tier(grid, container, TERRAIN_NAME, photo, surfaces, shadows, valley)
+		_create_tier(valley, container, VALLEY_TERRAIN_NAME, photo, surfaces, shadows, null)
+	else:
+		_create_tier(grid, container, TERRAIN_NAME, photo, surfaces, shadows, null)
+	return container
+
+
+## Local terrain height at ([param x], [param z]) from a Terrain3D node or a "TerrainTiered"
+## parent holding "TerrainValley" and "Terrain", preferring finite valley 0.5 m over outer
+## 2.0 m and returning NAN outside valid non-hole cells.
+static func height_at(terrain_or_root: Node, x: float, z: float) -> float:
+	if terrain_or_root == null:
+		return NAN
+	if terrain_or_root is Terrain3D:
+		return _terrain3d_height_at(terrain_or_root as Terrain3D, x, z)
+	var valley_node := terrain_or_root.get_node_or_null(VALLEY_TERRAIN_NAME)
+	if valley_node is Terrain3D:
+		var vh := _terrain3d_height_at(valley_node as Terrain3D, x, z)
+		if is_finite(vh):
+			return vh
+	var outer_node := terrain_or_root.get_node_or_null(TERRAIN_NAME)
+	if outer_node is Terrain3D:
+		return _terrain3d_height_at(outer_node as Terrain3D, x, z)
+	return NAN
+
+
+static func _terrain3d_height_at(terrain: Terrain3D, x: float, z: float) -> float:
+	var s := terrain.vertex_spacing
+	if s <= 0.0:
+		return NAN
+	var u := x / s
+	var v := z / s
+	var cx := floori(u)
+	var cz := floori(v)
+	var fx := u - float(cx)
+	var fz := v - float(cz)
+	var eps := 1e-5
+	var x_indices := [cx] if fx < eps else ([cx + 1] if fx > 1.0 - eps else [cx, cx + 1])
+	var z_indices := [cz] if fz < eps else ([cz + 1] if fz > 1.0 - eps else [cz, cz + 1])
+	for iz: int in z_indices:
+		for ix: int in x_indices:
+			var p := Vector3(float(ix) * s, 0.0, float(iz) * s)
+			if not terrain.data.has_regionp(p) or terrain.data.get_control_hole(p):
+				return NAN
+	var h := terrain.data.get_height(Vector3(x, 0.0, z))
+	return h if is_finite(h) else NAN
+
+
+static func _create_tier(
+	grid: TerrainGrid,
+	parent: Node,
+	node_name: String,
+	photo: PhotoGrid,
+	surfaces: SurfaceGrid,
+	shadows: CaptureShadowGrid,
+	mask_grid: TerrainGrid
+) -> Terrain3D:
 	var terrain := Terrain3D.new()
-	terrain.name = TERRAIN_NAME
+	terrain.name = node_name
 	# Before entering the tree: made in code, it prints ERROR lines on entering unless
 	# free_editor_textures is off; vertex_spacing is honoured here (region_size and
 	# collision_mode are not, so they come after).
@@ -91,7 +170,7 @@ static func create(
 		_set_capture_shadow(material, shadows)
 		if surfaces != null:
 			_set_surfaces(material, surfaces)
-	_import(terrain, grid, region_vertices)
+	_import(terrain, grid, region_vertices, mask_grid)
 	return terrain
 
 
@@ -156,28 +235,319 @@ static func _water_normal(noise_seed: int) -> NoiseTexture2D:
 	return texture
 
 
-## Imports the grid as one height image and one control image covering every region the
-## grid touches, placed at the north-west region corner.
-static func _import(terrain: Terrain3D, grid: TerrainGrid, region_vertices: int) -> void:
+## Imports the grid per occupied 1024 x 1024 m region, skipping empty regions and never
+## allocating an image across the full bounding box (avoids Godot Image::MAX_PIXELS).
+static func _import(
+	terrain: Terrain3D, grid: TerrainGrid, region_vertices: int, mask_grid: TerrainGrid = null
+) -> void:
+	var hole := Color(Terrain3DUtil.as_float(Terrain3DUtil.enc_hole(true)), 0.0, 0.0, 1.0)
+	if grid.is_tiled():
+		_import_tiled(terrain, grid, region_vertices, hole, mask_grid)
+	else:
+		_import_monolithic(terrain, grid, region_vertices, hole, mask_grid)
+
+
+static func _import_monolithic(
+	terrain: Terrain3D, grid: TerrainGrid, region_vertices: int, hole: Color, mask_grid: TerrainGrid
+) -> void:
 	var s := grid.spacing_m
 	var x_max := grid.x_min + (grid.columns - 1) * s
 	var z_max := grid.z_min + (grid.rows - 1) * s
 	var first := Vector2i(floori(grid.x_min / REGION_WIDTH_M), floori(grid.z_min / REGION_WIDTH_M))
 	var last := Vector2i(floori(x_max / REGION_WIDTH_M), floori(z_max / REGION_WIDTH_M))
-	var size := (last - first + Vector2i.ONE) * region_vertices
-	var corner := Vector3(first.x * REGION_WIDTH_M, 0.0, first.y * REGION_WIDTH_M)
-	# The grid's first vertex, in vertices from the corner: whole, as TerrainGrid checked.
-	var offset := Vector2i(roundi((grid.x_min - corner.x) / s), roundi((grid.z_min - corner.z) / s))
+	var check_nan := grid.has_holes
+	if not check_nan and grid.heights.size() <= MAX_SINGLE_IMAGE_PIXELS:
+		check_nan = TerrainGrid._scan_has_nan(grid.heights)
+	var whole_img: Image = null
+	var height_bytes: PackedByteArray
+	if grid.columns * grid.rows <= MAX_SINGLE_IMAGE_PIXELS:
+		whole_img = Image.create_from_data(
+			grid.columns, grid.rows, false, Image.FORMAT_RF, grid.heights.to_byte_array()
+		)
+	else:
+		height_bytes = grid.heights.to_byte_array()
 
-	var grid_image := Image.create_from_data(
-		grid.columns, grid.rows, false, Image.FORMAT_RF, grid.heights.to_byte_array()
+	for rz in range(first.y, last.y + 1):
+		var region_z0 := rz * REGION_WIDTH_M
+		var gz0 := roundi((grid.z_min - region_z0) / s)
+		var dst_r0 := maxi(0, gz0)
+		var dst_r1 := mini(region_vertices, gz0 + grid.rows)
+		if dst_r0 >= dst_r1:
+			continue
+		var copy_h := dst_r1 - dst_r0
+		var src_r0 := dst_r0 - gz0
+		var strip_img := _monolithic_strip(whole_img, height_bytes, grid.columns, src_r0, copy_h)
+		for rx in range(first.x, last.x + 1):
+			var region_x0 := rx * REGION_WIDTH_M
+			var gx0 := roundi((grid.x_min - region_x0) / s)
+			var dst_c0 := maxi(0, gx0)
+			var dst_c1 := mini(region_vertices, gx0 + grid.columns)
+			if dst_c0 >= dst_c1:
+				continue
+			var copy_w := dst_c1 - dst_c0
+			var src_c0 := dst_c0 - gx0
+			var region_height := Image.create_empty(
+				region_vertices, region_vertices, false, Image.FORMAT_RF
+			)
+			var region_control := Image.create_empty(
+				region_vertices, region_vertices, false, Image.FORMAT_RF
+			)
+			region_control.fill(hole)
+			if strip_img != null:
+				var strip_r := src_r0 if whole_img != null else 0
+				region_height.blit_rect(
+					strip_img, Rect2i(src_c0, strip_r, copy_w, copy_h), Vector2i(dst_c0, dst_r0)
+				)
+			else:
+				var sub := _slice_sub_image(
+					height_bytes, grid.columns, src_c0, src_r0, copy_w, copy_h
+				)
+				region_height.blit_rect(sub, Rect2i(0, 0, copy_w, copy_h), Vector2i(dst_c0, dst_r0))
+			region_control.fill_rect(
+				Rect2i(dst_c0, dst_r0, copy_w, copy_h), Color(0.0, 0.0, 0.0, 1.0)
+			)
+			var any_valid := true
+			if check_nan:
+				any_valid = _apply_nan_holes(
+					region_height,
+					region_control,
+					grid.heights,
+					grid.columns,
+					src_c0,
+					src_r0,
+					dst_c0,
+					dst_r0,
+					copy_w,
+					copy_h,
+					hole
+				)
+			if any_valid and mask_grid != null:
+				any_valid = _punch_mask_holes(
+					region_height,
+					region_control,
+					region_x0,
+					region_z0,
+					s,
+					region_vertices,
+					mask_grid,
+					hole
+				)
+			if any_valid:
+				terrain.data.import_images(
+					[region_height, region_control, null],
+					Vector3(region_x0, 0.0, region_z0),
+					0.0,
+					1.0
+				)
+
+
+static func _monolithic_strip(
+	whole_img: Image, height_bytes: PackedByteArray, cols: int, src_r0: int, copy_h: int
+) -> Image:
+	if whole_img != null:
+		return whole_img
+	if cols * copy_h <= MAX_STRIP_PIXELS:
+		var start_byte := src_r0 * cols * 4
+		var end_byte := (src_r0 + copy_h) * cols * 4
+		return Image.create_from_data(
+			cols, copy_h, false, Image.FORMAT_RF, height_bytes.slice(start_byte, end_byte)
+		)
+	return null
+
+
+static func _slice_sub_image(
+	height_bytes: PackedByteArray, cols: int, src_c0: int, src_r0: int, copy_w: int, copy_h: int
+) -> Image:
+	var sub_bytes := PackedByteArray()
+	sub_bytes.resize(copy_w * copy_h * 4)
+	var row_bytes := copy_w * 4
+	for r in copy_h:
+		var src_off := ((src_r0 + r) * cols + src_c0) * 4
+		var row_slice := height_bytes.slice(src_off, src_off + row_bytes)
+		var dst_off := r * row_bytes
+		for b in row_bytes:
+			sub_bytes[dst_off + b] = row_slice[b]
+	return Image.create_from_data(copy_w, copy_h, false, Image.FORMAT_RF, sub_bytes)
+
+
+static func _import_tiled(
+	terrain: Terrain3D, grid: TerrainGrid, region_vertices: int, hole: Color, mask_grid: TerrainGrid
+) -> void:
+	var s := grid.spacing_m
+	var regions := {}
+	for tile: TerrainGrid.TerrainTile in grid.tiles:
+		var tx_max := tile.x_min + (tile.columns - 1) * s
+		var tz_max := tile.z_min + (tile.rows - 1) * s
+		var t_first := Vector2i(
+			floori(tile.x_min / REGION_WIDTH_M), floori(tile.z_min / REGION_WIDTH_M)
+		)
+		var t_last := Vector2i(floori(tx_max / REGION_WIDTH_M), floori(tz_max / REGION_WIDTH_M))
+		for rz in range(t_first.y, t_last.y + 1):
+			for rx in range(t_first.x, t_last.x + 1):
+				var key := Vector2i(rx, rz)
+				if not regions.has(key):
+					regions[key] = []
+				(regions[key] as Array).append(tile)
+
+	var keys := regions.keys()
+	keys.sort_custom(
+		func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x)
 	)
-	var height := Image.create_empty(size.x, size.y, false, Image.FORMAT_RF)
-	height.blit_rect(grid_image, Rect2i(Vector2i.ZERO, grid_image.get_size()), offset)
+	var tile_images := {}
+	for key: Vector2i in keys:
+		var region_x0 := key.x * REGION_WIDTH_M
+		var region_z0 := key.y * REGION_WIDTH_M
+		var region_height := Image.create_empty(
+			region_vertices, region_vertices, false, Image.FORMAT_RF
+		)
+		var region_control := Image.create_empty(
+			region_vertices, region_vertices, false, Image.FORMAT_RF
+		)
+		region_control.fill(hole)
+		var any_valid := false
+		for tile: TerrainGrid.TerrainTile in regions[key]:
+			var tile_valid := _blit_tile_into_region(
+				tile,
+				tile_images,
+				region_height,
+				region_control,
+				region_x0,
+				region_z0,
+				region_vertices,
+				hole
+			)
+			if tile_valid:
+				any_valid = true
+		if any_valid and mask_grid != null:
+			any_valid = _punch_mask_holes(
+				region_height,
+				region_control,
+				region_x0,
+				region_z0,
+				s,
+				region_vertices,
+				mask_grid,
+				hole
+			)
+		if any_valid:
+			terrain.data.import_images(
+				[region_height, region_control, null], Vector3(region_x0, 0.0, region_z0), 0.0, 1.0
+			)
 
-	var hole := Color(Terrain3DUtil.as_float(Terrain3DUtil.enc_hole(true)), 0.0, 0.0, 1.0)
-	var control := Image.create_empty(size.x, size.y, false, Image.FORMAT_RF)
-	control.fill(hole)
-	control.fill_rect(Rect2i(offset, grid_image.get_size()), Color(0.0, 0.0, 0.0, 1.0))
 
-	terrain.data.import_images([height, control, null], corner, 0.0, 1.0)
+static func _blit_tile_into_region(
+	tile: TerrainGrid.TerrainTile,
+	tile_images: Dictionary,
+	region_height: Image,
+	region_control: Image,
+	region_x0: float,
+	region_z0: float,
+	region_vertices: int,
+	hole: Color
+) -> bool:
+	var s := tile.spacing_m
+	var gx0 := roundi((tile.x_min - region_x0) / s)
+	var gz0 := roundi((tile.z_min - region_z0) / s)
+	var dst_c0 := maxi(0, gx0)
+	var dst_c1 := mini(region_vertices, gx0 + tile.columns)
+	var dst_r0 := maxi(0, gz0)
+	var dst_r1 := mini(region_vertices, gz0 + tile.rows)
+	if dst_c0 >= dst_c1 or dst_r0 >= dst_r1:
+		return false
+	var copy_w := dst_c1 - dst_c0
+	var copy_h := dst_r1 - dst_r0
+	var src_c0 := dst_c0 - gx0
+	var src_r0 := dst_r0 - gz0
+	var tile_img: Image = tile_images.get(tile)
+	if tile_img == null:
+		tile_img = Image.create_from_data(
+			tile.columns, tile.rows, false, Image.FORMAT_RF, tile.heights.to_byte_array()
+		)
+		tile_images[tile] = tile_img
+	region_height.blit_rect(
+		tile_img, Rect2i(src_c0, src_r0, copy_w, copy_h), Vector2i(dst_c0, dst_r0)
+	)
+	region_control.fill_rect(Rect2i(dst_c0, dst_r0, copy_w, copy_h), Color(0.0, 0.0, 0.0, 1.0))
+	if not tile.has_holes:
+		return true
+	return _apply_nan_holes(
+		region_height,
+		region_control,
+		tile.heights,
+		tile.columns,
+		src_c0,
+		src_r0,
+		dst_c0,
+		dst_r0,
+		copy_w,
+		copy_h,
+		hole
+	)
+
+
+static func _apply_nan_holes(
+	region_height: Image,
+	region_control: Image,
+	data: PackedFloat32Array,
+	src_cols: int,
+	src_c0: int,
+	src_r0: int,
+	dst_c0: int,
+	dst_r0: int,
+	copy_w: int,
+	copy_h: int,
+	hole: Color
+) -> bool:
+	var valid_count := 0
+	for r in copy_h:
+		var src_row := (src_r0 + r) * src_cols + src_c0
+		for c in copy_w:
+			var h := data[src_row + c]
+			if is_finite(h):
+				valid_count += 1
+			else:
+				region_height.set_pixel(dst_c0 + c, dst_r0 + r, Color(0.0, 0.0, 0.0, 1.0))
+				region_control.set_pixel(dst_c0 + c, dst_r0 + r, hole)
+	return valid_count > 0
+
+
+static func _punch_mask_holes(
+	region_height: Image,
+	region_control: Image,
+	region_x0: float,
+	region_z0: float,
+	s: float,
+	region_vertices: int,
+	mask_grid: TerrainGrid,
+	hole: Color
+) -> bool:
+	var mask_x_max := mask_grid.x_min + (mask_grid.columns - 1) * mask_grid.spacing_m
+	var mask_z_max := mask_grid.z_min + (mask_grid.rows - 1) * mask_grid.spacing_m
+	var reg_x_max := region_x0 + (region_vertices - 1) * s
+	var reg_z_max := region_z0 + (region_vertices - 1) * s
+	if (
+		reg_x_max < mask_grid.x_min
+		or region_x0 > mask_x_max
+		or reg_z_max < mask_grid.z_min
+		or region_z0 > mask_z_max
+	):
+		return true
+	var any_valid := false
+	for r in region_vertices:
+		var vz := region_z0 + float(r) * s
+		for c in region_vertices:
+			if region_control.get_pixel(c, r).r != 0.0:
+				continue
+			var vx := region_x0 + float(c) * s
+			if (
+				vx > mask_grid.x_min
+				and vx < mask_x_max
+				and vz > mask_grid.z_min
+				and vz < mask_z_max
+				and mask_grid.is_interior(vx, vz)
+			):
+				region_height.set_pixel(c, r, Color(0.0, 0.0, 0.0, 1.0))
+				region_control.set_pixel(c, r, hole)
+			else:
+				any_valid = true
+	return any_valid
