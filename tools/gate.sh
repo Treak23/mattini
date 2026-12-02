@@ -405,6 +405,16 @@ RENDER_SKIP_LINE="== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, t
 # too; the lines are what name the check. user:// is in this run's scratch folder (run_godot's
 # reason), and the audio driver is the dummy one because a container has no sound card and
 # Godot's own probing of one prints an ERROR line.
+# Selects -d (--auto-display, race-free under parallel workers on Arch/EndeavourOS) when
+# supported by the installed xvfb-run, falling back to -a on Debian/Ubuntu CI.
+xvfb_display_flag() {
+	if xvfb-run --help 2>&1 | grep -F -- '--auto-display' > /dev/null; then
+		printf '%s\n' "-d"
+	else
+		printf '%s\n' "-a"
+	fi
+}
+
 render_script() {
 	local script="$1" check status=0
 	shift
@@ -413,7 +423,7 @@ render_script() {
 		XDG_DATA_HOME="$SCRATCH/data" \
 		XDG_CONFIG_HOME="$SCRATCH/config" \
 		XDG_CACHE_HOME="$SCRATCH/cache" \
-		xvfb-run -a timeout --kill-after=10 "$RENDER_TIMEOUT" \
+		xvfb-run "${XVFB_FLAG:--a}" timeout --kill-after=10 "$RENDER_TIMEOUT" \
 		"$GODOT" --path game --audio-driver Dummy --fixed-fps "$RENDER_FPS" --rendering-method gl_compatibility \
 		--resolution 1280x720 -s "$script" || return 1
 	for check in "$@"; do
@@ -442,6 +452,7 @@ render_step() {
 	if [ -n "${MATTINI_SKIP_RENDER:-}" ]; then
 		echo "== render: MATTINI_SKIP_RENDER=$MATTINI_SKIP_RENDER is set but xvfb-run is here, so the step runs: the variable excuses only a machine without xvfb-run"
 	fi
+	XVFB_FLAG="$(xvfb_display_flag)"
 	render_script res://tests/render/render_photo.gd photo classes || return 1
 	render_script res://tests/render/render_lift.gd lift || return 1
 	render_script res://tests/render/render_flow.gd flow || return 1

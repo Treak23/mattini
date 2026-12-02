@@ -1,10 +1,11 @@
 # brain.md — mattini, the whole picture in one file
 
-Orientation for any session. Current as of **2026-12-01 — version 0.7.0 ("The Alpine Ring & Far Shadows": 8192 32-bit 30 km
+Orientation for any session. Current as of **2026-12-02 — version 0.7.0 ("The Alpine Ring & Far Shadows": 8192 32-bit 30 km
 directional shadows, Terrain3D 32.7 km reach and border clamping, `HAZE_DENSITY = 1.8e-5` keeping sunrise/sunset colours,
 15 km conifers, 16 x 12 km 10 m alpine ring with 2 m colour, inner/outer skirts, rock shading, and 42 x 43 km far shadow
-mask; built from `main` `0b08728`, recorded in `docs/releases/v0.7.0.md`; no P0, P1 or P2 open) waits as a draft Release
-for the owner to publish** (0.5.0 was published 2026-10-31 as `v0.5.0`, and 0.6.0 waits as a draft Release; `dist` holds
+mask; built from `main` `0b08728`, recorded in `docs/releases/v0.7.0.md`, published 2026-12-02 as `v0.7.0`
+https://github.com/Treak23/mattini/releases/tag/v0.7.0; owner RTX 4090 feedback `FB-011` open)** (0.5.0 was published 2026-10-31
+as `v0.5.0`, and 0.6.0 was published 2026-11-30 as `v0.6.0`; `dist` holds
 0.1.0 to 0.3.1) (update this header when a phase closes). `CLAUDE.md` (rules) and
 `docs/SPEC.md` (design) outrank this file.
 
@@ -41,17 +42,15 @@ asserts; the gate's render step passes all seven RENDER checks (distance, surrou
 ## 5. HISTORY
 Per-arc record: `docs/history/ARCS.md`. Releases: `docs/releases/` (0.1.0, 2026-09-25;
 0.2.0, 2026-09-26; 0.3.0, 2026-10-16, `dist` `5f08379`; 0.3.1, 2026-10-26, `dist` `5b51347`; 0.4.0, 2026-10-29,
-recorded, never delivered on its own; 0.5.0, 2026-10-31, GitHub Release `v0.5.0`; 0.6.0, 2026-11-05, a draft Release for the
-owner to publish; 0.7.0, 2026-12-01, a draft Release for the owner to publish).
+recorded, never delivered on its own; 0.5.0, 2026-10-31, GitHub Release `v0.5.0`; 0.6.0, 2026-11-05, published
+2026-11-30 as GitHub Release `v0.6.0`; 0.7.0, 2026-12-01, published 2026-12-02 as GitHub Release `v0.7.0`).
 Lessons: `docs/LESSONS.md`. Ledger: `docs/history/LEDGER.md`.
 
 ## 6. NEXT
-The owner publishes 0.6.0's draft Release and looks at the record's look list on the PC (the far mountains and their shadows,
-Italy's colour, the camera at the area's edge, how long the window stays blank at start). Then, from a fresh `ultracode design`
-session: M5 staged (SPEC §13 row 58, the owner's "follow your recommendations", 2026-11-02): stage 1, a per-tile
+0.6.0 (published 2026-11-30) and 0.7.0 (published 2026-12-02) are live; `FB-011` records the owner's 2026-12-02 RTX 4090 look feedback on 0.7.0. Next (`0.8.0`): M5 staged (SPEC §13 row 58, the owner's "follow your recommendations", 2026-11-02): stage 1, a per-tile
 full-resolution source map of the municipality of Zermatt plus 2 km and a derive step that first reproduces today's village
-(about two releases, nothing changes on screen; its first batch the STAC read retry if the runner flakes); stage 2, a
-mixed-resolution game of the whole municipality with Sentinel-2 colour for Italy; bridges as decks from swissTLM3D; the move to
+(about two releases, nothing changes on screen); stage 2, a
+mixed-resolution game of the whole municipality with Sentinel-2 colour for Italy, plus fixing `FB-011` distant shadow shifting; bridges as decks from swissTLM3D; the move to
 Godot 4.8 once it is stable and GUT follows (Terrain3D 1.1.0 already supports it); M6 weather and walking. The board is the live
 version.
 
@@ -400,7 +399,7 @@ gate, RELEASE.md, the record, the end), `design` (a conversation, builds nothing
 (the clerk). A release is two days of wall time (however many builders run) and about half a week's allowance, the owner's inbox
 first, the list frozen at the go. Three gate levels: the standard gate per commit, the batch gate
 before DONE, the release gate from a fresh clone. Up to two lanes run in the release session's
-container, Scopes disjoint, each gate in its own worktree and `XDG_DATA_HOME` (from 2026-10-29). Nothing pins a model; the batch script sets the one effort. `main` is the only source branch (`dist`
+container, Scopes disjoint, each gate in its own worktree and `XDG_DATA_HOME` (from 2026-10-29). **Owner process override (2026-12-02):** Local desktop `/swarm` 0.8.0 build (1A, 2B, 3A), lifting the cloud-container 2-lane cap. Nothing pins a model; the batch script sets the one effort. `main` is the only source branch (`dist`
 holds builds). State lives in the repo, never in chat. Pinning tests travel with their brief under
 `docs/briefs/pinning/` (WORKFLOW §Brief lifecycle). Before 2026-10-24: three realms (design,
 `ultracode build` orchestrator with builder sessions per wave, clerk), their record

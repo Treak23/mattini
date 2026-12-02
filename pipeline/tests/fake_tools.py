@@ -13,11 +13,12 @@ arguments in `calls.txt` and print what the test gave them:
 - `uv`: `uv run ... python -c ...` runs this Python with the rest of the arguments; every
   other command (lock --check, pytest, ruff, the manifest, gdlint, gdformat) exits 0 at
   once, so no pipeline step and no gate runs inside the test.
-- `xvfb-run` (brief M3-R1-fix-3): records its call, drops its `-a` and runs the rest; a test
-  that hides it from PATH (`xvfb=False`) gets a PATH holding every executable of the real one
-  but `xvfb-run`. The render scripts (`godot ... -s res://tests/render/<name>.gd`) print the
-  test's lines for them (`render=`, by script name; by default each check's PASS line) and
-  exit with its status.
+- `xvfb-run` (brief M3-R1-fix-3; updated for `--auto-display` probe): records its call; on
+  `--help` prints `-a --auto-servernum` and, when `FAKE_XVFB_AUTO_DISPLAY` is `"1"` (default),
+  `-d --auto-display`; drops `-a` or `-d` and runs the rest; a test that hides it from PATH
+  (`xvfb=False`) gets a PATH holding every executable of the real one but `xvfb-run`. The render
+  scripts (`godot ... -s res://tests/render/<name>.gd`) print the test's lines for them (`render=`,
+  by script name; by default each check's PASS line) and exit with its status.
 - `uname` and `curl`, only where a test puts them first on PATH: `uname` prints the
   system the test names, `curl` records the call and fails.
 So the scripts' own logic runs as it does for the owner, on output the test controls.
@@ -185,7 +186,16 @@ exit 0
 FAKE_XVFB = r"""#!/usr/bin/env bash
 # A stand-in for xvfb-run (pipeline/tests/fake_tools.py): no display, the command runs.
 printf 'xvfb-run %s\n' "$*" >> "$FAKE_CALLS"
-[ "${1:-}" = "-a" ] && shift
+if [ "${1:-}" = "--help" ]; then
+	printf '%s\n' "-a        --auto-servernum          try to get a free server number"
+	if [ "${FAKE_XVFB_AUTO_DISPLAY:-1}" = "1" ]; then
+		printf '%s\n' "-d        --auto-display            use the X server to find a display number"
+	fi
+	exit 0
+fi
+if [ "${1:-}" = "-a" ] || [ "${1:-}" = "-d" ]; then
+	shift
+fi
 exec "$@"
 """
 

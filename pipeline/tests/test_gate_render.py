@@ -30,10 +30,14 @@ below as a missing line); anything on Windows (these tests run where bash is, an
 elsewhere).
 """
 
+import os
+import shutil
+import stat
+import subprocess
 import sys
 
 import pytest
-from fake_tools import BASH, calls, gate_tree, gut_output, run_gate
+from fake_tools import BASH, FAKE_XVFB, REPO, calls, gate_tree, gut_output, run_gate
 
 pytestmark = pytest.mark.skipif(
     BASH is None or sys.platform != "linux", reason="runs tools/gate.sh with bash, on Linux"
@@ -92,7 +96,7 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
     ]
     photo, lift, flow, trees, distance, surroundings = scripts
     for script in (photo, lift, flow, trees, distance, surroundings):
-        assert script.startswith("xvfb-run -a timeout --kill-after=10 180 "), script
+        assert script.startswith("xvfb-run -d timeout --kill-after=10 180 "), script
         assert "--audio-driver Dummy" in script
     assert photo.endswith(SCRIPT + "render_photo.gd")
     assert lift.endswith(SCRIPT + "render_lift.gd")
@@ -103,6 +107,77 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
     assert PHOTO in done.stdout and CLASSES in done.stdout and LIFT in done.stdout
     assert FLOW in done.stdout and TREES in done.stdout and DISTANCE in done.stdout
     assert SURROUNDINGS in done.stdout
+
+
+@pytest.mark.parametrize(("auto_display", "expected_flag"), [("1", "-d"), ("0", "-a")])
+def test_gate_selects_xvfb_flag_by_auto_display_support(tmp_path, auto_display, expected_flag):
+    """tools/gate.sh passes -d when xvfb-run --help advertises --auto-display, else -a."""
+    done = _gate(tmp_path, env={"FAKE_XVFB_AUTO_DISPLAY": auto_display})
+    _passes(done)
+    scripts = _scripts_run(tmp_path)
+    assert len(scripts) == 6
+    for script in scripts:
+        assert script.startswith(f"xvfb-run {expected_flag} timeout --kill-after=10 180 "), script
+
+
+@pytest.mark.parametrize(("auto_display", "expected_flag"), [("1", "-d"), ("0", "-a")])
+def test_shot_selects_xvfb_flag_by_auto_display_support(tmp_path, auto_display, expected_flag):
+    """tools/shot.sh passes -d when xvfb-run --help advertises --auto-display, else -a."""
+    root = tmp_path / "repo"
+    (root / "tools").mkdir(parents=True)
+    (root / "game").mkdir()
+    shot_sh = root / "tools" / "shot.sh"
+    shutil.copy2(REPO / "tools" / "shot.sh", shot_sh)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    xvfb = bin_dir / "xvfb-run"
+    xvfb.write_text(FAKE_XVFB, encoding="utf-8", newline="\n")
+    xvfb.chmod(xvfb.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    godot = bin_dir / "godot"
+    godot.write_text(
+        """#!/usr/bin/env bash
+printf 'godot %s\\n' "$*" >> "$FAKE_CALLS"
+out_dir="${@: -2:1}"
+mkdir -p "$out_dir"
+printf 'jpg' > "$out_dir/start.jpg"
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    godot.chmod(godot.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    out_dir = tmp_path / "shots"
+    env = dict(os.environ)
+    env.update(
+        PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
+        GODOT=str(godot),
+        FAKE_CALLS=str(tmp_path / "calls.txt"),
+        FAKE_XVFB_AUTO_DISPLAY=auto_display,
+    )
+    done = subprocess.run(
+        [BASH, str(shot_sh), str(manifest), str(out_dir), "start"],
+        cwd=tmp_path,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout
+    shot_calls = [
+        line
+        for line in calls(tmp_path)
+        if line.startswith("xvfb-run ") and "-s res://tools/shot.gd" in line
+    ]
+    assert len(shot_calls) == 1, calls(tmp_path)
+    assert shot_calls[0].startswith(f"xvfb-run {expected_flag} timeout --kill-after=10 300 "), (
+        shot_calls[0]
+    )
 
 
 def test_every_script_runs_at_a_fixed_60_frames_per_second(tmp_path):

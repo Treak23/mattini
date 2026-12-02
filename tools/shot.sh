@@ -58,12 +58,16 @@ trap 'rm -rf "$SCRATCH"' EXIT
 mkdir -p "$SCRATCH/data" "$SCRATCH/config" "$SCRATCH/cache"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+xvfb_flag="-a"
+if xvfb-run --help 2>&1 | grep -F -- '--auto-display' > /dev/null; then
+	xvfb_flag="-d"
+fi
 status=0
 env \
 	XDG_DATA_HOME="$SCRATCH/data" \
 	XDG_CONFIG_HOME="$SCRATCH/config" \
 	XDG_CACHE_HOME="$SCRATCH/cache" \
-	xvfb-run -a timeout --kill-after=10 "${SHOT_TIMEOUT:-300}" "$GODOT" --path game --rendering-method gl_compatibility --resolution 1280x720 \
+	xvfb-run "$xvfb_flag" timeout --kill-after=10 "${SHOT_TIMEOUT:-300}" "$GODOT" --path game --rendering-method gl_compatibility --resolution 1280x720 \
 	-s res://tools/shot.gd -- "$MANIFEST" "$OUT" "$VIEWS" || status=$?
 
 for name in "${NAMES[@]}"; do
