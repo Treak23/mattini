@@ -132,15 +132,15 @@ func _params(terrain: Terrain3D) -> Dictionary:
 	return params if typeof(params) == TYPE_DICTIONARY else {}
 
 
-func _tree_photos(trees: Node) -> Array:
+func _bridge_photos(bridges: Node) -> Array:
 	var photos := []
-	for child in trees.get_children():
-		var instance := child as MultiMeshInstance3D
+	for child in bridges.get_children():
+		var instance := child as MeshInstance3D
 		if instance == null:
 			continue
 		var material: Material = instance.material_override
-		if material == null:
-			material = instance.multimesh.mesh.surface_get_material(0)
+		if material == null and instance.mesh != null and instance.mesh.get_surface_count() > 0:
+			material = instance.get_active_material(0)
 		if material is ShaderMaterial:
 			photos.append(material.get_shader_parameter("photo"))
 	return photos
@@ -156,7 +156,7 @@ func _has_albedo_vertex_colours(buildings: Node) -> bool:
 	return false
 
 
-func test_without_the_photo_the_clay_look_and_the_placeholder_trees_stay() -> void:
+func test_without_the_photo_the_clay_look_and_concrete_bridges_stay() -> void:
 	var path := _write(func(m: Dictionary) -> void: m["photo"] = null)
 	var main := _main_with(path)
 	_assert_one_refusal(_message(main), "the aerial photo", ["download photo", "photo"])
@@ -166,13 +166,13 @@ func test_without_the_photo_the_clay_look_and_the_placeholder_trees_stay() -> vo
 	assert_not_null(terrain, "the terrain stays")
 	if terrain != null:
 		assert_eq(_shader_path(terrain), CLAY_SHADER, "in M2's clay look")
-	var trees: Node3D = main.get_node_or_null("Trees")
-	assert_not_null(trees, "the trees stay")
-	if trees != null:
-		var photos := _tree_photos(trees)
+	var bridges: Node3D = main.get_node_or_null("Bridges")
+	assert_not_null(bridges, "the bridges stay")
+	if bridges != null:
+		var photos := _bridge_photos(bridges)
 		assert_gt(photos.size(), 0, "a ShaderMaterial draws them")
 		for photo: Variant in photos:
-			assert_null(photo, "no photo bound: their placeholder colour")
+			assert_null(photo, "no photo bound: neutral concrete fallback")
 	var buildings: Node3D = main.get_node_or_null("Buildings")
 	assert_not_null(buildings, "the buildings stay")
 	if buildings != null:
@@ -193,18 +193,18 @@ func test_without_the_surfaces_the_photo_look_stays() -> void:
 		assert_eq(_shader_path(terrain), PHOTO_SHADER, "in the photo look")
 		assert_true(_params(terrain).get("photo") is Texture2D, "with the photo")
 		assert_null(_params(terrain).get("surfaces"), "without the classes")
-	assert_not_null(main.get_node_or_null("Trees"), "the trees stay")
+	assert_not_null(main.get_node_or_null("Bridges"), "the bridges stay")
 	assert_not_null(main.get_node_or_null("Buildings"), "the buildings stay")
 
 
-func test_without_the_trees_the_rest_stays() -> void:
-	var path := _write(func(m: Dictionary) -> void: m["trees"] = null)
+func test_without_the_bridges_the_rest_stays() -> void:
+	var path := _write(func(m: Dictionary) -> void: m["bridges"] = null)
 	var main := _main_with(path)
-	var commands := ["download surface", "download tlm", "trees"]
-	_assert_one_refusal(_message(main), "the trees", commands)
-	assert_push_error("TreeChunks: " + path, "TreeChunks logs its refusal")
+	var commands := ["download tlm", "bridges"]
+	_assert_one_refusal(_message(main), "the bridges", commands)
+	assert_push_error("BridgeChunks: " + path, "BridgeChunks logs its refusal")
 	assert_push_error_count(1, "once, and nothing else is refused")
-	assert_null(main.get_node_or_null("Trees"), "no trees")
+	assert_null(main.get_node_or_null("Bridges"), "no bridges")
 	var terrain: Terrain3D = main.get_node_or_null("Terrain")
 	assert_not_null(terrain, "the terrain stays")
 	if terrain != null:
@@ -223,7 +223,7 @@ func test_without_the_roof_colours_the_buildings_keep_m2_s_roofs() -> void:
 	if buildings != null:
 		assert_false(_has_albedo_vertex_colours(buildings), "in M2's roofs, uncoloured")
 	assert_not_null(main.get_node_or_null("Terrain"), "the terrain stays")
-	assert_not_null(main.get_node_or_null("Trees"), "the trees stay")
+	assert_not_null(main.get_node_or_null("Bridges"), "the bridges stay")
 
 
 func test_without_the_buildings_their_roofs_are_not_read() -> void:
@@ -235,7 +235,7 @@ func test_without_the_buildings_their_roofs_are_not_read() -> void:
 	assert_push_error("BuildingChunks: " + path, "BuildingChunks logs its refusal")
 	assert_push_error_count(1, "and BuildingRoofs logs nothing")
 	assert_null(main.get_node_or_null("Buildings"), "no buildings")
-	assert_not_null(main.get_node_or_null("Trees"), "the trees stay")
+	assert_not_null(main.get_node_or_null("Bridges"), "the bridges stay")
 
 
 func test_the_mask_reaches_the_terrain() -> void:
@@ -284,7 +284,7 @@ func test_without_the_mask_the_photo_stays_unlifted() -> void:
 		assert_true(mask is Texture2D, "a mask is still set (every sampler is)")
 		if mask is Texture2D:
 			assert_eq(mask.get_size(), Vector2(1, 1), "one texel of 0: nothing lifted")
-	assert_not_null(main.get_node_or_null("Trees"), "the trees stay")
+	assert_not_null(main.get_node_or_null("Bridges"), "the bridges stay")
 	assert_not_null(main.get_node_or_null("Buildings"), "the buildings stay")
 
 
@@ -377,7 +377,7 @@ func test_without_the_far_terrain_everything_else_stays() -> void:
 	assert_push_error("SurroundingsGrid: " + path, "SurroundingsGrid logs its refusal")
 	assert_push_error_count(1, "once, and nothing else is refused")
 	assert_null(main.get_node_or_null("Surroundings"), "no far terrain")
-	for node in ["Terrain", "Trees", "Buildings", "Alpine"]:
+	for node in ["Terrain", "Bridges", "Buildings", "Alpine"]:
 		assert_not_null(main.get_node_or_null(node), "%s stays" % node)
 	var credits: String = main.get_node("UI/PauseMenu/Credits").text
 	assert_string_contains(credits, "\nswissalti3d 2024, © swisstopo\n", "the terrain's still")
@@ -428,20 +428,20 @@ func test_without_the_terrain_the_far_terrain_is_still_read() -> void:
 	assert_not_null(main.get_node_or_null("Buildings"), "the buildings stay")
 
 
-func test_without_the_buildings_surfaces_and_trees_the_far_terrain_is_still_read() -> void:
-	# Whatever else was refused: the buildings (so the roofs are not read), the surfaces and the
-	# trees refused hide no broken far terrain (the release session's ruling).
+func test_without_the_buildings_bridges_and_surfaces_the_far_terrain_is_still_read() -> void:
+	# Whatever else was refused: the buildings (so the roofs are not read), the bridges and the
+	# surfaces refused hide no broken far terrain.
 	var path := _write(
 		func(m: Dictionary) -> void:
 			m["buildings"] = null
+			m["bridges"] = null
 			m["surfaces"] = null
-			m["trees"] = null
 			m["surroundings"]["sha256"] = "0".repeat(64)
 	)
 	var main := _main_with(path)
 	var first := (
-		"mattini cannot show the buildings, the surfaces (roads, paths, water and rock), the trees"
-		+ " and the far terrain.\n"
+		"mattini cannot show the buildings, the bridges, the surfaces (roads, paths, water and"
+		+ " rock) and the far terrain.\n"
 	)
 	var message := _message(main)
 	assert_true(message.begins_with(first), "one entry each, the far terrain's last")
@@ -450,8 +450,8 @@ func test_without_the_buildings_surfaces_and_trees_the_far_terrain_is_still_read
 	var commands := "\n".join(FAR_COMMANDS.map(func(c: String) -> String: return "    " + RUN + c))
 	assert_true(message.ends_with("\n%s\n%s" % [far_fix, commands]), "its commands, last")
 	assert_push_error("BuildingChunks: " + path, "BuildingChunks logs its refusal")
+	assert_push_error("BridgeChunks: " + path, "BridgeChunks logs its refusal")
 	assert_push_error("SurfaceGrid: " + path, "SurfaceGrid logs its refusal")
-	assert_push_error("TreeChunks: " + path, "TreeChunks logs its refusal")
 	assert_push_error("SurroundingsGrid: " + path, "the far terrain is read without the buildings")
 	assert_push_error_count(4, "each once")
 	assert_null(main.get_node_or_null("Surroundings"), "no far terrain")
@@ -492,9 +492,9 @@ func test_a_refused_manifest_names_all_ten() -> void:
 	file.close()
 	var main := _main_with(path)
 	var first := (
-		"mattini cannot show the terrain, the buildings, the aerial photo, the surfaces (roads,"
-		+ " paths, water and rock), the trees, the roof colours, the photo's softened shadows, the"
-		+ " far terrain, the alpine terrain and the sun's and the moon's course.\n"
+		"mattini cannot show the terrain, the buildings, the bridges, the aerial photo, the"
+		+ " surfaces (roads, paths, water and rock), the roof colours, the photo's softened"
+		+ " shadows, the far terrain, the alpine terrain and the sun's and the moon's course.\n"
 	)
 	assert_true(_message(main).begins_with(first), "nothing is shown: all ten are named")
 	assert_push_error("not valid JSON", "WorldConfig logs its refusal")
@@ -508,10 +508,10 @@ func test_in_an_exported_build_every_fix_is_the_release_folder() -> void:
 		PackedStringArray(["PhotoGrid: %s: the JPEG is missing" % path]),
 		[RUN + "download photo", RUN + "photo"],
 	]
-	var trees := [
-		"the trees",
-		PackedStringArray(["TreeChunks: %s: a chunk is missing" % path]),
-		[RUN + "download surface", RUN + "download tlm", RUN + "trees"],
+	var bridges := [
+		"the bridges",
+		PackedStringArray(["BridgeChunks: %s: a chunk is missing" % path]),
+		[RUN + "download tlm", RUN + "bridges"],
 	]
 	var roofs := ["the roof colours", PackedStringArray(), [RUN + "download photo", RUN + "roofs"]]
 	var one := _error_text([photo], path, true)
@@ -531,14 +531,14 @@ func test_in_an_exported_build_every_fix_is_the_release_folder() -> void:
 		),
 		"one refusal, exported: the release folder, no command"
 	)
-	var three := _error_text([photo, trees, roofs], path, true)
+	var three := _error_text([photo, bridges, roofs], path, true)
 	assert_true(
 		three.begins_with(
-			"mattini cannot show the aerial photo, the trees and the roof colours.\n"
+			"mattini cannot show the aerial photo, the bridges and the roof colours.\n"
 		),
 		"three names: A, B and C"
 	)
-	for what: String in ["the aerial photo", "the trees", "the roof colours"]:
+	for what: String in ["the aerial photo", "the bridges", "the roof colours"]:
 		assert_string_contains(three, "\nTo fix %s, %s" % [what, EXPORTED], "%s, exported" % what)
 	assert_false(three.contains("uv run"), "no pipeline command in an exported build")
 	assert_false(three.contains("mattini folder"), "nor the source folder")

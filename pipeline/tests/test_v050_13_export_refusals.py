@@ -397,3 +397,25 @@ def test_a_generated_file_with_a_changed_byte_fails_step_4c(tmp_path, rel, pack)
         line = f"{build}: {rel} in {pack} has {n} bytes, MD5 {held}; the file has {n} bytes, MD5 {real}"
         assert line in lines, (line, done.stdout[-3000:])
     assert "== export: 5. every file in build/ against GitHub's limit" not in lines
+
+
+# ---------------------------------------------------------------- G-05: step 6
+
+
+def test_step_6_refuses_error_lines_even_when_all_startup_lines_printed(tmp_path):
+    root = _tree(tmp_path)
+    lines_with_error = (*fake_tools.STARTUP_LINES, "ERROR: synthetic startup refusal")
+    done = _run(tmp_path, root, lines=lines_with_error)
+    assert done.returncode == 1 and DONE not in done.stdout, done.stdout[-3000:]
+    assert "export: the Linux build printed error lines:" in done.stdout
+    assert "ERROR: synthetic startup refusal" in done.stdout
+    assert _lines(done)[-1] == UNFINISHED
+
+
+def test_step_6_refuses_non_zero_exit_even_when_all_startup_lines_printed(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_START_EXIT", "124")
+    root = _tree(tmp_path)
+    done = _run(tmp_path, root, lines=fake_tools.STARTUP_LINES)
+    assert done.returncode == 1 and DONE not in done.stdout, done.stdout[-3000:]
+    assert "export: the Linux build exited 124" in done.stdout
+    assert _lines(done)[-1] == UNFINISHED

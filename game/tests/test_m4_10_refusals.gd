@@ -79,7 +79,7 @@ func test_without_the_sun_s_place_the_sun_stands_still_at_the_placeholder() -> v
 	main._place_sky()
 	assert_almost_eq(_angles(sun.global_transform.basis.z).x, placeholder.x, 0.001, "it stays")
 	assert_false(main.get_node("Moon").visible, "no moon")
-	for node in ["Terrain", "Trees", "Buildings"]:
+	for node in ["Terrain", "Bridges", "Buildings"]:
 		assert_not_null(main.get_node_or_null(node), "%s stays" % node)
 
 

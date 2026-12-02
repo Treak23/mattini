@@ -46,7 +46,7 @@ _SHADOW_TILE_KEYS = (
     "lv95_box",
     "source",
 )
-_TREE_CHUNK_KEYS = ("file", "sha256", "tile", "trees")
+_BRIDGE_CHUNK_KEYS = ("bridges", "file", "sha256", "tile", "triangles", "vertices")
 _SURROUNDINGS_COLOUR_KEYS = (
     "colour_cell_m",
     "colour_columns",
@@ -162,7 +162,7 @@ def _verify_subsystem_counts(out_dir: Path, summary: dict, config: dict) -> dict
                 f"{out_dir / DERIVED_SUMMARY_FILE}: subsystem {key!r} points to {rel!r}, "
                 f"expected {spec['file']!r}"
             )
-        data = _read_checked_json(out_dir, rel, spec["sha256"])
+        data = _read_checked_json(out_dir, rel, spec.get("sha256"))
         _check_subsystem_stats(key, data, spec, out_dir / rel)
         loaded[key] = data
     return loaded
@@ -189,6 +189,24 @@ def _check_subsystem_stats(key: str, data: dict, spec: dict, where: Path) -> Non
             or sum(c["vertices"] for c in chunks) != spec["vertices"]
         ):
             raise MunicipalityManifestError(f"{where}: building totals mismatch")
+    elif key == "bridges":
+        chunks = data.get("chunks", [])
+        if (
+            (spec.get("chunks") is not None and len(chunks) != spec["chunks"])
+            or (
+                spec.get("bridges") is not None
+                and sum(c["bridges"] for c in chunks) != spec["bridges"]
+            )
+            or (
+                spec.get("triangles") is not None
+                and sum(c["triangles"] for c in chunks) != spec["triangles"]
+            )
+            or (
+                spec.get("vertices") is not None
+                and sum(c["vertices"] for c in chunks) != spec["vertices"]
+            )
+        ):
+            raise MunicipalityManifestError(f"{where}: bridge totals mismatch")
     elif key == "roofs":
         chunks = data.get("chunks", [])
         if (
@@ -198,10 +216,6 @@ def _check_subsystem_stats(key: str, data: dict, spec: dict, where: Path) -> Non
             or sum(b["vertices"] for c in chunks for b in c["buildings"]) != spec["vertices"]
         ):
             raise MunicipalityManifestError(f"{where}: roof totals mismatch")
-    elif key == "trees":
-        chunks = data.get("chunks", [])
-        if len(chunks) != spec["chunks"] or sum(c["trees"] for c in chunks) != spec["trees"]:
-            raise MunicipalityManifestError(f"{where}: tree totals mismatch")
     elif key == "surroundings_heights":
         if (
             data.get("columns") != spec["columns"]
@@ -389,10 +403,10 @@ def _surroundings_block(
     return block
 
 
-def _trees_block(trees_src: dict) -> dict:
+def _bridges_block(bridges_src: dict) -> dict:
     return {
-        **trees_src,
-        "chunks": [{k: c[k] for k in _TREE_CHUNK_KEYS} for c in trees_src["chunks"]],
+        **bridges_src,
+        "chunks": [{k: c[k] for k in _BRIDGE_CHUNK_KEYS} for c in bridges_src["chunks"]],
     }
 
 
@@ -436,6 +450,7 @@ def build_municipality_manifest(
 
     return {
         "alpine": None,
+        "bridges": _bridges_block(subs["bridges"]),
         "buildings": subs["buildings"],
         "photo": _photo_block(subs["photo"], world_sha256, datasets, lock_datasets),
         "roofs": subs["roofs"],
@@ -451,7 +466,6 @@ def build_municipality_manifest(
             lock_datasets,
         ),
         "terrain": _terrain_block(subs["terrain"], world_sha256, datasets, lock_datasets),
-        "trees": _trees_block(subs["trees"]),
         "world": json.loads(raw_world.decode("utf-8")),
         "world_sha256": world_sha256,
     }

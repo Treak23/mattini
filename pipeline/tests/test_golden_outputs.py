@@ -31,8 +31,8 @@ FIXTURE_WORLD = REPO / "tests" / "shared" / "terrain_fixture" / "world.json"
 # `  "shadows": null,`; v0.4.0-07's was M3-13's bytes (cf4b939c…) with `  "sky": null,`;
 # M3-13's was M2-04's bytes (ba8383ff…) with `  "photo": null,`, `  "roofs": null,`,
 # `  "surfaces": null,` and `  "trees": null,`.
-# v0.7.0-05's golden adds `  "alpine": null,` (741 bytes).
-MANIFEST_SHA256 = "62bcd14bfad7a1355cddf6caadcc3527b7596669cb5cf672e96605edb14fdaf3"
+# 1.0.0 replaces `"trees": null` with `"bridges": null` (743 bytes).
+MANIFEST_SHA256 = "c7845c452d2980bef62d48c088a4b48e693a65c2965176f79ec63d7c1b0acbd0"
 PROVENANCE_SHA256 = "2efd91929da1aa4aa7a987c39a1b66ad25af330ba51eabcde84da3809b77b73a"
 PROVENANCE_KEYS = {
     "attribution",
@@ -51,6 +51,7 @@ def test_manifest_bytes_for_a_fixed_world_config(tmp_path):
     manifest = json.loads(raw)
     assert set(manifest) == {
         "alpine",
+        "bridges",
         "buildings",
         "photo",
         "roofs",
@@ -60,7 +61,6 @@ def test_manifest_bytes_for_a_fixed_world_config(tmp_path):
         "surfaces",
         "surroundings",
         "terrain",
-        "trees",
         "world",
         "world_sha256",
     }

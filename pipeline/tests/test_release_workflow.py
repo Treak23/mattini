@@ -99,7 +99,7 @@ PIPELINE = [
     "photo",
     "roofs",
     "surfaces",
-    "trees",
+    "bridges",
     "surroundings",
     "farcolour",
     "alpine",

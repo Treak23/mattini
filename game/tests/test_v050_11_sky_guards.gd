@@ -198,6 +198,18 @@ func test_a_declination_at_a_pole_or_infinite_is_refused_before_it_draws() -> vo
 		_assert_refused_once(SkyRig.star_image(path), path, why, ["line 4:", "declination"])
 
 
+func test_a_near_pole_star_finishes_promptly_without_double_adding_flux() -> void:
+	var path := _table("# near pole\nra_deg,dec_deg,vmag\n10.0,89.9999999,0.0\n")
+	var image := SkyRig.star_image(path)
+	assert_not_null(image, "89.9999999 deg accepted without hanging")
+	if image == null:
+		return
+	var first := image.get_pixel(0, 0).r
+	assert_almost_eq(first, 1.0, 0.02, "each column gets flux 1.0 once, not double-added")
+	assert_almost_eq(image.get_pixel(2048, 0).r, first, 0.001, "uniform across the pole row")
+	assert_almost_eq(image.get_pixel(4095, 0).r, first, 0.001, "wraps cleanly to last column")
+
+
 func test_the_night_sky_wraps_across_right_ascension_0_to_360() -> void:
 	var shader: Shader = load(SHADER_PATH)
 	var lines := shader.code.split("\n")

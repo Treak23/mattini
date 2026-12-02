@@ -98,7 +98,7 @@ PIPELINE_ORDER = [
     "photo",
     "roofs",
     "surfaces",
-    "trees",
+    "bridges",
     "surroundings",
     "farcolour",
     "alpine",

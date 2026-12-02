@@ -118,9 +118,9 @@ const RUN := "uv run --project pipeline python -m mattini "
 const MANIFEST_FIX := [RUN + "manifest"]
 const TERRAIN_FIX := [RUN + "download terrain", RUN + "terrain"]
 const BUILDINGS_FIX := [RUN + "download buildings", RUN + "buildings"]
+const BRIDGES_FIX := [RUN + "download tlm", RUN + "bridges"]
 const PHOTO_FIX := [RUN + "download photo", RUN + "photo"]
 const SURFACES_FIX := [RUN + "download tlm", RUN + "surfaces"]
-const TREES_FIX := [RUN + "download surface", RUN + "download tlm", RUN + "trees"]
 const ROOFS_FIX := [RUN + "download photo", RUN + "roofs"]
 const SHADOWS_FIX := [RUN + "download surface", RUN + "shadows"]
 ## Every command that builds the far terrain's block, in the order its reader names them (brief
@@ -133,9 +133,9 @@ const SKY_FIX := [RUN + "sky"]
 ## What the error panel's first line names when it cannot be shown.
 const TERRAIN_WHAT := "the terrain"
 const BUILDINGS_WHAT := "the buildings"
+const BRIDGES_WHAT := "the bridges"
 const PHOTO_WHAT := "the aerial photo"
 const SURFACES_WHAT := "the surfaces (roads, paths, water and rock)"
-const TREES_WHAT := "the trees"
 const ROOFS_WHAT := "the roof colours"
 const SHADOWS_WHAT := "the photo's softened shadows"
 const SURROUNDINGS_WHAT := "the far terrain"
@@ -416,16 +416,16 @@ func _load_world() -> PackedStringArray:
 	_far = null
 	_alpine = null
 	if ReleaseBuild.is_exported():
-		_missing_packs = DATA_PACKS.missing_pack_errors(OS.get_executable_path().get_base_dir())
+		_missing_packs = DATA_PACKS.missing_pack_errors(DATA_PACKS.packs_dir())
 	var read_world := _caught(WorldConfig.from_manifest.bind(manifest_path))
 	var world: WorldConfig = read_world[0]
 	if world == null:
 		var every := [
 			TERRAIN_WHAT,
 			BUILDINGS_WHAT,
+			BRIDGES_WHAT,
 			PHOTO_WHAT,
 			SURFACES_WHAT,
-			TREES_WHAT,
 			ROOFS_WHAT,
 			SHADOWS_WHAT,
 			SURROUNDINGS_WHAT,
@@ -444,6 +444,10 @@ func _load_world() -> PackedStringArray:
 	var buildings: BuildingChunks = read_buildings[0]
 	if buildings == null:
 		refusals.append([BUILDINGS_WHAT, read_buildings[1], BUILDINGS_FIX])
+	var read_bridges := _caught(BridgeChunks.from_manifest.bind(manifest_path, world))
+	var bridges: BridgeChunks = read_bridges[0]
+	if bridges == null:
+		refusals.append([BRIDGES_WHAT, read_bridges[1], BRIDGES_FIX])
 	var read_photo := _caught(PhotoGrid.from_manifest.bind(manifest_path, world))
 	var photo: PhotoGrid = read_photo[0]
 	if photo == null:
@@ -452,10 +456,6 @@ func _load_world() -> PackedStringArray:
 	var surfaces: SurfaceGrid = read_surfaces[0]
 	if surfaces == null:
 		refusals.append([SURFACES_WHAT, read_surfaces[1], SURFACES_FIX])
-	var read_trees := _caught(TreeChunks.from_manifest.bind(manifest_path, world))
-	var trees: TreeChunks = read_trees[0]
-	if trees == null:
-		refusals.append([TREES_WHAT, read_trees[1], TREES_FIX])
 	# The roof colours are checked against the buildings: without them there is one cause.
 	var roofs: BuildingRoofs = null
 	if buildings != null:
@@ -489,16 +489,14 @@ func _load_world() -> PackedStringArray:
 	if _site == null:
 		refusals.append([SKY_WHAT, read_sky[1], SKY_FIX])
 	_create_sky()
-	# One texture object for the photo, shared by the terrain and the trees: it is decoded
-	# once (the village's is about 600 MiB of texture).
 	if grid != null:
 		_show_terrain(grid, photo, surfaces, shadows, world)
-	if trees != null:
-		_show_trees(trees, photo)
 	if buildings != null:
 		var node := _show_buildings(buildings, roofs)
 		if grid == null:
 			_start_view_over(node)
+	if bridges != null:
+		_show_bridges(bridges, photo, shadows)
 	if far != null:
 		_show_surroundings(far, alpine)
 		_far_colour_note = _colour_note(FAR_COLOUR_NOTE, far.filled_fraction, far.colour_edition)
@@ -507,10 +505,10 @@ func _load_world() -> PackedStringArray:
 		_alpine_note = _colour_note(
 			ALPINE_COLOUR_NOTE, alpine.filled_fraction, alpine.colour_edition
 		)
-	_print_startup_lines(grid, buildings, photo, surfaces, trees, roofs, shadows, far, alpine)
+	_print_startup_lines(grid, buildings, bridges, photo, surfaces, roofs, shadows, far, alpine)
 	if not refusals.is_empty() or not _missing_packs.is_empty():
 		_show_error(refusals)
-	return _credited(grid, buildings, photo, surfaces, trees, roofs, shadows, far, alpine)
+	return _credited(grid, buildings, bridges, photo, surfaces, roofs, shadows, far, alpine)
 
 
 ## Calls [param read] while an ErrorCatcher listens; returns [its result, the errors logged
@@ -542,10 +540,10 @@ func _show_terrain(
 	_start_view(grid, world)
 
 
-## Builds the trees beside the terrain. With a photo they take their colour from it, from the
-## very texture (or tiled arrays) the terrain holds; without one, their placeholder green.
-func _show_trees(chunks: TreeChunks, photo: PhotoGrid) -> void:
-	move_child(TreeLoader.create(chunks, self, photo), _ui.get_index())
+## Builds the bridges beside the terrain and buildings. Top faces sample the shared photo and
+## capture-shadow mask; sides and undersides use neutral concrete.
+func _show_bridges(chunks: BridgeChunks, photo: PhotoGrid, shadows: CaptureShadowGrid) -> void:
+	move_child(BridgeLoader.create(chunks, self, photo, shadows), _ui.get_index())
 
 
 ## Builds the buildings beside the terrain, each roof in its colour when there are roof
@@ -588,38 +586,32 @@ static func _colour_note(
 
 
 ## Prints one startup line per block that was read, together, in the order terrain,
-## buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine: an exported build is
-## checked by them, headless (tools/export.sh step 6; briefs M1-06, M2-05, M3-14, v0.7.0-07).
-## The numbers are written as _number writes them. Each ring's line gives its heights' grid and
-## its colour's: e.g. "surroundings village loaded, 841 x 861 vertices at 50 m, colour 4200 x 4300
-## at 10 m".
+## buildings, bridges, photo, surfaces, roofs, shadows, surroundings, alpine: an exported build is
+## checked by them, headless (tools/export.sh step 6).
 func _print_startup_lines(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
+	bridges: BridgeChunks,
 	photo: PhotoGrid,
 	surfaces: SurfaceGrid,
-	trees: TreeChunks,
 	roofs: BuildingRoofs,
 	shadows: CaptureShadowGrid,
 	far: SurroundingsGrid,
 	alpine: AlpineGrid
 ) -> void:
 	MunicipalityHelpers.print_startup_lines(
-		_version(), grid, buildings, photo, surfaces, trees, roofs, shadows, far, alpine, _number
+		_version(), grid, buildings, bridges, photo, surfaces, roofs, shadows, far, alpine, _number
 	)
 
 
 ## The credits' line of each dataset a block that was read comes from, once each, sorted:
-## the photo and the roof colours share one, and the capture mask's is the trees' when their
-## attribution agrees. Each ring (far terrain, alpine) adds its heights' line, its source
-## attribution whole, and its colour's under the photo's dataset name (FAR_COLOUR_CREDIT): with
-## the photo's edition and attribution that is the photo's line, listed once.
+## the photo and the roof colours share one, and the bridges and surfaces share swisstlm3d.
 func _credited(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
+	bridges: BridgeChunks,
 	photo: PhotoGrid,
 	surfaces: SurfaceGrid,
-	trees: TreeChunks,
 	roofs: BuildingRoofs,
 	shadows: CaptureShadowGrid,
 	far: SurroundingsGrid,
@@ -629,7 +621,7 @@ func _credited(
 	if grid != null:
 		var source := _terrain_source()
 		lines[_dataset_line(source.get("dataset"), source.get("edition"), grid.attribution)] = true
-	for block: Variant in [buildings, photo, surfaces, trees, roofs]:
+	for block: Variant in [buildings, bridges, photo, surfaces, roofs]:
 		if block != null:
 			lines[_dataset_line(block.dataset, block.edition, block.attribution)] = true
 	if photo != null:
@@ -637,8 +629,8 @@ func _credited(
 		if not photo_s2.is_empty():
 			lines[photo_s2] = true
 	if shadows != null:
-		# The editions as the trees' line writes them: the first and the last, or the one alone.
-		var editions := shadows.editions
+		var editions := shadows.editions.duplicate()
+		editions.sort()
 		var edition := editions[0]
 		if editions.size() > 1 and editions[editions.size() - 1] != edition:
 			edition += "-" + editions[editions.size() - 1]
@@ -963,7 +955,7 @@ func _credits_text(datasets: PackedStringArray, stars: bool) -> String:
 		lines.append_array(datasets)
 	lines.append_array(["", "Textures", _licence(TEXTURES_LICENSE).strip_edges()])
 	lines.append_array(
-		["", "Placeholders", BuildingLoader.WALLS_NOTE, TreeLoader.TREES_NOTE, STREAMS_NOTE]
+		["", "Placeholders", BuildingLoader.WALLS_NOTE, BridgeLoader.BRIDGES_NOTE, STREAMS_NOTE]
 	)
 	if not _far_colour_note.is_empty():
 		lines.append(_far_colour_note)

@@ -27,6 +27,12 @@ import hashlib
 
 import pytest
 
+from mattini.bridges import (
+    BridgesError,
+    build_bridges,
+    built_bridges_block,
+    load_bridges_config,
+)
 from mattini.datasets import load_datasets
 from mattini.lock import fit_problem, load_lock, shape_problem
 from mattini.photo import PhotoError, build_photo, built_photo_block, load_photo_config
@@ -38,7 +44,6 @@ from mattini.surfaces import (
     load_surfaces_config,
 )
 from mattini.terrain import configured_area, load_terrain_config
-from mattini.trees import TreesError, build_trees, built_trees_block, load_trees_config
 from mattini.world import REPO, load_world
 
 WORLD = load_world()
@@ -48,12 +53,17 @@ TERRAIN_CONFIG = load_terrain_config()
 AREA = configured_area(TERRAIN_CONFIG)
 WORLD_SHA256 = hashlib.sha256((REPO / "config" / "world.json").read_bytes()).hexdigest()
 DROP = "drop"  # the change that removes the dataset's entry
-ERROR = {"photo": PhotoError, "roofs": RoofsError, "surfaces": SurfacesError, "trees": TreesError}
+ERROR = {
+    "bridges": BridgesError,
+    "photo": PhotoError,
+    "roofs": RoofsError,
+    "surfaces": SurfacesError,
+}
 DATASETS_OF = {
+    "bridges": ["swisstlm3d"],
     "photo": ["swissimage"],
     "roofs": ["swissbuildings3d", "swissimage"],
     "surfaces": ["swisstlm3d"],
-    "trees": ["swissalti3d", "swissbuildings3d", "swisssurface3d", "swisstlm3d"],
 }
 COMMAND = {
     "swissalti3d": "python -m mattini lock terrain",
@@ -119,6 +129,7 @@ CASES = [
 ]
 # (step, change to a well-formed fitting entry that is not well-formed, what the text says)
 MALFORMED = [
+    ("bridges", "swisstlm3d", lambda e: e.update(sha256="AB" * 32), "lower-case hex"),
     ("photo", "swissimage", lambda e: e.update(note="x"), "exactly the keys"),
     (
         "roofs",
@@ -127,12 +138,6 @@ MALFORMED = [
         "plain file name",
     ),
     ("surfaces", "swisstlm3d", lambda e: e.update(sha256="AB" * 32), "lower-case hex"),
-    (
-        "trees",
-        "swissalti3d",
-        lambda e: next(iter(e["tiles"].values())).pop("sha256"),
-        "exactly the keys",
-    ),
 ]
 
 
@@ -169,11 +174,9 @@ def _call(step, lock, tmp_path, *, built):
         elif step == "surfaces":
             build_surfaces(WORLD, DATASETS, lock, load_surfaces_config(), raw, out)
         elif built:
-            built_trees_block(
-                out, load_trees_config(), TERRAIN_CONFIG, WORLD, WORLD_SHA256, DATASETS, lock
-            )
+            built_bridges_block(out, load_bridges_config(), WORLD, WORLD_SHA256, DATASETS, lock)
         else:
-            build_trees(WORLD, DATASETS, lock, load_trees_config(), TERRAIN_CONFIG, raw, out)
+            build_bridges(WORLD, DATASETS, lock, load_bridges_config(), raw, out)
     if not built:
         assert not out.exists(), "a refusal writes nothing"
     return refused.value

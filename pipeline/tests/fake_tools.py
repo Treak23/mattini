@@ -151,7 +151,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 			mkdir -p "$(dirname "$out")"
 			[ -z "${FAKE_EXPORT_OUTPUT:-}" ] || cat "$FAKE_EXPORT_OUTPUT"
 			if [ "$preset" = "Linux" ]; then
-				printf '#!/usr/bin/env bash\ncat "$FAKE_START_OUTPUT"\n' > "$out"
+				printf '#!/usr/bin/env bash\ncat "$FAKE_START_OUTPUT"\nexit "${FAKE_START_EXIT:-0}"\n' > "$out"
 				chmod +x "$out"
 			else
 				printf 'MZ a stand-in for %s\n' "$preset" > "$out"
@@ -240,12 +240,7 @@ RENDER_PASSING = {
             "m/s"
         )
     ],
-    "render_trees": [
-        (
-            "RENDER trees: PASS correlation 0.9380 over 20 trees; with the photo read x and z "
-            "exchanged -0.2014, mirrored north-south 0.2324, mirrored east-west -0.0031"
-        )
-    ],
+    "render_bridges": ["RENDER bridges: PASS changed_samples=412 max_diff=0.3120"],
     "render_distance": [
         "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px); shadow diff 24.5"
     ],
@@ -421,7 +416,13 @@ def _path_without(tmp_path: Path, name: str) -> str:
         if not directory or not Path(directory).is_dir():
             continue
         for entry in Path(directory).iterdir():
-            if entry.name not in seen and entry.is_file() and os.access(entry, os.X_OK):
+            if entry.name in seen:
+                continue
+            try:
+                is_exec = entry.is_file() and os.access(entry, os.X_OK)
+            except OSError:
+                continue
+            if is_exec:
                 seen.add(entry.name)
                 (farm / entry.name).symlink_to(entry)
     return str(farm)
@@ -533,6 +534,13 @@ MANIFEST = {
         "rows": 1201,
         "spacing_m": 10.0,
     },
+    "bridges": {
+        "area": "village",
+        "chunks": [
+            {"bridges": 4, "triangles": 160},
+            {"bridges": 3, "triangles": 120},
+        ],
+    },
     "buildings": {
         "area": "village",
         "chunks": [
@@ -568,10 +576,6 @@ MANIFEST = {
         "spacing_m": 50.0,
     },
     "terrain": {"area": "village", "columns": 4001, "rows": 6001, "spacing_m": 0.5},
-    "trees": {
-        "area": "village",
-        "chunks": [{"trees": 5734}, {"trees": 3662}, {"trees": 25027}],
-    },
 }
 PACK_LINES = (
     f"mattini {VERSION}: data pack mattini-photo.pck loaded",
@@ -581,9 +585,9 @@ STARTUP_LINES = (
     *PACK_LINES,
     f"mattini {VERSION}: terrain village loaded, 4001 x 6001 vertices at 0.5 m",
     f"mattini {VERSION}: buildings village loaded, 1486 buildings in 2 chunks, 178910 triangles",
+    f"mattini {VERSION}: bridges village loaded, 7 bridges in 2 chunks, 280 triangles",
     f"mattini {VERSION}: photo village loaded, 10000 x 15000 texels at 0.2 m",
     f"mattini {VERSION}: surfaces village loaded, 4000 x 6000 cells at 0.5 m",
-    f"mattini {VERSION}: trees village loaded, 34423 trees in 3 chunks",
     f"mattini {VERSION}: roofs village loaded, 1485 of 1486 buildings coloured",
     f"mattini {VERSION}: shadows village loaded, 4000 x 6000 cells at 0.5 m",
     (

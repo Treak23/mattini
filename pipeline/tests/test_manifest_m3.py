@@ -39,6 +39,7 @@ SHARED = REPO / "tests" / "shared"
 BUILDINGS_FIXTURE = SHARED / "buildings_fixture"
 TOP_LEVEL = {
     "alpine",
+    "bridges",
     "buildings",
     "photo",
     "roofs",
@@ -48,7 +49,6 @@ TOP_LEVEL = {
     "surfaces",
     "surroundings",
     "terrain",
-    "trees",
     "world",
     "world_sha256",
 }
@@ -62,13 +62,13 @@ FIXTURES = {
         "world": "world.json",
         "configs": {"terrain_config_path": "terrain.json"},
         "built": ["terrain"],
-        "sha256": "458197be732546e03aca7e5c50c72dfbbcc66ec790b28edd19f21c2dd3e5cbb5",
+        "sha256": "fd60bfd84e912f77eaf47f6ae4755b32db4df4a606b2f46c07227b7e9be3c11f",
     },
     "terrain_fixture_nw": {
         "world": "world.json",
         "configs": {"terrain_config_path": "terrain.json"},
         "built": ["terrain"],
-        "sha256": "be85bff93de7d250210a4159ee212adbbd3a9f6fe72d18bd3578632826abeb77",
+        "sha256": "cf3ed17c9b6868b3c3e1661b67cb51f6f4ce89da5373d0c65f6e9dff62259cb9",
     },
     "buildings_fixture": {
         "world": "world.json",
@@ -77,13 +77,13 @@ FIXTURES = {
             "buildings_config_path": "buildings.json",
         },
         "built": ["buildings"],
-        "sha256": "9c5c7a67b232198cc650de1abc7c40f2267ba96df14f5f368d6af188e9457dc3",
+        "sha256": "e54825909485944a8bb225a2ce4b83973ff9bda9f4b3e01d9f6de4baf01ab19c",
     },
     "photo_fixture": {
         "world": "world.json",
         "configs": {"photo_config_path": "photo.json"},
         "built": ["photo"],
-        "sha256": "afd18127a8eb9e118f9819f2c9b600c3070b25109597f88fc6c02869baed8c31",
+        "sha256": "83b8349d17318043eb0daeb0b76d1dfd095209253dee62b32382e9b3ad2259c0",
     },
     "roofs_fixture": {
         # the buildings fixture's world and area (its photo.json describes the synthetic
@@ -95,19 +95,13 @@ FIXTURES = {
             "roofs_config_path": "roofs.json",
         },
         "built": ["buildings", "roofs"],
-        "sha256": "9392eae86bba4a6718a450aa401ad97c34d8fd10f52f5af64278508cbd759bb0",
+        "sha256": "549d301a03508bf62bc152304760780611e31db1edb09ae778c5e351e1ce5b14",
     },
     "surfaces_fixture": {
         "world": "world.json",
         "configs": {"surfaces_config_path": "surfaces.json"},
         "built": ["surfaces"],
-        "sha256": "c1dc5637c74eff2dd6b593d04c5479684ed2ca8bcb930e4f684bf25f25d749d4",  # v0.7.0-05
-    },
-    "trees_fixture": {
-        "world": "world.json",
-        "configs": {"terrain_config_path": "terrain.json", "trees_config_path": "trees.json"},
-        "built": ["trees"],
-        "sha256": "e5ca4df06b450b7de86a9ef8fe99bbed3dfc57675bb7f2b7bbf1ba7c805815b9",
+        "sha256": "31304ff928acea2fb3965f06e4ff5161d2796f1e85bcb923496726aa0a243fe9",
     },
 }
 

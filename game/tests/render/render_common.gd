@@ -66,14 +66,13 @@ static func bury_buildings(dir: String, manifest: Dictionary) -> void:
 	chunk["sha256"] = CompleteWorld.sha256(data)
 
 
-## The same for the complete world's trees: each record is five float32, x, y, z, height and
-## crown radius, and y goes down by [constant BURY_M].
-static func bury_trees(dir: String, manifest: Dictionary) -> void:
-	var chunk: Dictionary = manifest["trees"]["chunks"][0]
+## Lowers the complete world's bridge chunk by [constant BURY_M] and updates its checksum.
+static func bury_bridges(dir: String, manifest: Dictionary) -> void:
+	var chunk: Dictionary = manifest["bridges"]["chunks"][0]
 	var path := dir.path_join(chunk["file"])
 	var data := FileAccess.get_file_as_bytes(path)
-	for tree in int(chunk["trees"]):
-		var at := 20 * tree + 4
+	for vertex in int(chunk["vertices"]):
+		var at := 12 * vertex + 4
 		data.encode_float(at, data.decode_float(at) - BURY_M)
 	_store(path, data)
 	chunk["sha256"] = CompleteWorld.sha256(data)

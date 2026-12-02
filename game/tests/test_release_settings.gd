@@ -71,8 +71,8 @@ func _presets() -> Dictionary:
 	return by_name
 
 
-func test_the_version_is_0_8_0() -> void:
-	assert_eq(ProjectSettings.get_setting("application/config/version"), "0.8.0")
+func test_the_version_is_1_0_0() -> void:
+	assert_eq(ProjectSettings.get_setting("application/config/version"), "1.0.0")
 
 
 func test_linux_and_windows_presets_exist() -> void:

@@ -63,6 +63,7 @@ REPO = Path(__file__).resolve().parents[2]
 SHARED = REPO / "tests" / "shared"
 TOP_LEVEL = {
     "alpine",
+    "bridges",
     "buildings",
     "photo",
     "roofs",
@@ -72,7 +73,6 @@ TOP_LEVEL = {
     "surfaces",
     "surroundings",
     "terrain",
-    "trees",
     "world",
     "world_sha256",
 }
@@ -102,48 +102,46 @@ COLOUR_KEYS = {
     "filled_fraction",
 }
 ALPINE_LINE = '  "alpine": null,'
+BRIDGES_LINE = '  "bridges": null,'
+TREES_LINE = '  "trees": null,'
 LINE = '  "surroundings": null,'
-# Each earlier fixture's committed manifest: v0.5.0-02's SHA-256 (before), v0.7.0-05's (after).
+# Each earlier fixture's committed manifest: v0.5.0-02's SHA-256 (before), 1.0.0's (after).
 FIXTURES = {
     "terrain_fixture": (
         "3d5d9e353dec37c32a0e0f3aaef90871e5eebcad6f4ee6ffcc03594e44e24fab",
-        "458197be732546e03aca7e5c50c72dfbbcc66ec790b28edd19f21c2dd3e5cbb5",
+        "fd60bfd84e912f77eaf47f6ae4755b32db4df4a606b2f46c07227b7e9be3c11f",
     ),
     "terrain_fixture_nw": (
         "fd2481dffa88ebbc7be198fabc8758a7d7fb6c6a1502fb88c7d6aae91597ca84",
-        "be85bff93de7d250210a4159ee212adbbd3a9f6fe72d18bd3578632826abeb77",
+        "cf3ed17c9b6868b3c3e1661b67cb51f6f4ce89da5373d0c65f6e9dff62259cb9",
     ),
     "buildings_fixture": (
         "5814d95c2af053eb1955b2762599fbacbe9aabe61859c03e7ebcf925ed67770d",
-        "9c5c7a67b232198cc650de1abc7c40f2267ba96df14f5f368d6af188e9457dc3",
+        "e54825909485944a8bb225a2ce4b83973ff9bda9f4b3e01d9f6de4baf01ab19c",
     ),
     "photo_fixture": (
         "252c92a7bc858aa0169cb6eaccc199719f86a46b36c54f6dd4c04cda92ac611f",
-        "afd18127a8eb9e118f9819f2c9b600c3070b25109597f88fc6c02869baed8c31",
+        "83b8349d17318043eb0daeb0b76d1dfd095209253dee62b32382e9b3ad2259c0",
     ),
     "roofs_fixture": (
         "f65abc0b7fc685fa53005bd1e37cc92fb57d24e2ab30a04ba209a18bcb47bea7",
-        "9392eae86bba4a6718a450aa401ad97c34d8fd10f52f5af64278508cbd759bb0",
+        "549d301a03508bf62bc152304760780611e31db1edb09ae778c5e351e1ce5b14",
     ),
     "surfaces_fixture": (
         "1df51af7602407115ddba5c990c6e02ca8aaabae902fe8f8de40fe12fb8843e5",
-        "c1dc5637c74eff2dd6b593d04c5479684ed2ca8bcb930e4f684bf25f25d749d4",
-    ),
-    "trees_fixture": (
-        "c9066f6d68ce27cc71c5db1ccb649ea5fa829c1f6d7968fb6b1e75b4dc885645",
-        "e5ca4df06b450b7de86a9ef8fe99bbed3dfc57675bb7f2b7bbf1ba7c805815b9",
+        "31304ff928acea2fb3965f06e4ff5161d2796f1e85bcb923496726aa0a243fe9",
     ),
     "shadows_fixture": (
         "0ffcf8984de34e783aa301d270de6af004dfbb2d0ba74bfd493f6cc90c2b90ea",
-        "7b88eed3a88c2d41ce07670bdfd862f55b443ba15da22487fc5381fbcd7bc1f5",
+        "fea64180b436a7fad05f27cfbc01625b83f207aa7091f053e38d9b2c58b7c59b",
     ),
 }
-# The far colour fixture built by both steps: the manifest's SHA-256 and size.
-FARCOLOUR_MANIFEST = ("7b19d098e40184f1b8c9a52bf3452b40c30331dca65b4634e279c1f836044743", 2237)
-# brief v0.6.0-08's committed manifest of the surroundings fixture (updated in v0.7.0-05)
+# The far colour fixture built by both steps: the manifest's SHA-256 and size (1.0.0).
+FARCOLOUR_MANIFEST = ("8bead3a679bd19f8bfb77e92ebfd1c8b9a3c8e84fcbf6607f4efefd14095a9f2", 2239)
+# brief v0.6.0-08's committed manifest of the surroundings fixture (updated in 1.0.0)
 SURROUNDINGS_FIXTURE_MANIFEST = (
-    "51cbcc553705d1171be7af2a0ded43c18f75c19b8e75201d793dde0d0e7a7a66",
-    2224,
+    "d8a9aca8adcf274913fe315c614f5390674ea8119b58a9279f404c47fb95ea43",
+    2226,
 )
 
 
@@ -201,11 +199,16 @@ def test_an_earlier_fixture_s_manifest_is_its_previous_text_with_one_null_line(n
     lines = raw.decode("utf-8").split("\n")
     assert lines.count(ALPINE_LINE) == 1, name
     lines.remove(ALPINE_LINE)
+    assert lines.count(BRIDGES_LINE) == 1, name
+    lines.remove(BRIDGES_LINE)
     assert lines.count(LINE) == 1, name
     at = lines.index(LINE)
     assert lines[at + 1].startswith('  "terrain": '), name
     assert lines[at - 1].startswith("  ") and lines[at - 1].endswith(","), name
-    previous = "\n".join(lines[:at] + lines[at + 1 :]).encode("utf-8")
+    lines = lines[:at] + lines[at + 1 :]
+    world_at = next(i for i, line in enumerate(lines) if line.startswith('  "world": '))
+    lines.insert(world_at, TREES_LINE)
+    previous = "\n".join(lines).encode("utf-8")
     assert _sha(previous) == before, name
     manifest = json.loads(raw)
     assert set(manifest) == TOP_LEVEL and manifest["surroundings"] is None
@@ -323,3 +326,17 @@ def test_the_surroundings_fixture_s_committed_manifest_is_the_game_s_design_data
         ).read_bytes()
     )
     assert manifest["surroundings"] is None
+
+
+def test_surroundings_20_keys_match_gdscript_reader_keys():
+    """Cross-seam check (0.6.0 residue): pipeline's 20 surroundings keys match SurroundingsGrid.KEYS."""
+    import re
+
+    src = (REPO / "game" / "scripts" / "terrain" / "surroundings_grid.gd").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r"^const KEYS := \[(.*?)\]", src, re.MULTILINE | re.DOTALL)
+    assert match, "surroundings_grid.gd has no const KEYS"
+    gd_keys = set(re.findall(r'"([^"]+)"', match.group(1)))
+    assert gd_keys == HEIGHTS_KEYS | COLOUR_KEYS
+    assert len(gd_keys) == 20

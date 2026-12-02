@@ -2,7 +2,6 @@ extends GutTest
 ## Pinning tests for batch v0.7.0-02: 30 km directional shadows, gentler haze, and 15 km trees.
 
 const EPS := 1e-5
-const TREE_FIXTURE := "tests/shared/trees_fixture/generated/manifest.json"
 
 
 func _turned_frame() -> Basis:
@@ -142,17 +141,3 @@ func test_sky_rig_configures_shadows_and_haze_density() -> void:
 	assert_eq(rig.sky_material.get_shader_parameter("twilight_colour"), Vector3(1.0, 0.55, 0.30))
 	sun.free()
 	moon.free()
-
-
-func test_tree_loader_visibility_range_end_is_15km() -> void:
-	var constants: Dictionary = load("res://scripts/trees/tree_loader.gd").get_script_constant_map()
-	assert_almost_eq(float(constants.get("VISIBILITY_END_M", 0.0)), 15000.0, 0.001)
-	var manifest := ProjectSettings.globalize_path("res://").path_join("..").path_join(TREE_FIXTURE)
-	var chunks := TreeChunks.from_manifest(manifest, WorldConfig.from_manifest(manifest))
-	var parent := Node3D.new()
-	var trees := TreeLoader.create(chunks, parent)
-	assert_gt(trees.get_child_count(), 0)
-	for child in trees.get_children():
-		var mmi := child as MultiMeshInstance3D
-		assert_almost_eq(mmi.visibility_range_end, 15000.0, 0.001, "%s visibility" % mmi.name)
-	parent.free()

@@ -35,10 +35,10 @@ lock is a LockError naming the file (Hard Rule 2). `file:checksum` is published 
 hex and stored in lower case.
 
 The expected values of the steps' configs (config/terrain.json, buildings.json, photo.json,
-roofs.json, surfaces.json, trees.json) record the inputs they were computed from as
+roofs.json, surfaces.json, bridges.json) record the inputs they were computed from as
 `entry_sha256` of the dataset's entry (briefs M2-07, M3-03, SPEC §8): the entry rendered
 canonically, so the lock file's own formatting does not count. A step that reads several
-datasets (the roofs, the trees) records `entries_sha256` over the named entries (brief
+datasets (the roofs, farcolour, alpine) records `entries_sha256` over the named entries (brief
 M3-13): the one home of that rule.
 
 Whether a lock *fits* the configs has one home, `fit_problem` (brief M3-01, M2 V1-P-01):
@@ -610,8 +610,8 @@ def entries_sha256(lock: dict, names: Iterable[str]) -> str:
     `json.dumps({name: entry for name in names}, sort_keys=True, separators=(",", ":"),
     ensure_ascii=False)` in UTF-8, over exactly the named datasets, in no order of their own:
     what `computed_for.inputs_sha256` records for a step that reads several datasets (the
-    roofs: swissbuildings3d and swissimage; the trees: swissalti3d, swissbuildings3d,
-    swisssurface3d and swisstlm3d). This is the one home of the rule; a step with one
+    roofs: swissbuildings3d and swissimage; farcolour and alpine: swissaltiregio and
+    swissimage_far). This is the one home of the rule; a step with one
     dataset uses `entry_sha256`. A name the lock has no entry for is a LockError naming the
     command that writes it, never a KeyError.
     """

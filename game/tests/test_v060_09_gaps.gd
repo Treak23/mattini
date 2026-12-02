@@ -54,9 +54,9 @@ const FAR_COLOUR_SIZE := Vector2i(15, 18)
 const REFUSALS := {
 	"terrain": "TerrainGrid",
 	"buildings": "BuildingChunks",
+	"bridges": "BridgeChunks",
 	"photo": "PhotoGrid",
 	"surfaces": "SurfaceGrid",
-	"trees": "TreeChunks",
 	"roofs": "BuildingRoofs",
 	"shadows": "CaptureShadowGrid",
 	"sky": "SkySite",
@@ -151,7 +151,7 @@ func _placeholders(credits: String) -> PackedStringArray:
 
 ## The three notes that describe the build, as the credits always list them.
 func _build_notes() -> Array:
-	return [BuildingLoader.WALLS_NOTE, TreeLoader.TREES_NOTE, STREAMS_NOTE]
+	return [BuildingLoader.WALLS_NOTE, BridgeLoader.BRIDGES_NOTE, STREAMS_NOTE]
 
 
 ## The far colour's note as the credits write it, for a share's words and the colour's edition.
@@ -191,7 +191,7 @@ func _startup_line() -> String:
 ## The manifest change that refuses only [param block] (a block of REFUSALS).
 func _refusing(block: String) -> Callable:
 	match block:
-		"terrain", "buildings", "photo", "trees", "roofs":
+		"terrain", "buildings", "bridges", "photo", "roofs":
 			return func(m: Dictionary) -> void: m[block] = null
 		"surfaces", "shadows":
 			return func(m: Dictionary) -> void: m[block]["sha256"] = "0".repeat(64)

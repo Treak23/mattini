@@ -61,15 +61,15 @@ func test_mini_municipality_loads_and_wires_scene_cleanly() -> void:
 		assert_not_null(params.get("tiled_surface_valley"))
 		assert_not_null(params.get("tiled_shadow_valley"))
 
-	var trees_node := scene.get_node_or_null(TreeLoader.NODE_NAME) as Node3D
-	assert_not_null(trees_node, "Trees node created")
-	assert_gt(trees_node.get_child_count(), 0, "Trees has MultiMesh cells")
-	var tree_mesh := trees_node.get_child(0) as MultiMeshInstance3D
-	assert_not_null(tree_mesh, "first tree child is MultiMeshInstance3D")
-	var tree_mat := tree_mesh.material_override as ShaderMaterial
-	assert_eq(tree_mat.get_shader_parameter("tiled_enabled"), true, "tree shader tiled_enabled")
-	assert_not_null(tree_mat.get_shader_parameter("tiled_photo_valley"))
-	assert_not_null(tree_mat.get_shader_parameter("tiled_photo_index"))
+	var bridges_node := scene.get_node_or_null(BridgeLoader.NODE_NAME) as Node3D
+	assert_not_null(bridges_node, "Bridges node created")
+	assert_gt(bridges_node.get_child_count(), 0, "Bridges has mesh chunks")
+	var bridge_mesh := bridges_node.get_child(0) as MeshInstance3D
+	assert_not_null(bridge_mesh, "first bridge child is MeshInstance3D")
+	var bridge_mat := bridge_mesh.material_override as ShaderMaterial
+	assert_eq(bridge_mat.get_shader_parameter("tiled_enabled"), true, "bridge shader tiled_enabled")
+	assert_not_null(bridge_mat.get_shader_parameter("tiled_photo_valley"))
+	assert_not_null(bridge_mat.get_shader_parameter("tiled_photo_index"))
 
 	# Ground priority: valley (125 m) -> outer (220 m) -> surroundings (350 m)
 	assert_almost_eq(scene._ground_height(500.0, -500.0), 125.0, 0.05, "valley tile height")
@@ -262,9 +262,79 @@ static func _build_synthetic_municipality(root: String) -> String:
 	b_bytes.append_array(b_idx.to_byte_array())
 	var b_sha := _write_bytes(root.path_join("buildings/2623-1096.bin"), b_bytes)
 
-	# Trees (1 tree inside 2623-1096 at local x=300, y=125, z=-400)
-	var t_floats := PackedFloat32Array([300.0, 125.0, -400.0, 12.0, 3.0])
-	var t_sha := _write_bytes(root.path_join("trees/2623-1096.bin"), t_floats.to_byte_array())
+	# Bridges (1 bridge prism inside 2623-1096 at local x=300..310, y=126..127, z=-402..-398)
+	var br_verts := PackedFloat32Array(
+		[
+			300.0,
+			126.0,
+			-398.0,
+			310.0,
+			126.0,
+			-398.0,
+			310.0,
+			126.0,
+			-402.0,
+			300.0,
+			126.0,
+			-402.0,
+			300.0,
+			127.0,
+			-398.0,
+			310.0,
+			127.0,
+			-398.0,
+			310.0,
+			127.0,
+			-402.0,
+			300.0,
+			127.0,
+			-402.0,
+		]
+	)
+	var br_idx := PackedInt32Array(
+		[
+			4,
+			5,
+			6,
+			4,
+			6,
+			7,
+			0,
+			2,
+			1,
+			0,
+			3,
+			2,
+			0,
+			1,
+			5,
+			0,
+			5,
+			4,
+			1,
+			2,
+			6,
+			1,
+			6,
+			5,
+			2,
+			3,
+			7,
+			2,
+			7,
+			6,
+			3,
+			0,
+			4,
+			3,
+			4,
+			7,
+		]
+	)
+	var br_bytes := PackedByteArray()
+	br_bytes.append_array(br_verts.to_byte_array())
+	br_bytes.append_array(br_idx.to_byte_array())
+	var br_sha := _write_bytes(root.path_join("bridges/2623-1096.bin"), br_bytes)
 
 	# Surroundings: 2622000..2626000 x 1095000..1098000 (50m -> 81x61), cut_tiles for the 2 tiles.
 	var s_cols := 81
@@ -621,44 +691,30 @@ static func _build_synthetic_municipality(root: String) -> String:
 			},
 			"world_sha256": world_sha,
 		},
-		"trees":
+		"bridges":
 		{
 			"area": "municipality",
 			"chunks":
 			[
 				{
-					"file": "trees/2623-1096.bin",
-					"sha256": t_sha,
+					"bridges": 1,
+					"file": "bridges/2623-1096.bin",
+					"sha256": br_sha,
 					"tile": "2623-1096",
-					"trees": 1,
+					"triangles": 12,
+					"vertices": 8,
 				}
 			],
-			"format": "trees-f32x5-le",
+			"format": "mesh-f32-u32-le",
 			"lv95_box": tile_box,
-			"parameters":
-			{
-				"building_margin_m": 2.0,
-				"crown_radius": "test",
-				"max_height_m": 40.0,
-				"max_slope_deg": 60.0,
-				"min_height_m": 3.0,
-				"smoothing": "binomial-5x5",
-				"window": "test",
-			},
 			"source":
 			{
-				"swissalti3d": {"attribution": "© swisstopo", "dataset": "swissalti3d"},
-				"swissbuildings3d": {"attribution": "© swisstopo", "dataset": "swissbuildings3d"},
-				"swisssurface3d":
-				{
-					"attribution": "© swisstopo",
-					"collection": "ch.swisstopo.swisssurface3d-raster",
-					"dataset": "swisssurface3d",
-					"editions": ["2021", "2022"],
-					"resolution_m": 0.5,
-					"tiles": [{"edition": "2022", "sha256": "e".repeat(64), "tile": "2623-1096"}],
-				},
-				"swisstlm3d": {"attribution": "© swisstopo", "dataset": "swisstlm3d"},
+				"attribution": "© swisstopo",
+				"collection": "ch.swisstopo.swisstlm3d",
+				"dataset": "swisstlm3d",
+				"edition": "2026-02",
+				"file": "swisstlm3d.zip",
+				"sha256": "b".repeat(64),
 			},
 			"world_sha256": world_sha,
 		},

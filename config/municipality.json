@@ -9,10 +9,18 @@
     "n_max": 1104000.0,
     "n_min": 1083000.0
   },
-  "municipality_derived_sha256": "a23ea6dd4345704ae23aa8c588fb4ebdd88c92daf9b13d3b9ef04cc4c7db813d",
+  "municipality_derived_sha256": null,
   "outer_tile_count": 441,
   "schema": 1,
   "subsystems": {
+    "bridges": {
+      "bridges": null,
+      "chunks": null,
+      "file": "bridges/municipality.json",
+      "sha256": null,
+      "triangles": null,
+      "vertices": null
+    },
     "buildings": {
       "buildings": 2554,
       "chunks": 84,
@@ -74,12 +82,6 @@
       "sha256": "24a68f0cba03467d49f750818fa6461448df217ff0df2d051acfa65c10aa7390",
       "tiles": 466,
       "valley_tiles": 25
-    },
-    "trees": {
-      "chunks": 368,
-      "file": "trees/municipality.json",
-      "sha256": "2aafd536f1b76994a5722ce872197902a27105d0599c5f79324bc0417fbf27d1",
-      "trees": 1972453
     }
   },
   "surroundings_box": {

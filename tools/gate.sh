@@ -396,7 +396,7 @@ gut_run() {
 # the drawn frames / 60 and the flow check's frames are 0.25 s apart on every machine.
 RENDER_TIMEOUT=180
 RENDER_FPS=60
-RENDER_SKIP_LINE="== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and the crowns' colour land, whether the crowns are drawn, which way the ripples drift, distant terrain and shadows and surroundings cut, lift, skirt and rock are not checked"
+RENDER_SKIP_LINE="== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and the bridges land, which way the ripples drift, distant terrain and shadows and surroundings cut, lift, skirt and rock are not checked"
 
 # One render script ($1, a res:// path) under xvfb-run, its output scanned for engine errors as
 # the other Godot steps are (the allowlist's global entries apply); then each check named in the
@@ -456,7 +456,7 @@ render_step() {
 	render_script res://tests/render/render_photo.gd photo classes || return 1
 	render_script res://tests/render/render_lift.gd lift || return 1
 	render_script res://tests/render/render_flow.gd flow || return 1
-	render_script res://tests/render/render_trees.gd trees || return 1
+	render_script res://tests/render/render_bridges.gd bridges || return 1
 	render_script res://tests/render/render_distance.gd distance || return 1
 	render_script res://tests/render/render_surroundings.gd surroundings
 }

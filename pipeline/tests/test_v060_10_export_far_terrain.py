@@ -46,9 +46,9 @@ SURROUNDINGS = REPO / "config" / "surroundings.json"
 BLOCK_ORDER = [
     "terrain",
     "buildings",
+    "bridges",
     "photo",
     "surfaces",
-    "trees",
     "roofs",
     "shadows",
     "surroundings",

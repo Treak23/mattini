@@ -69,6 +69,11 @@ static func missing_pack_errors(dir: String) -> PackedStringArray:
 	return errors
 
 
+## The directory holding the exported executable and its mattini-*.pck data packs.
+static func packs_dir() -> String:
+	return OS.get_executable_path().get_base_dir()
+
+
 static func _version() -> String:
 	return ProjectSettings.get_setting("application/config/version")
 
@@ -76,7 +81,7 @@ static func _version() -> String:
 func _init() -> void:
 	if not ReleaseBuild.is_exported():
 		return
-	var dir := OS.get_executable_path().get_base_dir()
+	var dir := packs_dir()
 	if load_from(dir).is_empty():
 		print("mattini %s: no data pack (%s) in %s" % [_version(), PATTERN, dir])
 	for message in missing_pack_errors(dir):

@@ -1,7 +1,7 @@
 """The generated manifest: the game's only source of generated data (docs/SPEC.md §8).
 
-Its top level is exactly `alpine`, `buildings`, `photo`, `roofs`, `schema`, `shadows`, `sky`,
-`surfaces`, `surroundings`, `terrain`, `trees`, `world` and `world_sha256`. Its `world` block is config/world.json verbatim, with
+Its top level is exactly `alpine`, `bridges`, `buildings`, `photo`, `roofs`, `schema`, `shadows`, `sky`,
+`surfaces`, `surroundings`, `terrain`, `world` and `world_sha256`. Its `world` block is config/world.json verbatim, with
 the SHA-256 of the file's bytes, so the game learns the origin and axes only from here (Hard
 Rule 4). Every other block is the description its step wrote next to its files, copied
 verbatim, or null when that step has not been run in this folder (brief M3-13): a block is
@@ -18,10 +18,10 @@ is, likewise, the description the buildings step wrote next to the chunk files, 
 none is built in this folder for the terrain config's area; built buildings that no longer
 match the world config (its box too, M2-07), the datasets config, the sheets the lock pins,
 their chunk files or the chunks design expects (config/buildings.json) are refused, naming
-`python -m mattini buildings`, and nothing is written (brief M2-04). The `photo` and
-`surfaces` blocks are those steps' descriptions for the area their own config names
-(config/photo.json, config/surfaces.json), the `roofs` and `trees` blocks for the terrain
-config's area (briefs M3-04 to M3-07, M3-13); the `shadows` block is the description
+`python -m mattini buildings`, and nothing is written (brief M2-04). The `photo`, `surfaces`,
+and `bridges` blocks are those steps' descriptions for the area their own config names
+(config/photo.json, config/surfaces.json, config/bridges.json), and `roofs` for the terrain
+config's area (briefs M3-04 to M3-07, M3-13, v1.0.0); the `shadows` block is the description
 `shadows/<area>.json` for the area config/shadows.json names (brief v0.5.0-02). The `sky` block (brief v0.4.0-07) has no lock: it is
 checked world, then area, then block, by `sky.built_sky_block`. Every step config is loaded and checked even
 when its step has not run.
@@ -87,6 +87,13 @@ from mattini.alpine import (
     AlpineError,
     load_alpine_config,
 )
+from mattini.bridges import (
+    BRIDGES_CONFIG_NAME,
+    BRIDGES_CONFIG_PATH,
+    BridgesError,
+    built_bridges_block,
+    load_bridges_config,
+)
 from mattini.buildings import (
     BUILDINGS_CONFIG_PATH,
     built_buildings_block,
@@ -96,7 +103,6 @@ from mattini.datasets import DEFAULT_PATH as DATASETS_PATH
 from mattini.datasets import load_datasets
 from mattini.download import (
     BUILDINGS,
-    DATASET,
     FARPHOTO,
     PHOTO,
     REGIO,
@@ -160,13 +166,6 @@ from mattini.terrain import (
     load_terrain_config,
     world_refusal,
 )
-from mattini.trees import (
-    TREES_CONFIG_NAME,
-    TREES_CONFIG_PATH,
-    TreesError,
-    built_trees_block,
-    load_trees_config,
-)
 from mattini.world import DEFAULT_PATH, REPO, World, parse_world, read_config_bytes
 
 SCHEMA = 1
@@ -189,9 +188,7 @@ class _Step:
 _PHOTO = _Step("photo", PHOTO_CONFIG_NAME, (PHOTO,), PhotoError)
 _ROOFS = _Step("roofs", ROOFS_CONFIG_NAME, tuple(sorted((BUILDINGS, PHOTO))), RoofsError)
 _SURFACES = _Step("surfaces", SURFACES_CONFIG_NAME, (TLM,), SurfacesError)
-_TREES = _Step(
-    "trees", TREES_CONFIG_NAME, tuple(sorted((DATASET, BUILDINGS, SURFACE, TLM))), TreesError
-)
+_BRIDGES = _Step("bridges", BRIDGES_CONFIG_NAME, (TLM,), BridgesError)
 _SHADOWS = _Step("shadows", SHADOWS_CONFIG_NAME, (SURFACE,), ShadowsError)
 # the far terrain's two halves, one block (brief v0.6.0-07): the heights read swissALTIRegio, the
 # colour that and SWISSIMAGE's 2 m asset; the colour's expected values are the area's `colour`
@@ -214,10 +211,10 @@ def build_manifest(
     datasets_path: Path | str = DATASETS_PATH,
     lock_path: Path | str = LOCK_PATH,
     buildings_config_path: Path | str = BUILDINGS_CONFIG_PATH,
+    bridges_config_path: Path | str = BRIDGES_CONFIG_PATH,
     photo_config_path: Path | str = PHOTO_CONFIG_PATH,
     roofs_config_path: Path | str = ROOFS_CONFIG_PATH,
     surfaces_config_path: Path | str = SURFACES_CONFIG_PATH,
-    trees_config_path: Path | str = TREES_CONFIG_PATH,
     shadows_config_path: Path | str = SHADOWS_CONFIG_PATH,
     surroundings_config_path: Path | str = SURROUNDINGS_CONFIG_PATH,
     alpine_config_path: Path | str = ALPINE_CONFIG_PATH,
@@ -251,10 +248,10 @@ def build_manifest(
     terrain_config = load_terrain_config(terrain_config_path)
     datasets = load_datasets(datasets_path)
     buildings_config = load_buildings_config(buildings_config_path)
+    bridges_config = load_bridges_config(bridges_config_path)
     photo_config = load_photo_config(photo_config_path)
     roofs_config = load_roofs_config(roofs_config_path)
     surfaces_config = load_surfaces_config(surfaces_config_path)
-    trees_config = load_trees_config(trees_config_path)
     shadows_config = load_shadows_config(shadows_config_path)
     surroundings_config = load_surroundings_config(surroundings_config_path)
     alpine_config = load_alpine_config(alpine_config_path)
@@ -290,6 +287,12 @@ def build_manifest(
     buildings = built_buildings_block(
         out_dir, buildings_config, terrain_config, world, world_sha256, datasets, lock_path
     )
+    area = configured_area(bridges_config)
+    bridges = (
+        built_bridges_block(out_dir, bridges_config, world, world_sha256, datasets, lock())
+        if checked(_BRIDGES, area, bridges_config)
+        else None
+    )
     area = configured_area(photo_config)
     photo = (
         built_photo_block(out_dir, photo_config, world, world_sha256, datasets, lock())
@@ -319,14 +322,6 @@ def build_manifest(
     surfaces = (
         built_surfaces_block(out_dir, surfaces_config, world, world_sha256, datasets, lock())
         if checked(_SURFACES, area, surfaces_config)
-        else None
-    )
-    area = configured_area(terrain_config)
-    trees = (
-        built_trees_block(
-            out_dir, trees_config, terrain_config, world, world_sha256, datasets, lock()
-        )
-        if checked(_TREES, area, trees_config)
         else None
     )
     area = configured_area(shadows_config)
@@ -372,6 +367,7 @@ def build_manifest(
         )
     return {
         "alpine": alpine_block,
+        "bridges": bridges,
         "buildings": buildings,
         "photo": photo,
         "roofs": roofs,
@@ -383,7 +379,6 @@ def build_manifest(
             {**heights, **colour} if heights is not None and colour is not None else None
         ),
         "terrain": terrain,
-        "trees": trees,
         "world": json.loads(raw.decode("utf-8")),
         "world_sha256": world_sha256,
     }
@@ -397,10 +392,10 @@ def write_manifest(
     datasets_path: Path | str = DATASETS_PATH,
     lock_path: Path | str = LOCK_PATH,
     buildings_config_path: Path | str = BUILDINGS_CONFIG_PATH,
+    bridges_config_path: Path | str = BRIDGES_CONFIG_PATH,
     photo_config_path: Path | str = PHOTO_CONFIG_PATH,
     roofs_config_path: Path | str = ROOFS_CONFIG_PATH,
     surfaces_config_path: Path | str = SURFACES_CONFIG_PATH,
-    trees_config_path: Path | str = TREES_CONFIG_PATH,
     shadows_config_path: Path | str = SHADOWS_CONFIG_PATH,
     surroundings_config_path: Path | str = SURROUNDINGS_CONFIG_PATH,
     alpine_config_path: Path | str = ALPINE_CONFIG_PATH,
@@ -422,10 +417,10 @@ def write_manifest(
         datasets_path=datasets_path,
         lock_path=lock_path,
         buildings_config_path=buildings_config_path,
+        bridges_config_path=bridges_config_path,
         photo_config_path=photo_config_path,
         roofs_config_path=roofs_config_path,
         surfaces_config_path=surfaces_config_path,
-        trees_config_path=trees_config_path,
         shadows_config_path=shadows_config_path,
         surroundings_config_path=surroundings_config_path,
         alpine_config_path=alpine_config_path,

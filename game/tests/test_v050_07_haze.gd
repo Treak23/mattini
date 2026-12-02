@@ -52,7 +52,7 @@ const DENSITY_MIN := 1e-5
 const DENSITY_MAX := 1.5e-4
 ## The render checks that draw the main scene, and the line each holds before its first capture.
 const RENDER_CHECKS: Array[String] = [
-	"res://tests/render/render_photo.gd", "res://tests/render/render_trees.gd"
+	"res://tests/render/render_photo.gd", "res://tests/render/render_bridges.gd"
 ]
 const FOG_OFF := "\n\tenvironment.fog_enabled = false\n"
 const FIRST_CAPTURE := "await Common.capture(self)"

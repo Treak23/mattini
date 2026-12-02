@@ -118,15 +118,15 @@ const GODOT_LINES: Array[String] = [
 		+ " + mie_beta)) * extinction, vec3(0.5)), clamp(pow(1.0 - zenith_angle, 5.0), 0.0,"
 		+ " 1.0));"
 	),
-	"Lin  *= mix(ground_color.rgb, vec3(1.0), smoothstep(-0.1, 0.1, dot(UP, EYEDIR)));",
+	"Lin *= mix(ground_color.rgb, vec3(1.0), smoothstep(-0.25, -0.02, dot(UP, EYEDIR)));",
 	"vec3 L0 = (sun_energy * extinction) * sundisk * LIGHT0_COLOR;",
 	"vec3 color = Lin + L0;",
-	"COLOR = pow(color, vec3(1.0 / (1.2 + (1.2 * sun_fade))));",
+	"COLOR = pow(color, vec3(1.0 / (1.2 + (1.2 * sun_fade)))) * day_exposure;",
 	"COLOR *= exposure;",
 	"} else {",
 	"COLOR *= exposure;",
 ]
-## Godot's uniforms and the one this brief adds, with their types (Variant.Type).
+## Godot's uniforms and the ones mattini adds, with their types (Variant.Type).
 const UNIFORMS := {
 	"rayleigh": TYPE_FLOAT,
 	"rayleigh_color": TYPE_COLOR,
@@ -144,6 +144,7 @@ const UNIFORMS := {
 	"twilight_energy": TYPE_FLOAT,
 	"skyglow": TYPE_VECTOR3,
 	"sun_disk_deg": TYPE_FLOAT,
+	"day_exposure": TYPE_FLOAT,
 }
 ## The sun's disk, in place of Godot's three lines (which read LIGHT0_SIZE and cos_theta).
 const DISK_LINES: Array[String] = [
@@ -155,9 +156,10 @@ const DISK_LINES: Array[String] = [
 	),
 	"vec3 L0 = (sun_energy * extinction) * sundisk * LIGHT0_COLOR;",
 ]
-## The declarations of the twilight, the glow and the disk, with their defaults, exactly.
+## The declarations of the twilight, the glow, the disk and day_exposure, with their defaults.
 const TWILIGHT_DECLARATIONS: Array[String] = [
 	"uniform float sun_disk_deg : hint_range(0, 5) = 0.53;",
+	"uniform float day_exposure : hint_range(0, 16) = 1.0;",
 	"uniform vec3 sun_direction = vec3(0.0, 1.0, 0.0);",
 	"uniform vec3 twilight_colour = vec3(0.0);",
 	"uniform float twilight_energy : hint_range(0, 16) = 0.3;",
@@ -175,9 +177,8 @@ const TWILIGHT_LINES: Array[String] = [
 	"float shape = (0.3 + 0.7 * pow(facing, 3.0)) * exp(-max(0.0, eye_elevation) / 12.0);",
 	"return twilight_colour * twilight_energy * shape + skyglow;",
 ]
-## The sky's ground below the horizon, a source_color value as the uniform takes it (brief
-## v0.4.0-05; the header's sky's ground).
-const GROUND := Color(2.946, 3.032, 1.999)
+## Below-horizon alpine bounce colour (FB-013; 1.0.0, amending SPEC §13 row 52).
+const GROUND := Color(0.45, 0.48, 0.52)
 ## t(e) * colour(e) of the twilight at a sun elevation (design's values).
 const TWILIGHT := {
 	10.0: Vector3(0.0, 0.0, 0.0),
@@ -420,6 +421,43 @@ func test_the_ground_below_the_horizon_is_the_valleys_colour() -> void:
 				0.0005,
 				"the valley's colour (%s), channel %d" % [stages[i], c]
 			)
+
+
+func test_alpine_sky_parameters_are_set_and_preserved() -> void:
+	for stage: String in ["created", "sun at 50", "sun at -3"]:
+		if stage == "sun at 50":
+			_apply(50.0)
+		elif stage == "sun at -3":
+			_apply(-3.0)
+		assert_almost_eq(
+			float(_rig.sky_material.get_shader_parameter("rayleigh")),
+			SkyRig.SKY_RAYLEIGH,
+			EPS,
+			"rayleigh (%s)" % stage
+		)
+		assert_almost_eq(
+			float(_rig.sky_material.get_shader_parameter("mie")),
+			SkyRig.SKY_MIE,
+			EPS,
+			"mie (%s)" % stage
+		)
+		assert_almost_eq(
+			float(_rig.sky_material.get_shader_parameter("turbidity")),
+			SkyRig.SKY_TURBIDITY,
+			EPS,
+			"turbidity (%s)" % stage
+		)
+		assert_almost_eq(
+			float(_rig.sky_material.get_shader_parameter("day_exposure")),
+			SkyRig.SKY_DAY_EXPOSURE,
+			EPS,
+			"day_exposure (%s)" % stage
+		)
+		var rc: Color = _rig.sky_material.get_shader_parameter("rayleigh_color")
+		var mc: Color = _rig.sky_material.get_shader_parameter("mie_color")
+		for c in 3:
+			assert_almost_eq(rc[c], SkyRig.SKY_RAYLEIGH_COLOUR[c], 0.0005, "rayleigh_color")
+			assert_almost_eq(mc[c], SkyRig.SKY_MIE_COLOUR[c], 0.0005, "mie_color")
 
 
 func test_the_sky_shader_declares_the_physical_skys_uniforms() -> void:

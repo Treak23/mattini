@@ -96,15 +96,12 @@ def test_entries_sha256_is_that_of_the_named_entries_canonical_text():
     assert CANONICAL_SHA256 != one_by_one  # the twin hashing entry by entry
 
 
-def test_the_committed_lock_gives_the_recorded_roofs_and_trees_inputs():
+def test_the_committed_lock_gives_the_recorded_roofs_inputs():
     lock = load_lock(REPO / "config" / "datasets.lock.json")
     roofs = "e66bee6eefdf491cbcf1dcca8ca87632d0779802f777b1caedc4a09009ca9a48"
-    trees = "1eb7b79e450774e7aec8f15ebed4b8600c864de1f61d2813c49e967ad079164a"
     assert entries_sha256(lock, ROOFS) == roofs
-    assert entries_sha256(lock, TREES) == trees
-    for config, value in (("roofs.json", roofs), ("trees.json", trees)):
-        recorded = json.loads((REPO / "config" / config).read_text(encoding="utf-8"))
-        assert recorded["areas"]["village"]["computed_for"]["inputs_sha256"] == value, config
+    recorded = json.loads((REPO / "config" / "roofs.json").read_text(encoding="utf-8"))
+    assert recorded["areas"]["village"]["computed_for"]["inputs_sha256"] == roofs
 
 
 def test_the_canonical_form_is_written_in_lock_py_only():

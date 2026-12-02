@@ -36,7 +36,7 @@ LOCK_COMMAND = "python -m mattini lock terrain"
 # M3-13 bytes, cf4b939c…, with `  "sky": null,` added; M3-13: the M2-04 bytes, ba8383ff…, with
 # `  "photo": null,`, `  "roofs": null,`, `  "surfaces": null,` and `  "trees": null,` added;
 # M2-04: the M1-03 bytes with `  "buildings": null,` added); test_golden_outputs.py's golden
-MANIFEST_WITHOUT_TERRAIN_SHA256 = "62bcd14bfad7a1355cddf6caadcc3527b7596669cb5cf672e96605edb14fdaf3"
+MANIFEST_WITHOUT_TERRAIN_SHA256 = "c7845c452d2980bef62d48c088a4b48e693a65c2965176f79ec63d7c1b0acbd0"
 
 
 def _fixture_out(tmp_path) -> Path:
@@ -68,6 +68,7 @@ def test_without_a_built_terrain_the_block_is_null(tmp_path):
     manifest = json.loads(raw)
     assert set(manifest) == {
         "alpine",
+        "bridges",
         "buildings",
         "photo",
         "roofs",
@@ -77,7 +78,6 @@ def test_without_a_built_terrain_the_block_is_null(tmp_path):
         "surfaces",
         "surroundings",
         "terrain",
-        "trees",
         "world",
         "world_sha256",
     }
@@ -89,6 +89,7 @@ def test_the_real_config_without_terrain_gives_a_null_block(tmp_path):
     manifest = json.loads(write_manifest(tmp_path).read_bytes())
     assert set(manifest) == {
         "alpine",
+        "bridges",
         "buildings",
         "photo",
         "roofs",
@@ -98,7 +99,6 @@ def test_the_real_config_without_terrain_gives_a_null_block(tmp_path):
         "surfaces",
         "surroundings",
         "terrain",
-        "trees",
         "world",
         "world_sha256",
     }

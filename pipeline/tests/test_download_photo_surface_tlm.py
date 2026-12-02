@@ -70,8 +70,8 @@ FOLDERS = {
 }
 RECOMPUTE = {
     "photo": "config/photo.json and config/roofs.json",
-    "surface": "config/trees.json",
-    "tlm": "config/surfaces.json and config/trees.json",
+    "surface": "config/shadows.json",
+    "tlm": "config/surfaces.json and config/bridges.json",
 }
 CUT = 77_777  # the first transfer of the TLM file stops here (its body is 200'003 bytes)
 TLM_WHERE = "mattini: error: swisstlm3d 2026-02: "  # how every TLM refusal starts

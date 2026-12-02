@@ -105,6 +105,7 @@ def test_write_buildings_and_manifest_write_the_fixture_files(tmp_path):
         set(manifest)
         == {  # + "sky" (v0.4.0-07), "shadows" (v0.5.0-02), "surroundings" (v0.6.0-07), "alpine" (v0.7.0-05)
             "alpine",
+            "bridges",
             "buildings",
             "photo",
             "roofs",
@@ -114,7 +115,6 @@ def test_write_buildings_and_manifest_write_the_fixture_files(tmp_path):
             "surfaces",
             "surroundings",
             "terrain",
-            "trees",
             "world",
             "world_sha256",
         }

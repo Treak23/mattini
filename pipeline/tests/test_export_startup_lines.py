@@ -94,6 +94,13 @@ MANIFEST = {
         "rows": 1201,
         "spacing_m": 10.0,
     },
+    "bridges": {
+        "area": "village",
+        "chunks": [
+            {"bridges": 4, "triangles": 160},
+            {"bridges": 3, "triangles": 120},
+        ],
+    },
     "buildings": {
         "area": "village",
         "chunks": [
@@ -129,10 +136,6 @@ MANIFEST = {
         "spacing_m": 12.5,
     },
     "terrain": {"area": "village", "columns": 4001, "rows": 6001, "spacing_m": 0.5},
-    "trees": {
-        "area": "village",
-        "chunks": [{"trees": 5734}, {"trees": 3662}, {"trees": 25027}],
-    },
 }
 PACK_LINES = (
     f"mattini {V}: data pack mattini-photo.pck loaded",
@@ -141,9 +144,9 @@ PACK_LINES = (
 LINES = (
     f"mattini {V}: terrain village loaded, 4001 x 6001 vertices at 0.5 m",
     f"mattini {V}: buildings village loaded, 4 buildings in 2 chunks, 3510 triangles",
+    f"mattini {V}: bridges village loaded, 7 bridges in 2 chunks, 280 triangles",
     f"mattini {V}: photo village loaded, 10000 x 15000 texels at 0.2 m",
     f"mattini {V}: surfaces village loaded, 4000 x 6000 cells at 0.5 m",
-    f"mattini {V}: trees village loaded, 34423 trees in 3 chunks",
     f"mattini {V}: roofs village loaded, 3 of 4 buildings coloured",
     f"mattini {V}: shadows village loaded, 2000 x 3000 cells at 1 m",
     (
@@ -230,9 +233,9 @@ def test_every_startup_line_in_order_after_the_pack_lines_passes(tmp_path):
 @pytest.mark.parametrize(
     "line, twin",
     [
-        (LINES[2], f"mattini {V}: photo village loaded, 15000 x 10000 texels at 0.2 m"),
-        (LINES[3], f"mattini {V}: surfaces village loaded, 4000 x 6000 cells at 0.2 m"),
-        (LINES[4], f"mattini {V}: trees village loaded, 3 trees in 3 chunks"),
+        (LINES[2], f"mattini {V}: bridges village loaded, 2 bridges in 2 chunks, 280 triangles"),
+        (LINES[3], f"mattini {V}: photo village loaded, 15000 x 10000 texels at 0.2 m"),
+        (LINES[4], f"mattini {V}: surfaces village loaded, 4000 x 6000 cells at 0.2 m"),
         (LINES[5], f"mattini {V}: roofs village loaded, 4 of 4 buildings coloured"),
         (LINES[5], None),
         (LINES[6], f"mattini {V}: shadows village loaded, 3000 x 2000 cells at 1 m"),
@@ -249,9 +252,9 @@ def test_every_startup_line_in_order_after_the_pack_lines_passes(tmp_path):
         (LINES[8], None),
     ],
     ids=[
+        "bridges-chunks",
         "photo-swapped",
         "surfaces-photo-cell",
-        "trees-chunks",
         "roofs-total",
         "roofs-missing",
         "shadows-swapped",
@@ -279,7 +282,7 @@ def test_a_missing_or_wrong_line_fails(tmp_path, line, twin):
 @pytest.mark.parametrize(
     "order",
     [
-        (*PACK_LINES, *LINES[:3], LINES[4], LINES[3], *LINES[5:]),
+        (*PACK_LINES, *LINES[:2], LINES[3], LINES[2], *LINES[4:]),
         (*LINES[:2], *PACK_LINES, *LINES[2:]),
         (*PACK_LINES, *LINES[2:], *LINES[:2]),
         (*PACK_LINES, *LINES[:5], LINES[6], LINES[5], *LINES[7:]),
@@ -287,7 +290,7 @@ def test_a_missing_or_wrong_line_fails(tmp_path, line, twin):
         (*PACK_LINES, *LINES[:7], LINES[8], LINES[7]),
     ],
     ids=[
-        "trees-before-surfaces",
+        "photo-before-bridges",
         "packs-after-m2",
         "m3-before-m2",
         "shadows-before-roofs",
@@ -305,9 +308,9 @@ def test_a_line_out_of_order_fails(tmp_path, order):
 @pytest.mark.parametrize(
     "block, commands",
     [
+        ("bridges", ["download tlm", "bridges"]),
         ("photo", ["download photo", "photo"]),
         ("surfaces", ["download tlm", "surfaces"]),
-        ("trees", ["download surface", "download tlm", "trees"]),
         ("roofs", ["download photo", "roofs"]),
         ("shadows", ["download surface", "shadows"]),
         ("surroundings", ["download regio", "download farphoto", "surroundings", "farcolour"]),

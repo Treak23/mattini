@@ -34,9 +34,9 @@ const SCRATCH_DIR := "user://test_m3_r1_fix5_type_guards"
 const READERS := [
 	"TerrainGrid",
 	"BuildingChunks",
+	"BridgeChunks",
 	"PhotoGrid",
 	"SurfaceGrid",
-	"TreeChunks",
 	"BuildingRoofs",
 	"SkySite",
 ]
@@ -44,9 +44,9 @@ const READERS := [
 const BLOCKS := {
 	"TerrainGrid": "terrain",
 	"BuildingChunks": "buildings",
+	"BridgeChunks": "bridges",
 	"PhotoGrid": "photo",
 	"SurfaceGrid": "surfaces",
-	"TreeChunks": "trees",
 	"BuildingRoofs": "roofs",
 	"SkySite": "sky",
 }
@@ -56,7 +56,6 @@ const OTHER_WORLD_WORDS := {"SkySite": "the sun's place was written for another 
 ## SkySite's three numbers and the largest size of each, in degrees.
 const SKY_LIMITS := {"latitude_deg": 90.0, "longitude_deg": 180.0, "true_to_grid_deg": 10.0}
 const NOT_OURS := "the WorldConfig given was not read from this manifest"
-const TREE_DATASETS := ["swissalti3d", "swissbuildings3d", "swisssurface3d", "swisstlm3d"]
 
 var _cases := 0
 var _buildings: BuildingChunks
@@ -107,12 +106,12 @@ func _read(reader: String, path: String, world_from := "") -> RefCounted:
 			result = TerrainGrid.from_manifest(path, world)
 		"BuildingChunks":
 			result = BuildingChunks.from_manifest(path, world)
+		"BridgeChunks":
+			result = BridgeChunks.from_manifest(path, world)
 		"PhotoGrid":
 			result = PhotoGrid.from_manifest(path, world)
 		"SurfaceGrid":
 			result = SurfaceGrid.from_manifest(path, world)
-		"TreeChunks":
-			result = TreeChunks.from_manifest(path, world)
 		"BuildingRoofs":
 			result = BuildingRoofs.from_manifest(path, world, _good_buildings())
 		"SkySite":
@@ -188,9 +187,9 @@ func test_a_format_of_the_wrong_type_or_value_is_refused() -> void:
 	var values := [5.0, true, [], {}, null, "png"]
 	_refuse_each("TerrainGrid", ["terrain", "format"], values, "terrain.format must be")
 	_refuse_each("BuildingChunks", ["buildings", "format"], values, "buildings.format must be")
+	_refuse_each("BridgeChunks", ["bridges", "format"], values, "bridges.format must be")
 	_refuse_each("PhotoGrid", ["photo", "format"], values, "photo.format must be")
 	_refuse_each("SurfaceGrid", ["surfaces", "format"], values, "surfaces.format must be")
-	_refuse_each("TreeChunks", ["trees", "format"], values, "trees.format must be")
 	_refuse_each("BuildingRoofs", ["roofs", "format"], values, "roofs.format must be")
 
 
@@ -202,12 +201,9 @@ func test_a_dataset_of_the_wrong_type_or_value_is_refused() -> void:
 	_refuse_each(
 		"SurfaceGrid", ["surfaces", "source", "dataset"], values, "surfaces.source.dataset must be"
 	)
-	for name: String in TREE_DATASETS:
-		var needle := "trees.source.%s must be the %s block" % [name, name]
-		# Another dataset's name is a wrong value for each of the four.
-		var others := values.duplicate()
-		others[others.size() - 1] = "swisstlm3d" if name != "swisstlm3d" else "swissalti3d"
-		_refuse_each("TreeChunks", ["trees", "source", name, "dataset"], others, needle)
+	_refuse_each(
+		"BridgeChunks", ["bridges", "source", "dataset"], values, "bridges.source.dataset must be"
+	)
 
 
 func test_a_class_table_of_the_wrong_type_or_value_is_refused() -> void:

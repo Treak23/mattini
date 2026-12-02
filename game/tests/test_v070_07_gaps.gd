@@ -36,9 +36,9 @@ const BELOW_M := 50.0
 const OTHER_BLOCKS := {
 	"terrain": "TerrainGrid",
 	"buildings": "BuildingChunks",
+	"bridges": "BridgeChunks",
 	"photo": "PhotoGrid",
 	"surfaces": "SurfaceGrid",
-	"trees": "TreeChunks",
 	"roofs": "BuildingRoofs",
 	"shadows": "CaptureShadowGrid",
 	"surroundings": "SurroundingsGrid",
@@ -118,7 +118,7 @@ func _placeholders(credits: String) -> PackedStringArray:
 
 
 func _build_notes() -> Array:
-	return [BuildingLoader.WALLS_NOTE, TreeLoader.TREES_NOTE, STREAMS_NOTE]
+	return [BuildingLoader.WALLS_NOTE, BridgeLoader.BRIDGES_NOTE, STREAMS_NOTE]
 
 
 func _far_note(share: String, edition: String) -> String:
@@ -213,7 +213,7 @@ func _put(camera: FreeFlyCamera, x: float, y: float, z: float) -> float:
 
 func _refusing(block: String) -> Callable:
 	return func(manifest: Dictionary) -> void:
-		if block in ["buildings", "photo", "surfaces", "trees", "roofs", "surroundings"]:
+		if block in ["buildings", "bridges", "photo", "surfaces", "roofs", "surroundings"]:
 			manifest[block] = null
 		else:
 			manifest[block]["world_sha256"] = "0".repeat(64)

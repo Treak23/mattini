@@ -25,3 +25,21 @@ static func differs(value: Variant, expected: Variant) -> bool:
 
 static func _is_number(value: Variant) -> bool:
 	return typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT
+
+
+## True for a String of exactly 64 hexadecimal digits (0-9, a-f, A-F). Unlike
+## String.is_valid_hex_number(), leading '+' or '-' signs are rejected (0.6.0 residue).
+static func is_sha256_hex(value: Variant) -> bool:
+	if typeof(value) != TYPE_STRING:
+		return false
+	var text: String = value
+	if text.length() != 64:
+		return false
+	for i in 64:
+		var ch := text.unicode_at(i)
+		var is_digit := ch >= 48 and ch <= 57
+		var is_lower := ch >= 97 and ch <= 102
+		var is_upper := ch >= 65 and ch <= 70
+		if not (is_digit or is_lower or is_upper):
+			return false
+	return true

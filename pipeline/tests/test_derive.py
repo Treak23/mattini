@@ -19,21 +19,21 @@ from synthetic_sheets import raw_folder as raw_buildings_folder
 
 from mattini import (
     alpine,
+    bridges,
     buildings,
     photo,
     roofs,
     sentinel,
     shadows,
+    source_bridges,
     source_buildings,
     source_photo,
     source_roofs,
     source_shadows,
     source_surfaces,
     source_terrain,
-    source_trees,
     surfaces,
     terrain,
-    trees,
 )
 from mattini.datasets import load_datasets
 from mattini.derive import (
@@ -50,7 +50,6 @@ from mattini.derive import (
     downsample_terrain_2m,
     far_capture_shadows,
     main,
-    reproject_outer_trees,
 )
 from mattini.download import area_sheets
 from mattini.lock import entries_sha256, entry_sha256
@@ -76,6 +75,10 @@ TLM_SCHEMAS = {
     "TLM_STRASSE": (
         "3D MultiLineString",
         {"UUID": "str:38", "OBJEKTART": "int32", "BELAGSART": "int32", "KUNSTBAUTE": "int32"},
+    ),
+    "TLM_EISENBAHN": (
+        "3D MultiLineString",
+        {"UUID": "str:38", "OBJEKTART": "int32", "KUNSTBAUTE": "int32"},
     ),
 }
 
@@ -380,8 +383,14 @@ def _setup_synthetic_village(tmp_path: Path) -> dict:
                 "uuid": "{S1000000-0000-4000-8000-000000000001}",
                 "attributes": {"BELAGSART": 100, "KUNSTBAUTE": 100, "OBJEKTART": 8},
                 "geometry": _line([(2623500.0, 1096000.0), (2624500.0, 1096000.0)]),
-            }
+            },
+            {
+                "uuid": "{S1000000-0000-4000-8000-000000000002}",
+                "attributes": {"BELAGSART": 100, "KUNSTBAUTE": 200, "OBJEKTART": 8},
+                "geometry": _line([(2623980.0, 1096000.0), (2624020.0, 1096000.0)], z=1505.0),
+            },
         ],
+        "TLM_EISENBAHN": [],
         "TLM_FLIESSGEWAESSER": [
             {
                 "uuid": "{W1000000-0000-4000-8000-000000000001}",
@@ -461,7 +470,7 @@ def _patch_json_sheet_reader(monkeypatch: pytest.MonkeyPatch) -> None:
             for feat in payload["features"]
         ]
 
-    for mod in (buildings, roofs, source_roofs, trees):
+    for mod in (buildings, roofs, source_roofs):
         monkeypatch.setattr(mod, "read_sheet", _read_json_sheet)
 
 
@@ -483,7 +492,7 @@ def test_village_target_byte_for_byte_parity(tmp_path: Path, monkeypatch: pytest
     source_surfaces.build_source_surfaces(
         world, datasets, lock, raw_root, source_root, tiles=env["tiles"], area="village", workers=1
     )
-    source_trees.build_source_trees(world, datasets, lock, raw_root, source_root, workers=1)
+    source_bridges.build_source_bridges(world, datasets, lock, env["tiles"], raw_root, source_root)
     source_shadows.build_source_shadows(
         datasets,
         lock,
@@ -598,23 +607,23 @@ def test_village_target_byte_for_byte_parity(tmp_path: Path, monkeypatch: pytest
     }
     surfaces.build_surfaces(world, datasets, lock, surfaces_cfg, raw_root, legacy_out)
 
-    t_expected = {
+    br_expected = {
         c["tile"]: c["sha256"]
-        for c in json.loads((derived_out / "trees" / "village.json").read_text("utf-8"))["chunks"]
+        for c in json.loads((derived_out / "bridges" / "village.json").read_text("utf-8"))["chunks"]
     }
-    trees_cfg = {
+    bridges_cfg = {
         "schema": 1,
         "areas": {
             "village": {
                 "computed_for": {
-                    "inputs_sha256": entries_sha256(lock, trees.DATASETS),
+                    "inputs_sha256": entry_sha256(lock["datasets"]["swisstlm3d"]),
                     "world_sha256": world_sha,
                 },
-                "expected_sha256": t_expected,
+                "expected_sha256": br_expected,
             }
         },
     }
-    trees.build_trees(world, datasets, lock, trees_cfg, terrain_cfg, raw_root, legacy_out)
+    bridges.build_bridges(world, datasets, lock, bridges_cfg, raw_root, legacy_out)
 
     shd_block = json.loads((derived_out / "shadows" / "village.json").read_text("utf-8"))
     shadows_cfg = {
@@ -726,65 +735,27 @@ def test_outer_downsampling_helpers_and_seam_continuity():
     assert shd_2m[2, 2] == 0
 
 
-def test_outer_trees_reprojected_onto_2m_bilinear_on_steep_slope(tmp_path: Path):
-    """Trees on a 50-degree slope re-project onto the exact 2.0 m bilinear surface."""
-    world = _write_world(
-        tmp_path / "world.json",
-        {"outer": {"e_min": 2615000.0, "e_max": 2616000.0, "n_min": 1090000.0, "n_max": 1091000.0}},
-        origin_e=2623000.0,
-        origin_n=1096000.0,
-        height_offset_m=1000.0,
-    )
+def test_bilinear_height_2m_matches_exact_slope(tmp_path: Path):
+    """`bilinear_height_2m` recovers an exact linear 50-degree slope at fractional points."""
     tile = "2615-1090"
     e0, n1 = 2615000.0, 1091000.0
-    # 50-degree slope: tan(50 deg) ~= 1.1917536 along east + 0.3 along north, plus 0.5 m bump
     slope_e = float(np.tan(np.radians(50.0)))
     c_idx = np.arange(2001, dtype=np.float64)
     r_idx = np.arange(2001, dtype=np.float64)
     ee = e0 + 0.5 * c_idx[None, :]
     nn = n1 - 0.5 * r_idx[:, None]
-    # Micro-undulation vanishes on 2.0 m vertices (sin(pi * 0.5 * k) == 0 at multiples of 4)
-    micro = 1.2 * np.sin(np.pi * 0.5 * c_idx[None, :]) * np.sin(np.pi * 0.5 * r_idx[:, None])
-    # Wait: sin(pi/2 * c) is 0 at even c, +-1 at odd c -> 0 at 2.0 m vertices (c % 4 == 0)!
-    heights_05 = (
-        1500.0 + slope_e * (ee - e0) + 0.3 * (nn - (n1 - 1000.0)) + micro - 1000.0
-    ).astype("<f4")
+    heights_05 = (1500.0 + slope_e * (ee - e0) + 0.3 * (nn - (n1 - 1000.0)) - 1000.0).astype("<f4")
     heights_2m = downsample_terrain_2m(heights_05)
-
-    # Plant trees at 0.5 m pixel centers (including odd 0.5 m offsets where micro != 0)
-    tree_pts = [
-        (2615100.75, 1090899.25, 12.0, 2.5),
-        (2615251.25, 1090500.75, 18.0, 3.0),
-        (2615888.75, 1090111.25, 22.0, 4.0),
-    ]
-    dtype = np.dtype([(name, "<f4") for name in "xyzhr"])
-    rec = np.empty(len(tree_pts), dtype=dtype)
-    for i, (e_val, n_val, h_val, r_val) in enumerate(tree_pts):
-        lx, _, lz = world.to_local(e_val, n_val, 0.0)
-        # Deliberately wrong 0.5 m y (e.g., shifted by micro-bump)
-        wrong_y = float(
-            1500.0 + slope_e * (e_val - e0) + 0.3 * (n_val - (n1 - 1000.0)) + 1.2 - 1000.0
-        )
-        rec[i] = (lx, wrong_y, lz, h_val, r_val)
-
-    reproj_bytes = reproject_outer_trees(rec.tobytes(), heights_2m, tile, world)
-    reproj = np.frombuffer(reproj_bytes, dtype=dtype)
-    expected_y = bilinear_height_2m(
+    pts = [(2615100.75, 1090899.25), (2615251.25, 1090500.75), (2615888.75, 1090111.25)]
+    sampled = bilinear_height_2m(
         heights_2m,
         tile,
-        np.array([p[0] for p in tree_pts]),
-        np.array([p[1] for p in tree_pts]),
+        np.array([p[0] for p in pts]),
+        np.array([p[1] for p in pts]),
     )
-    assert np.array_equal(reproj["y"], expected_y)
-    # Must remain within < 1e-3 m of the exact 50-degree plane (never floats/sinks by 1.2 m!)
-    for i, (e_val, n_val, _, _) in enumerate(tree_pts):
+    for i, (e_val, n_val) in enumerate(pts):
         plane_y = 1500.0 + slope_e * (e_val - e0) + 0.3 * (n_val - (n1 - 1000.0)) - 1000.0
-        assert abs(float(reproj["y"][i]) - plane_y) < 1e-3
-    # x, z, h, r untouched
-    assert np.array_equal(reproj["x"], rec["x"])
-    assert np.array_equal(reproj["z"], rec["z"])
-    assert np.array_equal(reproj["h"], rec["h"])
-    assert np.array_equal(reproj["r"], rec["r"])
+        assert abs(float(sampled[i]) - plane_y) < 1e-3
 
 
 def test_cutout_mask_and_far_capture_shadows_parity():
@@ -1006,7 +977,6 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
     surface_entry_sha = entry_sha256(lock["datasets"]["swisssurface3d"])
     buildings_entry_sha = entry_sha256(lock["datasets"]["swissbuildings3d"])
     roofs_entry_sha = entries_sha256(lock, ("swissbuildings3d", "swissimage"))
-    trees_entry_sha = entries_sha256(lock, (*trees.DATASETS, "swissaltiregio"))
 
     # Populate source_root per-tile caches directly (testing derive_municipality cleanly)
     # 1. source_terrain
@@ -1259,9 +1229,8 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
             encoding="utf-8",
         )
 
-    # 6. source_trees (valley keeps y=500.0, outer_swiss reprojects onto 50-deg slope, italian empty)
-    (source_root / "trees").mkdir(parents=True, exist_ok=True)
-    t_dtype = np.dtype([(name, "<f4") for name in "xyzhr"])
+    # 6. source_bridges (valley and outer_swiss have one bridge chunk, outer_italian empty)
+    (source_root / "bridges").mkdir(parents=True, exist_ok=True)
     for tile in all_tiles:
         e_km, n_km = (int(p) for p in tile.split("-"))
         box_dict = {
@@ -1271,41 +1240,29 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
             "n_min": float(n_km * 1000),
         }
         if tile == outer_italian:
-            t_bytes = b""
-            t_recs = []
+            br_bytes = b""
+            br_verts, br_tris, br_count = 0, 0, 0
         else:
-            e_val = e_km * 1000 + 200.25
-            n_val = n_km * 1000 + 300.75
-            lx, _, lz = world.to_local(e_val, n_val, 0.0)
-            rec = np.array([(lx, 500.0, lz, 15.0, 3.0)], dtype=t_dtype)
-            t_bytes = rec.tobytes()
-            t_recs = [
-                {
-                    "column": 400,
-                    "easting": e_val,
-                    "height": 15.0,
-                    "northing": n_val,
-                    "radius": 3.0,
-                    "row": 1398,
-                    "x": float(rec[0]["x"]),
-                    "y": 500.0,
-                    "z": float(rec[0]["z"]),
-                }
-            ]
-        (source_root / "trees" / f"{tile}.bin").write_bytes(t_bytes)
-        (source_root / "trees" / f"{tile}.json").write_text(
+            p0 = (e_km * 1000.0 + 200.0, n_km * 1000.0 + 300.0, 1500.0)
+            p1 = (e_km * 1000.0 + 220.0, n_km * 1000.0 + 300.0, 1500.0)
+            mesh = bridges.extrude_bridge_polyline([p0, p1], 6.0, 0.8, world)
+            assert mesh is not None
+            br_bytes, br_verts, br_tris = bridges.pack_chunk([mesh])
+            br_count = 1
+        (source_root / "bridges" / f"{tile}.bin").write_bytes(br_bytes)
+        (source_root / "bridges" / f"{tile}.json").write_text(
             json.dumps(
                 {
-                    "entry_sha256": trees_entry_sha,
-                    "file": f"trees/{tile}.bin",
-                    "format": trees.FORMAT,
+                    "bridges": br_count,
+                    "entry_sha256": tlm_entry_sha,
+                    "file": f"bridges/{tile}.bin",
+                    "format": bridges.FORMAT,
                     "lv95_box": box_dict,
-                    "parameters": dict(trees.PARAMETERS),
-                    "sha256": _sha(t_bytes),
-                    "source": "absent" if tile == outer_italian else "swisssurface3d",
+                    "sha256": _sha(br_bytes),
+                    "source": "absent" if tile == outer_italian else "swisstlm3d",
                     "tile": tile,
-                    "tree_count": len(t_recs),
-                    "trees": t_recs,
+                    "triangles": br_tris,
+                    "vertices": br_verts,
                     "world_sha256": world_sha,
                 },
                 indent=2,
@@ -1394,7 +1351,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
         (out_dir / "shadows" / f"{outer_swiss}.png").read_bytes()
     ).shape == (500, 500)
 
-    # Empty building & tree chunks skipped cleanly
+    # Empty building & bridge chunks skipped cleanly
     b_block = json.loads((out_dir / "buildings" / "municipality.json").read_text("utf-8"))
     assert [c["tile"] for c in b_block["chunks"]] == [valley_tile]
     assert not (out_dir / "buildings" / f"{outer_swiss}.bin").exists()
@@ -1403,16 +1360,9 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
     r_block = json.loads((out_dir / "roofs" / "municipality.json").read_text("utf-8"))
     assert [c["tile"] for c in r_block["chunks"]] == [valley_tile]
 
-    t_block = json.loads((out_dir / "trees" / "municipality.json").read_text("utf-8"))
-    assert [c["tile"] for c in t_block["chunks"]] == [outer_swiss, valley_tile]
-    assert not (out_dir / "trees" / f"{outer_italian}.bin").exists()
-
-    # Valley tree keeps exact 0.5 m y=500.0; outer_swiss tree re-projects onto 50-deg 2.0 m slope
-    v_tree = np.frombuffer((out_dir / "trees" / f"{valley_tile}.bin").read_bytes(), dtype=t_dtype)
-    assert float(v_tree[0]["y"]) == 500.0
-    o_tree = np.frombuffer((out_dir / "trees" / f"{outer_swiss}.bin").read_bytes(), dtype=t_dtype)
-    expected_outer_y = 600.0 + np.tan(np.radians(50.0)) * 200.25
-    assert abs(float(o_tree[0]["y"]) - expected_outer_y) < 1e-3
+    br_block = json.loads((out_dir / "bridges" / "municipality.json").read_text("utf-8"))
+    assert [c["tile"] for c in br_block["chunks"]] == [outer_swiss, valley_tile]
+    assert not (out_dir / "bridges" / f"{outer_italian}.bin").exists()
 
     # Surroundings heights NaN cutout, Sentinel-2 attribution + nodata-only band fallback, far shadows
     sur_h = json.loads((out_dir / "surroundings" / "municipality.json").read_text("utf-8"))
@@ -1456,7 +1406,7 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
     assert sentinel.ATTRIBUTION not in sur_c_no_s2["colour_source"]["attribution"]
 
     # Stale sidecar entry_sha256 is refused across every source subsystem
-    for subdir in ("terrain", "photo", "surfaces", "shadows", "buildings", "roofs", "trees"):
+    for subdir in ("terrain", "photo", "surfaces", "shadows", "buildings", "roofs", "bridges"):
         sidecar_path = source_root / subdir / f"{valley_tile}.json"
         original = sidecar_path.read_text(encoding="utf-8")
         tampered = json.loads(original)

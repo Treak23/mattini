@@ -104,9 +104,9 @@ static func print_startup_lines(
 	v: String,
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
+	bridges: BridgeChunks,
 	photo: PhotoGrid,
 	surfaces: SurfaceGrid,
-	trees: TreeChunks,
 	roofs: BuildingRoofs,
 	shadows: CaptureShadowGrid,
 	far: SurroundingsGrid,
@@ -139,6 +139,18 @@ static func print_startup_lines(
 			(
 				"mattini %s: buildings %s loaded, %d buildings in %d chunks, %d triangles"
 				% [v, buildings.area, count, buildings.chunks.size(), triangles]
+			)
+		)
+	if bridges != null:
+		var count := 0
+		var triangles := 0
+		for chunk: Dictionary in bridges.chunks:
+			count += chunk["bridges"]
+			triangles += chunk["indices"].size() / 3
+		print(
+			(
+				"mattini %s: bridges %s loaded, %d bridges in %d chunks, %d triangles"
+				% [v, bridges.area, count, bridges.chunks.size(), triangles]
 			)
 		)
 	if photo != null:
@@ -189,16 +201,6 @@ static func print_startup_lines(
 					]
 				)
 			)
-	if trees != null:
-		var count := 0
-		for chunk: Dictionary in trees.chunks:
-			count += chunk["trees"]
-		print(
-			(
-				"mattini %s: trees %s loaded, %d trees in %d chunks"
-				% [v, trees.area, count, trees.chunks.size()]
-			)
-		)
 	if roofs != null:
 		var count := 0
 		var coloured := 0

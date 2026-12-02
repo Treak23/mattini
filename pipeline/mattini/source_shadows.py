@@ -33,11 +33,17 @@ from mattini.shadows import (
     DATASET,
     FORMAT,
     MARCH_CELL_M,
+    SAFE_NAME,
     SHADOWS_CONFIG_PATH,
     SUN_KEYS,
+    TILE_EPSG,
+    TILE_ID,
+    TILE_M,
+    TILE_PIXELS,
     ShadowsError,
     _lock_dict,
     _number,
+    _raw_dir,
     _surface_config,
     cell_heights,
     load_shadows_config,
@@ -45,7 +51,6 @@ from mattini.shadows import (
 )
 from mattini.surfaces import SHA256_HEX, SurfacesError, read_png_l8
 from mattini.terrain import OWNER_AXES, check_computed_for
-from mattini.trees import SAFE_NAME, TILE_EPSG, TILE_ID, TILE_M, TILE_PIXELS, _raw_dir
 from mattini.world import World, parse_world, read_config_bytes
 
 SCHEMA = 1

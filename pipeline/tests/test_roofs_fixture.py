@@ -249,6 +249,7 @@ def test_the_fixture_is_what_its_files_say():
     manifest = json.loads(text.decode("utf-8"))
     assert set(manifest) == {
         "alpine",
+        "bridges",
         "buildings",
         "photo",
         "roofs",
@@ -258,19 +259,18 @@ def test_the_fixture_is_what_its_files_say():
         "surfaces",
         "surroundings",
         "terrain",
-        "trees",
         "world",
         "world_sha256",
     }
     assert [key for key in sorted(manifest) if manifest[key] is None] == [
         "alpine",
+        "bridges",
         "photo",
         "shadows",
         "sky",
         "surfaces",
         "surroundings",
         "terrain",
-        "trees",
     ]
     canonical_text = json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     assert text == canonical_text.encode("utf-8")

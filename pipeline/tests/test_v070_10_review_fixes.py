@@ -33,7 +33,7 @@ def test_r1_a_release_notes_say_beyond_inner_ring_and_mention_alpine_startup():
     assert "smooth up close rather than high-frequency ground." in flat
     assert (
         "At the start the window may stay blank for several seconds while the tiled terrain tiers, "
-        "buildings, trees and far terrain are built." in flat
+        "buildings, bridges and far terrain are built." in flat
     )
     assert "; directional shadows reach 30 km across the scene" in flat
 

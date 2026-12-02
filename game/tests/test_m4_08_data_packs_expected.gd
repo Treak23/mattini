@@ -19,15 +19,14 @@ extends GutTest
 ## build with mattini-photo.pck moved aside and reads the ERROR line); that the player sees them
 ## (brief v0.3.1-05's panel).
 
+const CompleteWorld := preload("res://tests/complete_world.gd")
 const DATA_PACKS := "res://scripts/data_packs.gd"
 const SCRATCH_DIR := "user://test_m4_08_data_packs_expected"
 const EXPECTED := ["mattini-photo.pck", "mattini-terrain.pck"]
 
 
 func after_all() -> void:
-	for file in DirAccess.get_files_at(SCRATCH_DIR):
-		DirAccess.remove_absolute(SCRATCH_DIR.path_join(file))
-	DirAccess.remove_absolute(SCRATCH_DIR)
+	CompleteWorld.remove_tree(SCRATCH_DIR)
 
 
 func _script() -> Variant:

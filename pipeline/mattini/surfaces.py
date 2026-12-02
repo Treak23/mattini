@@ -21,8 +21,8 @@ even-odd over the rings of one feature by the half-open crossing rule (an edge c
 tested per segment: the segment's band, and a disc at each end, exactly.
 
 `read_tlm` reads the features of the national swissTLM3D FileGDB from its zip, never
-unzipped and never read into memory whole (it is 2.88 GB). It is public so that the trees
-step (brief M3-07) can read the same file through it. fiona is imported inside it only, so
+unzipped and never read into memory whole (it is 2.88 GB). It is public so that the bridges
+step (v1.0.0) can read the same file through it. fiona is imported inside it only, so
 that importing this module, and any command that reads no FileGDB, does not load it.
 
 The classes must be the ones design computed: config/surfaces.json holds, per cell size, the

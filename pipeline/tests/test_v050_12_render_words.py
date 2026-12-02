@@ -30,7 +30,7 @@ SCRIPTS = (
     "render_photo.gd",
     "render_lift.gd",
     "render_flow.gd",
-    "render_trees.gd",
+    "render_bridges.gd",
     "render_distance.gd",
     "render_surroundings.gd",
 )

@@ -17,16 +17,22 @@ extends RefCounted
 
 const SHADER_PATH := "res://shaders/sky_physical.gdshader"
 
-## The sky's ground below the horizon: the valley's own colour (SPEC §13 row 52, the owner's
-## "3a"; brief v0.4.0-05 decision 6), in place of Godot's default (0.1, 0.07, 0.034), which left
-## a shaded vertical face at a quarter of 0.3.1's light. Design data, measured in software
-## Forward+ at the start's sun (grid azimuth 184.65, elevation 50.34): the village photo's mean
-## linear colour (0.148308, 0.166591, 0.119924: the 0.2 m JPEG config/photo.json expects) times
-## K = the radiance of flat white ground over the horizon's radiance, per channel (7.6400,
-## 6.9994, 6.4102), times 2.6: at K itself a shaded vertical face kept 0.50 of 0.3.1's ratio to
-## lit flat ground, and 2.6 is the smallest step of 0.1 that keeps it at 0.3.1's or above
-## (0.0400 against 0.0391). A source_color value: Forward+ linearises it as it takes it.
-const GROUND_COLOUR := Color(2.946, 3.032, 1.999)
+## Clear alpine sky scattering parameters (FB-013; 1.0.0, SPEC §13 row 64): low alpine turbidity
+## and deeper azure Rayleigh scattering, scaled in the daytime branch only via SKY_DAY_EXPOSURE so
+## night sky, stars, and twilight keep their calibrated brightness.
+const SKY_RAYLEIGH := 2.0
+const SKY_RAYLEIGH_COLOUR := Color(0.18, 0.38, 0.72)
+const SKY_MIE := 0.003
+const SKY_MIE_COLOUR := Color(0.78, 0.84, 0.94)
+const SKY_TURBIDITY := 2.2
+const SKY_DAY_EXPOSURE := 2.8
+
+## Below-horizon alpine stone/valley bounce (FB-013; 1.0.0, amending SPEC §13 row 52): replaces
+## 0.4.0's 2.6x olive-yellow overdrive (2.946, 3.032, 1.999). With daytime upper-hemisphere sky
+## radiance ~3x brighter and ground_color blended strictly below the horizon (-0.25..-0.02),
+## neutral-cool bounce preserves shaded vertical wall ambient fill without tinting the valley
+## horizon or aerial-perspective valley haze olive.
+const GROUND_COLOUR := Color(0.45, 0.48, 0.52)
 
 ## The sun's colour at an elevation of 0 degrees and below (white from 10 degrees up).
 const SUN_LOW := Color(1.0, 0.72, 0.50)
@@ -78,7 +84,8 @@ var _north := Vector3.FORWARD
 ## 0 (sharp shadows: the sky draws the sun's disk from its own uniform); the moon's shadows on with
 ## the same 4-split blended cascades, its sky mode light only (so the sun stays the sky's LIGHT0)
 ## and its colour; the environment's background the sky, whose material is a ShaderMaterial of the
-## physical sky (property [member sky_material]) with [constant GROUND_COLOUR] as its ground,
+## physical sky (property [member sky_material]) with alpine scattering constants and
+## [constant GROUND_COLOUR] as its below-horizon bounce,
 ## ambient light from the sky with contribution 0.25 and Filmic tonemapping, and the haze (brief
 ## v0.5.0-07, calibrated in v0.7.0-02): exponential fog of density [constant HAZE_DENSITY], aerial
 ## perspective 1.0 (its colour is the sky's radiance in that direction, so it follows the sun and
@@ -111,6 +118,12 @@ static func create(
 
 	var material := ShaderMaterial.new()
 	material.shader = load(SHADER_PATH)
+	material.set_shader_parameter("rayleigh", SKY_RAYLEIGH)
+	material.set_shader_parameter("rayleigh_color", SKY_RAYLEIGH_COLOUR)
+	material.set_shader_parameter("mie", SKY_MIE)
+	material.set_shader_parameter("mie_color", SKY_MIE_COLOUR)
+	material.set_shader_parameter("turbidity", SKY_TURBIDITY)
+	material.set_shader_parameter("day_exposure", SKY_DAY_EXPOSURE)
 	material.set_shader_parameter("ground_color", GROUND_COLOUR)
 	if stars != null:
 		material.set_shader_parameter("night_sky", ImageTexture.create_from_image(stars))
@@ -202,10 +215,16 @@ static func star_image(path: String) -> Image:
 		var flux := pow(10.0, -0.4 * fields[2].to_float())
 		var col := int(floor(ra / 360.0 * STAR_WIDTH)) % STAR_WIDTH
 		var row := mini(int(floor((90.0 - dec) / 180.0 * STAR_HEIGHT)), STAR_HEIGHT - 1)
-		var half := int(floor(0.5 / cos(deg_to_rad(dec))))
-		for c in range(col - half, col + half + 1):
-			var key := row * STAR_WIDTH + posmod(c, STAR_WIDTH)
-			light[key] = light.get(key, 0.0) + flux
+		var cos_dec := cos(deg_to_rad(dec))
+		if 0.5 / cos_dec >= float(STAR_WIDTH) * 0.5:
+			for c in range(STAR_WIDTH):
+				var key := row * STAR_WIDTH + c
+				light[key] = light.get(key, 0.0) + flux
+		else:
+			var half := int(floor(0.5 / cos_dec))
+			for c in range(col - half, col + half + 1):
+				var key := row * STAR_WIDTH + posmod(c, STAR_WIDTH)
+				light[key] = light.get(key, 0.0) + flux
 	var image := Image.create(STAR_WIDTH, STAR_HEIGHT, false, Image.FORMAT_RGBE9995)
 	for key: int in light:
 		var value: float = light[key]

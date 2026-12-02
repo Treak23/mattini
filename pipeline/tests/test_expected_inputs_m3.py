@@ -40,10 +40,7 @@ def _sha(data: bytes) -> str:
         ("config/photo.json", ["swissimage"]),
         ("config/surfaces.json", ["swisstlm3d"]),
         ("config/roofs.json", ["swissbuildings3d", "swissimage"]),
-        (
-            "config/trees.json",
-            ["swissalti3d", "swissbuildings3d", "swisssurface3d", "swisstlm3d"],
-        ),
+        ("config/bridges.json", ["swisstlm3d"]),
     ],
 )
 def test_each_step_config_was_computed_for_the_committed_lock(config, datasets):

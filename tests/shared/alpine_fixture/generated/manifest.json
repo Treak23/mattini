@@ -60,6 +60,7 @@
     },
     "world_sha256": "d2c8dad42826238501c59ebf1c55af5827ff0d0dc5b174ce75267deb6b027487"
   },
+  "bridges": null,
   "buildings": null,
   "photo": null,
   "roofs": null,
@@ -69,7 +70,6 @@
   "surfaces": null,
   "surroundings": null,
   "terrain": null,
-  "trees": null,
   "world": {
     "areas": {
       "fixture": {

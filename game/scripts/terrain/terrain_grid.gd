@@ -429,7 +429,7 @@ static func _load_f32_file(
 			% [label, file]
 		)
 	var sha256: Variant = block.get("sha256")
-	if typeof(sha256) != TYPE_STRING or sha256.length() != 64 or not sha256.is_valid_hex_number():
+	if not ManifestValue.is_sha256_hex(sha256):
 		return "%s.sha256 must be 64 hex digits, found %s" % [label, sha256]
 	var heights_path := folder.path_join(file)
 	var rebuild := ReleaseBuild.file_hint(TERRAIN_COMMAND)

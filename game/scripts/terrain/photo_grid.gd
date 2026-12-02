@@ -212,9 +212,10 @@ static func _check_world_axes(world: WorldConfig, block: Variant, label: String)
 	if (
 		ManifestValue.differs(origin.get("e"), world.origin_e)
 		or ManifestValue.differs(origin.get("n"), world.origin_n)
-		or ManifestValue.differs(block.get("height_offset_m"), world.height_offset)
 	):
 		return "the WorldConfig given was not read from this manifest (its origin differs)"
+	if ManifestValue.differs(block.get("height_offset_m"), world.height_offset):
+		return "the WorldConfig given was not read from this manifest (its height offset differs)"
 	var e := world.origin_e
 	var n := world.origin_n
 	var h := world.height_offset
@@ -242,12 +243,9 @@ func _read_block(photo: Dictionary) -> String:
 	var cell: Variant = photo["cell_m"]
 	if not _is_number(cell) or float(cell) not in CELLS:
 		return "photo.cell_m must be 0.2, 0.5 or 1, found %s" % [cell]
-	for key in ["columns", "rows"]:
-		var count: Variant = photo[key]
-		# Godot's JSON reads every number as a float: a whole float is a count.
-		if not _is_number(count) or float(count) != floorf(count) or count < 1:
-			return "photo.%s must be a whole number of at least 1, found %s" % [key, count]
-	var problem := _check_nested(photo)
+	var problem := _check_dimensions(photo)
+	if problem.is_empty():
+		problem = _check_nested(photo)
 	if problem.is_empty():
 		var source: Dictionary = photo["source"]
 		area = photo["area"]
@@ -258,6 +256,17 @@ func _read_block(photo: Dictionary) -> String:
 		edition = source["edition"]
 		attribution = source["attribution"]
 	return problem
+
+
+static func _check_dimensions(photo: Dictionary) -> String:
+	for key in ["columns", "rows"]:
+		var count: Variant = photo[key]
+		# Godot's JSON reads every number as a float: a whole float is a count.
+		if not _is_number(count) or float(count) != floorf(count) or count < 1:
+			return "photo.%s must be a whole number of at least 1, found %s" % [key, count]
+		if count > 16384:
+			return "photo.%s (%s) exceeds the 16384 texel texture limit" % [key, count]
+	return ""
 
 
 ## The block's JPEG description, source and box, and its two digests.
@@ -760,7 +769,7 @@ static func _has_exactly(dictionary: Dictionary, keys: Array) -> bool:
 
 
 static func _is_digest(value: Variant) -> bool:
-	return typeof(value) == TYPE_STRING and value.length() == 64 and value.is_valid_hex_number()
+	return ManifestValue.is_sha256_hex(value)
 
 
 ## True for "a/b.jpg": no scheme, no drive, no backslash, no absolute path, no empty, "."

@@ -119,8 +119,8 @@ def _pieces():
         "at 0.5 m height spacing (0.2 m photo and surface classes, 0.5 m capture shadows) and "
         f"{mcfg['outer_tile_count']} outer tiles at 2 m height spacing (1 m photo and surface "
         f"classes, 2 m capture shadows), with {subs['buildings']['buildings']:,} buildings across "
-        f"{subs['buildings']['chunks']} chunks and {subs['trees']['trees']:,} trees across "
-        f"{subs['trees']['chunks']} chunks; directional shadows reach {shadow_km:g} km across "
+        f"{subs['buildings']['chunks']} chunks and 3D road and railway bridge decks from swissTLM3D "
+        f"(no placeholder 3D trees); directional shadows reach {shadow_km:g} km across "
         "the scene."
     )
     surface = (
@@ -169,10 +169,12 @@ def test_the_intro_s_claims_are_the_games():
     source = MAIN_GD.read_text(encoding="utf-8")
     # "under Placeholders": the credits' heading, then the three fixed notes, in the template's order.
     listed = re.search(
-        r'"Placeholders",\s*BuildingLoader\.WALLS_NOTE,\s*TreeLoader\.TREES_NOTE,\s*STREAMS_NOTE\s*\]',
+        r'"Placeholders",\s*BuildingLoader\.WALLS_NOTE,\s*BridgeLoader\.BRIDGES_NOTE,\s*STREAMS_NOTE\s*\]',
         source,
     )
-    assert listed, "main.gd lists the walls', the trees' and the streams' notes under Placeholders"
+    assert listed, (
+        "main.gd lists the walls', the bridges' and the streams' notes under Placeholders"
+    )
     after = source[listed.end() :]
     assert re.match(
         r"\s*\)\s*if not _far_colour_note\.is_empty\(\):\s*lines\.append\(_far_colour_note\)", after

@@ -187,7 +187,7 @@ static func _check_entry(entry: Variant, i: int) -> String:
 			% [where, entry["file"]]
 		)
 	var sha256: Variant = entry["sha256"]
-	if typeof(sha256) != TYPE_STRING or sha256.length() != 64 or not sha256.is_valid_hex_number():
+	if not ManifestValue.is_sha256_hex(sha256):
 		return "%s: sha256 must be 64 hex digits, found %s" % [where, sha256]
 	return ""
 

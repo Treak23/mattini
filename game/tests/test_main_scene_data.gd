@@ -78,7 +78,7 @@ extends GutTest
 const CompleteWorld := preload("res://tests/complete_world.gd")
 const MAIN_SCRIPT := "res://scripts/main.gd"
 const BUILDING_LOADER := "res://scripts/buildings/building_loader.gd"
-const TREE_LOADER := "res://scripts/trees/tree_loader.gd"
+const BRIDGE_LOADER := "res://scripts/bridges/bridge_loader.gd"
 const SCRATCH_DIR := "user://test_main_scene_data"
 const DEPRECATION := "instance_reset_physics_interpolation() is deprecated"
 const PHOTO_SHADER := "res://shaders/terrain_photo.gdshader"
@@ -168,16 +168,16 @@ func _params(terrain: Terrain3D) -> Dictionary:
 	return params if typeof(params) == TYPE_DICTIONARY else {}
 
 
-## Every ShaderMaterial that draws a tree cell: its material_override, else its mesh's.
-func _tree_materials(trees: Node) -> Array[ShaderMaterial]:
+## Every ShaderMaterial that draws a bridge chunk: its material_override, else its surface's.
+func _bridge_materials(bridges: Node) -> Array[ShaderMaterial]:
 	var found: Array[ShaderMaterial] = []
-	for child in trees.get_children():
-		var instance := child as MultiMeshInstance3D
+	for child in bridges.get_children():
+		var instance := child as MeshInstance3D
 		if instance == null:
 			continue
 		var material: Material = instance.material_override
-		if material == null and instance.multimesh != null and instance.multimesh.mesh != null:
-			material = instance.multimesh.mesh.surface_get_material(0)
+		if material == null and instance.mesh != null and instance.mesh.get_surface_count() > 0:
+			material = instance.get_active_material(0)
 		if material is ShaderMaterial:
 			found.append(material)
 	return found
@@ -219,14 +219,14 @@ func test_every_loader_receives_its_block() -> void:
 	var main := _main_with(_complete)
 	assert_false(main.get_node("UI/ErrorPanel").visible, "the complete world opens no panel")
 	var terrain: Terrain3D = main.get_node_or_null("Terrain")
-	var trees: Node3D = main.get_node_or_null("Trees")
+	var bridges: Node3D = main.get_node_or_null("Bridges")
 	var buildings: Node3D = main.get_node_or_null("Buildings")
 	assert_not_null(terrain, "Terrain")
-	assert_not_null(trees, "Trees, beside Terrain and Buildings")
+	assert_not_null(bridges, "Bridges, beside Terrain and Buildings")
 	assert_not_null(buildings, "Buildings")
-	if terrain == null or trees == null or buildings == null:
+	if terrain == null or bridges == null or buildings == null:
 		return
-	assert_eq(trees.get_parent(), main, "Trees is a child of the main scene")
+	assert_eq(bridges.get_parent(), main, "Bridges is a child of the main scene")
 	var shader: Shader = terrain.material.shader_override
 	assert_eq(shader.resource_path if shader != null else "", PHOTO_SHADER, "the photo look")
 	var params := _params(terrain)
@@ -241,8 +241,8 @@ func test_every_loader_receives_its_block() -> void:
 	if surfaces is Texture2D:
 		assert_eq(surfaces.get_size(), Vector2(200, 150), "the surfaces' 200 x 150 cells")
 	assert_eq(params.get("surfaces_rect"), SURFACES_RECT, "the surfaces' own rectangle")
-	var materials := _tree_materials(trees)
-	assert_gt(materials.size(), 0, "a ShaderMaterial draws the trees")
+	var materials := _bridge_materials(bridges)
+	assert_gt(materials.size(), 0, "a ShaderMaterial draws the bridges")
 	for material in materials:
 		assert_same(material.get_shader_parameter("photo"), photo, "the terrain's photo, once")
 		assert_eq(material.get_shader_parameter("photo_rect"), PHOTO_RECT, "its rectangle")
@@ -255,16 +255,21 @@ func test_every_loader_receives_its_block() -> void:
 func test_the_startup_lines_name_every_block_in_order() -> void:
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	var manifest := _parse(_complete)
-	var trees: Array = manifest["trees"]["chunks"]
-	var count := 0
-	for chunk: Dictionary in trees:
-		count += int(chunk["trees"])
+	var bridges: Array = manifest["bridges"]["chunks"]
+	var bridge_count := 0
+	var bridge_tris := 0
+	for chunk: Dictionary in bridges:
+		bridge_count += int(chunk["bridges"])
+		bridge_tris += int(chunk["triangles"])
 	var expected := [
 		"mattini %s: terrain fixture loaded, 41 x 24 vertices at 0.5 m" % version,
 		"mattini %s: buildings fixture loaded, 1 buildings in 1 chunks, 12 triangles" % version,
+		(
+			"mattini %s: bridges fixture loaded, %d bridges in %d chunks, %d triangles"
+			% [version, bridge_count, bridges.size(), bridge_tris]
+		),
 		"mattini %s: photo fixture loaded, 80 x 40 texels at 0.2 m" % version,
 		"mattini %s: surfaces fixture loaded, 200 x 150 cells at 0.2 m" % version,
-		"mattini %s: trees fixture loaded, %d trees in %d chunks" % [version, count, trees.size()],
 		"mattini %s: roofs fixture loaded, 1 of 1 buildings coloured" % version,
 		"mattini %s: shadows fixture loaded, 64 x 96 cells at 0.5 m" % version,
 		(
@@ -282,7 +287,6 @@ func test_the_startup_lines_name_every_block_in_order() -> void:
 			% version
 		),
 	]
-	assert_gt(count, trees.size(), "the fixture's tree count differs from its chunk count")
 	# The same world with the box's roof uncoloured: "0 of 1".
 	_cases += 1
 	var uncoloured := func(m: Dictionary) -> void:
@@ -338,12 +342,12 @@ func test_the_credits_name_every_dataset_texture_and_placeholder() -> void:
 		for part: String in texture:
 			assert_gt(credits.find(part, at), at, "Textures: %s" % part)
 	var walls := _constant(BUILDING_LOADER, "WALLS_NOTE")
-	var trees := _constant(TREE_LOADER, "TREES_NOTE")
-	var notes := "\n".join(["Placeholders", walls, trees, STREAMS_NOTE, ""])
+	var bridges_note := _constant(BRIDGE_LOADER, "BRIDGES_NOTE")
+	var notes := "\n".join(["Placeholders", walls, bridges_note, STREAMS_NOTE, ""])
 	assert_string_contains(credits, "\n\n" + notes, "the three placeholder notes")
 	assert_eq(_constant(MAIN_SCRIPT, "STREAMS_NOTE"), STREAMS_NOTE, "the streams' note, as written")
 	assert_string_contains(walls, "placeholder", "the walls' note says so")
-	assert_string_contains(trees, "species", "the trees' note says what is not")
+	assert_string_contains(bridges_note, "assumed", "the bridges' note says what is assumed")
 	assert_lt(credits.find("\nPlaceholders\n"), credits.find("\nGodot Engine\n"), "before Godot")
 
 
@@ -371,12 +375,10 @@ func test_the_credits_name_the_sky_s_sources_and_the_stars_only_with_their_table
 
 
 func test_the_mask_is_credited_with_its_editions_and_listed_once() -> void:
-	# The complete world: the mask's line is the trees' (both "swisssurface3d 2021-2022, ©
-	# swisstopo"), so it is there once (the datasets test above reads the whole list).
 	var credits: String = _main_with(_complete).get_node("UI/PauseMenu/Credits").text
 	var line := "\nswisssurface3d 2021-2022, © swisstopo\n"
-	assert_eq(credits.count(line), 1, "the trees' and the mask's line, once")
-	# The mask's own attribution (test data): its own line, beside the trees'.
+	assert_eq(credits.count(line), 1, "the mask's swisssurface3d line, once")
+	# The mask's own attribution (test data): credited with that attribution.
 	var own := func(m: Dictionary) -> void:
 		m["shadows"]["source"]["attribution"] = "© swisstopo (the mask's test attribution)"
 	_cases += 1
@@ -384,7 +386,7 @@ func test_the_mask_is_credited_with_its_editions_and_listed_once() -> void:
 	credits = _main_with(path).get_node("UI/PauseMenu/Credits").text
 	var mask_line := "swisssurface3d 2021-2022, © swisstopo (the mask's test attribution)"
 	assert_string_contains(credits, "\n" + mask_line + "\n", "the mask, credited on its own")
-	assert_eq(credits.count(line), 1, "and the trees' line")
+	assert_eq(credits.count(line), 0, "no duplicate swisssurface3d line")
 	# One edition: written alone.
 	var one := func(m: Dictionary) -> void:
 		m["shadows"]["source"]["attribution"] = "© swisstopo (the mask's test attribution)"

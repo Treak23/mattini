@@ -362,10 +362,10 @@ def test_the_manifest_s_steps_are_all_asked_about_their_datasets():
     """The table above follows the manifest's own steps; it must not be empty or lose one."""
     keys = {(step.key, step.suffix) for step in _STEPS}
     assert keys >= {
+        ("bridges", ""),
         ("photo", ""),
         ("roofs", ""),
         ("surfaces", ""),
-        ("trees", ""),
         ("shadows", ""),
         ("surroundings", ""),
         ("surroundings", "_colour"),

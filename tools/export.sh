@@ -176,9 +176,9 @@ error_lines() {
 BLOCKS=(
 	"terrain|download terrain|terrain"
 	"buildings|download buildings|buildings"
+	"bridges|download tlm|bridges"
 	"photo|download photo|photo"
 	"surfaces|download tlm|surfaces"
-	"trees|download surface|download tlm|trees"
 	"roofs|download photo|roofs"
 	"shadows|download surface|shadows"
 	"surroundings|download regio|download farphoto|surroundings|farcolour"
@@ -207,13 +207,12 @@ no_block_message() {
 # game/scripts/data_packs.gd prints), in the order given; then the nine lines
 # game/scripts/main.gd prints, each written as main.gd writes it (numbers with at most two
 # decimals and no trailing zeros), the version from game/project.godot and the rest from the
-# manifest's blocks: the terrain's area, columns, rows and spacing; the buildings' area and
-# counts of buildings, chunks and triangles; the photo's and the surfaces' area, columns,
-# rows and cell; the trees' area, count and chunks; the roofs' area, the buildings with a
-# colour and all buildings; the shadows' area, columns, rows and cell; the surroundings' and
-# alpine's area, heights' columns, rows and spacing and colour's columns, rows and cell
-# (briefs v0.6.0-10, v0.7.0-08). The sky block must be there too but prints no line (brief
-# v0.4.0-09). A missing block is refused with step 2's message, not a traceback (require_blocks).
+# manifest's blocks: the terrain's area, columns, rows and spacing; the buildings' and bridges'
+# area and counts of items, chunks and triangles; the photo's and the surfaces' area, columns,
+# rows and cell; the roofs' area, the buildings with a colour and all buildings; the shadows'
+# area, columns, rows and cell; the surroundings' and alpine's area, heights' columns, rows and
+# spacing and colour's columns, rows and cell. The sky block must be there too but prints no
+# line (brief v0.4.0-09). A missing block is refused with step 2's message, not a traceback.
 expected_startup_lines() {
 	require_blocks
 	"${UV_RUN[@]}" python -c '
@@ -266,8 +265,9 @@ def tiled_tier_stats(tiles, step_key):
 
 
 terrain, buildings = manifest["terrain"], manifest["buildings"]
+bridges = manifest["bridges"]
 photo, surfaces = manifest["photo"], manifest["surfaces"]
-trees, roofs = manifest["trees"], manifest["roofs"]
+roofs = manifest["roofs"]
 if "tiers" in terrain:
     tiers = terrain["tiers"]
     vc = len(tiers["valley"]["tiles"]) if "valley" in tiers else 0
@@ -283,6 +283,11 @@ count = sum(chunk["buildings"] for chunk in chunks)
 triangles = sum(chunk["triangles"] for chunk in chunks)
 fields = (version, buildings["area"], count, len(chunks), triangles)
 print("mattini %s: buildings %s loaded, %d buildings in %d chunks, %d triangles" % fields)
+chunks = bridges["chunks"]
+count = sum(chunk["bridges"] for chunk in chunks)
+triangles = sum(chunk["triangles"] for chunk in chunks)
+fields = (version, bridges["area"], count, len(chunks), triangles)
+print("mattini %s: bridges %s loaded, %d bridges in %d chunks, %d triangles" % fields)
 if photo.get("format") == "tiled-jpeg":
     vc, vs, oc, os_ = tiled_tier_stats(photo["tiles"], "cell_m")
     print(tiled_line("photo", photo["area"], vc, vs, oc, os_))
@@ -295,9 +300,6 @@ if surfaces.get("format") == "tiled-png-l8":
 else:
     fields = (version, surfaces["area"], surfaces["columns"], surfaces["rows"], number(surfaces["cell_m"]))
     print("mattini %s: surfaces %s loaded, %d x %d cells at %s m" % fields)
-chunks = trees["chunks"]
-fields = (version, trees["area"], sum(chunk["trees"] for chunk in chunks), len(chunks))
-print("mattini %s: trees %s loaded, %d trees in %d chunks" % fields)
 roofed = [building for chunk in roofs["chunks"] for building in chunk["buildings"]]
 coloured = sum(1 for building in roofed if building.get("roof") is not None)
 fields = (version, roofs["area"], coloured, len(roofed))
@@ -504,9 +506,9 @@ step "2. the manifest step 1 wrote has all ten blocks"
 [ -f "$MANIFEST" ] || fail "$MANIFEST is missing after step 1 wrote it"
 require_blocks
 if has_alpine_object; then
-	echo "all ten blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings, alpine and sky"
+	echo "all ten blocks are there: terrain, buildings, bridges, photo, surfaces, roofs, shadows, surroundings, alpine and sky"
 else
-	echo "all required blocks are there: terrain, buildings, photo, surfaces, trees, roofs, shadows, surroundings and sky (alpine is null)"
+	echo "all required blocks are there: terrain, buildings, bridges, photo, surfaces, roofs, shadows, surroundings and sky (alpine is null)"
 fi
 
 step "2b. the data packs the game expects are the ones this script writes"

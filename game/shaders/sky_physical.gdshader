@@ -40,6 +40,9 @@ uniform float twilight_energy : hint_range(0, 16) = 0.3;
 uniform vec3 skyglow = vec3(0.004, 0.005, 0.009);
 // mattini: the sun's disk in degrees, in place of Godot's LIGHT0_SIZE (0 with a sharp sun light).
 uniform float sun_disk_deg : hint_range(0, 5) = 0.53;
+// mattini: FB-013 (1.0.0) — daytime scattering gain applied only to the sun-lit sky before
+// mattini: twilight_and_glow, keeping twilight, night skyglow, and stars unchanged.
+uniform float day_exposure : hint_range(0, 16) = 1.0;
 
 const vec3 UP = vec3( 0.0, 1.0, 0.0 );
 
@@ -108,7 +111,9 @@ void sky() {
 		Lin *= mix(vec3(1.0), pow(sun_energy * ((betaRTheta + betaMTheta) / (rayleigh_beta + mie_beta)) * extinction, vec3(0.5)), clamp(pow(1.0 - zenith_angle, 5.0), 0.0, 1.0));
 
 		// Hack in the ground color.
-		Lin  *= mix(ground_color.rgb, vec3(1.0), smoothstep(-0.1, 0.1, dot(UP, EYEDIR)));
+		// mattini: FB-013 (1.0.0) — blend ground_color strictly below the geometric horizon so the
+		// mattini: open valley horizon and aerial-perspective valley haze never pick up ground tint.
+		Lin *= mix(ground_color.rgb, vec3(1.0), smoothstep(-0.25, -0.02, dot(UP, EYEDIR)));
 
 		// Solar disk and out-scattering.
 		// mattini: the disk from sun_disk_deg and sun_direction, not LIGHT0_SIZE and cos_theta.
@@ -121,7 +126,8 @@ void sky() {
 		L0 += texture(night_sky, celestial_uv(EYEDIR)).xyz * extinction * stars_strength;
 
 		vec3 color = Lin + L0;
-		COLOR = pow(color, vec3(1.0 / (1.2 + (1.2 * sun_fade))));
+		// mattini: FB-013 (1.0.0) — day_exposure lifts daytime alpine sky radiance only.
+		COLOR = pow(color, vec3(1.0 / (1.2 + (1.2 * sun_fade)))) * day_exposure;
 		// mattini: the twilight and the glow, before the exposure.
 		COLOR += twilight_and_glow(EYEDIR);
 		COLOR *= exposure;

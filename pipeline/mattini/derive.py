@@ -2,16 +2,16 @@
 
 Supports two derivation targets from `<source_root>` (default `data/source`, produced by
 `source_terrain`, `source_buildings`, `source_photo`, `source_roofs`, `source_surfaces`,
-`source_trees`, and `source_shadows`):
+`source_bridges`, and `source_shadows`):
 
 1. **Legacy single-area target (`derive_area`)**:
    Assembles the source tiles of any named world area `<area>` (e.g. the 6 tiles of the legacy
    single-area box) into outputs under `<out_dir>` (`terrain/<area>.f32|.json`,
    `buildings/<tile>.bin|<area>.json`, `photo/<area>.jpg|.jpg.import|.json`, `roofs/<area>.json`,
    `surfaces/<area>.png|.png.import`, `surfaces/<area>-flow.png|-flow.png.import|.json`,
-   `trees/<tile>.bin|<area>.json`, `shadows/<area>.png|.png.import|.json`). Lossless derived
-   artifacts (`terrain`, `buildings`, `roofs`, `surfaces`, `shadows`, `trees`) match the legacy
-   M1-M4 steps byte-for-byte; `photo` decodes the per-tile source JPEGs and encodes
+   `bridges/<tile>.bin|<area>.json`, `shadows/<area>.png|.png.import|.json`). Lossless derived
+   artifacts (`terrain`, `buildings`, `roofs`, `surfaces`, `shadows`, `bridges`) match the legacy
+   M1-M4/v1.0.0 steps byte-for-byte; `photo` decodes the per-tile source JPEGs and encodes
    `photo/<area>.jpg` deterministically with `photo.encode_jpeg`.
 
 2. **Stage 2 mixed-resolution `municipality` target (`derive_municipality`)**:
@@ -27,9 +27,8 @@ Supports two derivation targets from `<source_root>` (default `data/source`, pro
      `.png` (`500 x 500`), and `2.0 m` shadows `.png` (`500 x 500` via exact 4 x 4 integer mean).
    - **Buildings & roofs**: non-empty per-tile `.bin` chunks and roof-colour JSON records across
      all present sheets, skipping empty/absent chunks cleanly.
-   - **Trees (`SPEC.md` §13 row 37 option (a))**: preserves `0.5 m` terrain `y` inside
-     `VALLEY_FLOOR_TILES` and re-projects outer-municipality tree `y` onto the exact `2.0 m`
-     bilinear terrain surface so trees on steep 45°-55° slopes never float or sink.
+   - **Bridges (`FB-004`, v1.0.0)**: non-empty per-tile closed `mesh-f32-u32-le` bridge deck
+     `.bin` chunks derived from `swissTLM3D` 3D road and railway polylines.
    - **Surroundings (`60 x 50 km`, E 2595..2655, N 1070..1120)**:
      `50 m` `swissaltiregio` heights (`1201 x 1001`, cutting out vertices strictly inside the
      municipality+2 km tile union as quiet NaN `0x7FC00000`), `10 m` colour (`6000 x 5000` JPEG
@@ -63,20 +62,20 @@ from rasterio.io import MemoryFile
 from mattini import (
     alpine,
     boundaries,
+    bridges,
     buildings,
     farcolour,
     photo,
     roofs,
     sentinel,
     shadows,
+    source_bridges,
     source_buildings,
     source_shadows,
     source_surfaces,
     source_terrain,
-    source_trees,
     surfaces,
     surroundings,
-    trees,
 )
 from mattini.datasets import load_datasets
 from mattini.download import (
@@ -327,13 +326,8 @@ def _roofs_entry_shas(lock: dict) -> frozenset[str]:
     return frozenset({base})
 
 
-def _trees_entry_sha(lock: dict) -> str:
-    sha_names = (
-        (*trees.DATASETS, REGIO)
-        if isinstance(lock.get("datasets"), dict) and REGIO in lock["datasets"]
-        else trees.DATASETS
-    )
-    return _entries_entry_sha(lock, sha_names)
+def _bridges_entry_sha(lock: dict) -> str:
+    return _dataset_entry_sha(lock, TLM)
 
 
 def _check_sidecar_entry_sha256(
@@ -491,33 +485,23 @@ def _read_source_roofs_tile(
     return doc
 
 
-def _read_source_trees_tile(
+def _read_source_bridges_tile(
     source_root: Path,
     tile: str,
     *,
     expected_world_sha256: str | None = None,
     expected_entry_sha256: str | None = None,
-) -> tuple[bytes, dict]:
+) -> tuple[bytes | None, dict]:
     _parse_tile(tile)
-    trees_dir = source_root / "trees"
-    json_path = trees_dir / f"{tile}.json"
-    bin_path = trees_dir / f"{tile}.bin"
-    sidecar = _read_json(json_path, f"source trees sidecar for {tile}")
-    extra = set(sidecar) - source_trees.SIDECAR_KEYS
-    if not (source_trees.SIDECAR_KEYS <= set(sidecar)) or not (
-        extra <= source_trees.OPTIONAL_SIDECAR_KEYS
-    ):
+    bridges_dir = source_root / "bridges"
+    json_path = bridges_dir / f"{tile}.json"
+    sidecar = _read_json(json_path, f"source bridges sidecar for {tile}")
+    if set(sidecar) != source_bridges.SIDECAR_KEYS:
         raise DeriveError(
-            f"{json_path}: expected keys {sorted(source_trees.SIDECAR_KEYS)}, "
+            f"{json_path}: expected keys {sorted(source_bridges.SIDECAR_KEYS)}, "
             f"found {sorted(sidecar)}"
         )
-    if "surface_nodata_filled" in sidecar:
-        filled = sidecar["surface_nodata_filled"]
-        if type(filled) is not int or filled < 1:
-            raise DeriveError(
-                f"{json_path}: surface_nodata_filled must be a positive integer, found {filled!r}"
-            )
-    if sidecar["tile"] != tile or sidecar["format"] != source_trees.FORMAT:
+    if sidecar["tile"] != tile or sidecar["format"] != source_bridges.FORMAT:
         raise DeriveError(f"{json_path}: unexpected tile or format")
     if expected_world_sha256 is not None and sidecar["world_sha256"] != expected_world_sha256:
         raise DeriveError(
@@ -525,13 +509,21 @@ def _read_source_trees_tile(
             f"expected {expected_world_sha256}"
         )
     _check_sidecar_entry_sha256(json_path, sidecar, expected_entry_sha256)
+    count = sidecar["bridges"]
+    if type(count) is not int or count < 0:
+        raise DeriveError(f"{json_path}: bridges must be a non-negative integer, found {count!r}")
+    if count == 0:
+        return None, sidecar
+    bin_path = bridges_dir / f"{tile}.bin"
     try:
         data = bin_path.read_bytes()
     except OSError as exc:
-        raise DeriveError(f"{bin_path}: cannot read source trees bin: {exc}") from exc
-    count = sidecar["tree_count"]
-    if type(count) is not int or count < 0 or len(data) != source_trees.RECORD.size * count:
-        raise DeriveError(f"{bin_path}: byte length {len(data)} does not match tree_count {count}")
+        raise DeriveError(f"{bin_path}: cannot read source bridges bin: {exc}") from exc
+    expected_bytes = (
+        sidecar["vertices"] * bridges.VERTEX_BYTES + sidecar["triangles"] * bridges.TRIANGLE_BYTES
+    )
+    if len(data) != expected_bytes:
+        raise DeriveError(f"{bin_path}: byte length {len(data)} != {expected_bytes}")
     actual = _sha256_bytes(data)
     if actual != sidecar["sha256"]:
         raise DeriveError(
@@ -589,6 +581,10 @@ def derive_area(
         world, datasets, lock, src, out, area, box, tiles, world_sha256
     )
 
+    # Bridges
+    say(f"deriving bridges for {area} from {len(tiles)} source tiles")
+    bridges_block = _derive_area_bridges(datasets, lock, src, out, area, box, tiles, world_sha256)
+
     # Photo
     say(f"deriving photo for {area} from {len(tiles)} source tiles")
     photo_block = _derive_area_photo(datasets, lock, src, out, area, box, tiles, world_sha256)
@@ -603,12 +599,6 @@ def derive_area(
     say(f"deriving surfaces for {area} from {len(tiles)} source tiles")
     surfaces_block = _derive_area_surfaces(datasets, lock, src, out, area, box, tiles, world_sha256)
 
-    # Trees
-    say(f"deriving trees for {area} from {len(tiles)} source tiles")
-    trees_block = _derive_area_trees(
-        world, datasets, lock, src, out, area, box, tiles, world_sha256
-    )
-
     # Shadows
     say(f"deriving shadows for {area} from {len(tiles)} source tiles")
     cfg = (
@@ -622,6 +612,7 @@ def derive_area(
 
     return {
         "area": area,
+        "bridges": bridges_block,
         "buildings": buildings_block,
         "lv95_box": _box_dict(box),
         "photo": photo_block,
@@ -631,7 +622,6 @@ def derive_area(
         "target": "area",
         "terrain": terrain_block,
         "tiles": tiles,
-        "trees": trees_block,
         "world_sha256": world_sha256,
     }
 
@@ -967,8 +957,7 @@ def _derive_area_surfaces(
     )
 
 
-def _derive_area_trees(
-    world: World,
+def _derive_area_bridges(
     datasets: dict,
     lock: dict,
     src: Path,
@@ -978,22 +967,28 @@ def _derive_area_trees(
     tiles: list[str],
     world_sha256: str,
 ) -> dict:
-    trees_entry_sha = _trees_entry_sha(lock)
+    bridges_entry_sha = _bridges_entry_sha(lock)
     chunks: list[dict] = []
     for tile in sorted(tiles):
-        data, sidecar = _read_source_trees_tile(
+        data, sidecar = _read_source_bridges_tile(
             src,
             tile,
             expected_world_sha256=world_sha256,
-            expected_entry_sha256=trees_entry_sha,
+            expected_entry_sha256=bridges_entry_sha,
         )
-        if sidecar["tree_count"] > 0:
-            chunks.append({"tile": tile, "trees": sidecar["tree_count"], "data": data})
-
-    configs = trees._configs(datasets)
-    entries = {name: lock["datasets"][name] for name in trees.DATASETS}
-    source = trees._source(configs, entries, world, area)
-    return trees.write_trees(out, area, chunks, box, world_sha256, source)
+        if data is not None and sidecar["bridges"] > 0:
+            chunks.append(
+                {
+                    "tile": tile,
+                    "bridges": sidecar["bridges"],
+                    "vertices": sidecar["vertices"],
+                    "triangles": sidecar["triangles"],
+                    "data": data,
+                    "sha256": sidecar["sha256"],
+                }
+            )
+    source = bridges._tlm_source(datasets, lock["datasets"][TLM])
+    return bridges.write_bridges(out, area, chunks, box, world_sha256, source)
 
 
 def _derive_area_shadows(
@@ -1137,31 +1132,6 @@ def bilinear_height_2m(
     h11 = heights_2m[r0 + 1, c0 + 1].astype(np.float64)
     y = (1.0 - fy) * ((1.0 - fx) * h00 + fx * h10) + fy * ((1.0 - fx) * h01 + fx * h11)
     return y.astype("<f4")
-
-
-def reproject_outer_trees(
-    bin_bytes: bytes,
-    heights_2m: np.ndarray,
-    tile: str,
-    world: World,
-) -> bytes:
-    """Re-project `trees-f32x5-le` `y` onto the exact `2.0 m` bilinear terrain surface."""
-    if not bin_bytes:
-        return b""
-    if len(bin_bytes) % source_trees.RECORD.size != 0:
-        raise DeriveError(f"tile {tile}: malformed tree record byte length {len(bin_bytes)}")
-    dtype = np.dtype([(name, "<f4") for name in "xyzhr"])
-    arr = np.frombuffer(bin_bytes, dtype=dtype).copy()
-    xs = arr["x"].astype(np.float64)
-    zs = arr["z"].astype(np.float64)
-    eastings = np.empty(len(arr), dtype=np.float64)
-    northings = np.empty(len(arr), dtype=np.float64)
-    for i, (xv, zv) in enumerate(zip(xs.tolist(), zs.tolist(), strict=True)):
-        e_val, n_val, _ = world.to_lv95(xv, 0.0, zv)
-        eastings[i] = e_val
-        northings[i] = n_val
-    arr["y"] = bilinear_height_2m(heights_2m, tile, eastings, northings)
-    return arr.tobytes()
 
 
 def cutout_mask_for_tiles(box: IntBox, spacing_m: int, cut_tiles: Iterable[str]) -> np.ndarray:
@@ -2088,10 +2058,10 @@ def derive_municipality(
         datasets, lock, src, out, full_box, all_tiles, world_sha256
     )
 
-    # Trees: keep 0.5 m y in valley, re-project outer y onto exact 2.0 m bilinear terrain surface
-    say("deriving municipality trees (0.5 m valley / 2.0 m bilinear outer re-projection)")
-    trees_block = _derive_municipality_trees(
-        world, datasets, lock, src, out, full_box, all_tiles, tier_of, world_sha256
+    # Bridges (skip empty tiles cleanly)
+    say("deriving municipality bridges")
+    bridges_block = _derive_municipality_bridges(
+        datasets, lock, src, out, full_box, all_tiles, world_sha256
     )
 
     # 60 x 50 km Surroundings (50 m heights with tile cutout, 10 m Sentinel colour, 10 m far shadows)
@@ -2116,7 +2086,7 @@ def derive_municipality(
         surface_entries=surface_entries,
         shadow_entries=shadow_entries,
         buildings_block=buildings_block,
-        trees_block=trees_block,
+        bridges_block=bridges_block,
         sur_blocks=sur_blocks,
         out=out,
     )
@@ -2128,6 +2098,7 @@ def derive_municipality(
         "outer_tiles": outer_list,
         "schema": DERIVED_SCHEMA,
         "subsystems": {
+            "bridges": "bridges/municipality.json",
             "buildings": "buildings/municipality.json",
             "photo": "photo/municipality.json",
             "roofs": "roofs/municipality.json",
@@ -2137,7 +2108,6 @@ def derive_municipality(
             "surroundings_heights": "surroundings/municipality.json",
             "surroundings_shadows": "surroundings/municipality_shadows.json",
             "terrain": "terrain/municipality.json",
-            "trees": "trees/municipality.json",
         },
         "target": "municipality",
         "tiers": tier_of,
@@ -2250,123 +2220,51 @@ def _derive_municipality_buildings_and_roofs(
     return b_block, r_block
 
 
-def _derive_municipality_trees(
-    world: World,
+def _derive_municipality_bridges(
     datasets: dict,
     lock: dict,
     src: Path,
     out: Path,
     full_box: tuple[float, float, float, float],
     all_tiles: list[str],
-    tier_of: dict[str, str],
     world_sha256: str,
 ) -> dict:
-    trees_dir = out / "trees"
-    trees_dir.mkdir(parents=True, exist_ok=True)
+    bridges_dir = out / "bridges"
+    bridges_dir.mkdir(parents=True, exist_ok=True)
     chunks: list[dict] = []
-    trees_entry_sha = _trees_entry_sha(lock)
-
+    bridges_entry_sha = _bridges_entry_sha(lock)
     for tile in sorted(all_tiles):
-        data, sidecar = _read_source_trees_tile(
+        data, sidecar = _read_source_bridges_tile(
             src,
             tile,
             expected_world_sha256=world_sha256,
-            expected_entry_sha256=trees_entry_sha,
+            expected_entry_sha256=bridges_entry_sha,
         )
-        count = sidecar["tree_count"]
-        if count == 0:
+        if data is None or sidecar["bridges"] == 0:
             continue
-        tier = tier_of[tile]
-        if tier == "valley":
-            out_bytes = data
-            spacing_m = VALLEY_TERRAIN_SPACING_M
-        else:
-            t_path = out / "terrain" / f"{tile}.f32"
-            heights_2m = np.frombuffer(t_path.read_bytes(), dtype="<f4").reshape(
-                OUTER_TERRAIN_SIDE, OUTER_TERRAIN_SIDE
-            )
-            out_bytes = reproject_outer_trees(data, heights_2m, tile, world)
-            spacing_m = OUTER_TERRAIN_SPACING_M
-
-        _replace(trees_dir / f"{tile}.bin", out_bytes)
+        _replace(bridges_dir / f"{tile}.bin", data)
         chunks.append(
             {
-                "file": f"trees/{tile}.bin",
-                "sha256": _sha256_bytes(out_bytes),
-                "terrain_spacing_m": float(spacing_m),
-                "tier": tier,
+                "bridges": sidecar["bridges"],
+                "file": f"bridges/{tile}.bin",
+                "sha256": sidecar["sha256"],
                 "tile": tile,
-                "trees": count,
+                "triangles": sidecar["triangles"],
+                "vertices": sidecar["vertices"],
             }
         )
-
-    configs = trees._configs(datasets)
-    entries = {name: lock["datasets"][name] for name in trees.DATASETS}
-    source = _municipality_trees_source(configs, entries, all_tiles)
+    source = bridges._tlm_source(datasets, lock["datasets"][TLM])
     block = {
         "area": "municipality",
         "chunks": chunks,
-        "format": trees.FORMAT,
+        "format": bridges.FORMAT,
         "lv95_box": _box_dict(full_box),
-        "parameters": dict(trees.PARAMETERS),
         "source": source,
         "world_sha256": world_sha256,
     }
-    _replace(trees_dir / "municipality.json", _json_bytes(block))
-    _cleanup_parts(trees_dir)
+    _replace(bridges_dir / "municipality.json", _json_bytes(block))
+    _cleanup_parts(bridges_dir)
     return block
-
-
-def _municipality_trees_source(configs: dict, entries: dict, tiles: Sequence[str]) -> dict:
-    alti_tiles = entries["swissalti3d"]["tiles"]
-    surf_tiles = entries["swisssurface3d"]["tiles"]
-    bldg_sheets = entries["swissbuildings3d"]["sheets"]
-    tlm_entry = entries["swisstlm3d"]
-    return {
-        "swissalti3d": {
-            "attribution": configs["swissalti3d"]["attribution"],
-            "collection": configs["swissalti3d"]["collection"],
-            "dataset": "swissalti3d",
-            "edition": configs["swissalti3d"]["edition"],
-            "resolution_m": configs["swissalti3d"]["resolution_m"],
-            "tiles": [
-                {"sha256": alti_tiles[t]["sha256"], "tile": t} for t in tiles if t in alti_tiles
-            ],
-        },
-        "swissbuildings3d": {
-            "attribution": configs["swissbuildings3d"]["attribution"],
-            "collection": configs["swissbuildings3d"]["collection"],
-            "dataset": "swissbuildings3d",
-            "edition": configs["swissbuildings3d"]["edition"],
-            "sheets": [
-                {"sha256": bldg_sheets[s]["sha256"], "sheet": s} for s in sorted(bldg_sheets)
-            ],
-        },
-        "swisssurface3d": {
-            "attribution": configs["swisssurface3d"]["attribution"],
-            "collection": configs["swisssurface3d"]["collection"],
-            "dataset": "swisssurface3d",
-            "editions": list(configs["swisssurface3d"]["editions"]),
-            "resolution_m": configs["swisssurface3d"]["resolution_m"],
-            "tiles": [
-                {
-                    "edition": surf_tiles[t]["edition"],
-                    "sha256": surf_tiles[t]["sha256"],
-                    "tile": t,
-                }
-                for t in tiles
-                if t in surf_tiles
-            ],
-        },
-        "swisstlm3d": {
-            "attribution": configs["swisstlm3d"]["attribution"],
-            "collection": configs["swisstlm3d"]["collection"],
-            "dataset": "swisstlm3d",
-            "edition": configs["swisstlm3d"]["edition"],
-            "file": tlm_entry["file"],
-            "sha256": tlm_entry["sha256"],
-        },
-    }
 
 
 def _collect_file_sha256s(
@@ -2376,7 +2274,7 @@ def _collect_file_sha256s(
     surface_entries: list[dict],
     shadow_entries: list[dict],
     buildings_block: dict,
-    trees_block: dict,
+    bridges_block: dict,
     sur_blocks: dict,
     out: Path,
 ) -> dict[str, str]:
@@ -2392,7 +2290,7 @@ def _collect_file_sha256s(
         files[entry["file"]] = entry["sha256"]
     for chunk in buildings_block["chunks"]:
         files[chunk["file"]] = chunk["sha256"]
-    for chunk in trees_block["chunks"]:
+    for chunk in bridges_block["chunks"]:
         files[chunk["file"]] = chunk["sha256"]
 
     files[sur_blocks["heights"]["file"]] = sur_blocks["heights"]["sha256"]
@@ -2405,8 +2303,8 @@ def _collect_file_sha256s(
         "surfaces/municipality.json",
         "shadows/municipality.json",
         "buildings/municipality.json",
+        "bridges/municipality.json",
         "roofs/municipality.json",
-        "trees/municipality.json",
         "surroundings/municipality.json",
         "surroundings/municipality_colour.json",
         "surroundings/municipality_shadows.json",

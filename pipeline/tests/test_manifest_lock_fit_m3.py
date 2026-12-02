@@ -42,7 +42,7 @@ LOCK = json.loads((CONFIG / "datasets.lock.json").read_text(encoding="utf-8"))
 AREA = "village"  # the one area of config/terrain.json, photo.json and surfaces.json
 COMMAND = re.compile(
     r"python -m mattini (?:(?:lock|download) )?"
-    r"(?:terrain|buildings|photo|surface|tlm|roofs|surfaces|trees)\b"
+    r"(?:terrain|buildings|bridges|photo|surface|tlm|roofs|surfaces)\b"
     r"|python -m mattini manifest"
 )
 DESIGN = "design's step"  # what a refusal names when it says "design recomputes"
@@ -111,24 +111,20 @@ UNFITTING = [
         lambda e: e.update(resolution_m=0.2),
         id="roofs-swissimage-another-resolution",
     ),
-    pytest.param("trees", "swissalti3d", _extra_tile, id="trees-swissalti3d-extra-tile"),
-    pytest.param("trees", "swissbuildings3d", DROP, id="trees-swissbuildings3d-no-entry"),
     pytest.param(
-        "trees", "swisssurface3d", _surface_edition, id="trees-swisssurface3d-edition-not-accepted"
-    ),
-    pytest.param(
-        "trees",
+        "bridges",
         "swisstlm3d",
         lambda e: e.update(collection="ch.swisstopo.swisstlm3d_x"),
-        id="trees-swisstlm3d-another-collection",
+        id="bridges-swisstlm3d-another-collection",
     ),
+    pytest.param("bridges", "swisstlm3d", DROP, id="bridges-swisstlm3d-no-entry"),
 ]
 # one dataset per block, for the cases below
 FIRST = {
+    "bridges": "swisstlm3d",
     "photo": "swissimage",
     "roofs": "swissimage",
     "surfaces": "swisstlm3d",
-    "trees": "swissalti3d",
 }
 
 

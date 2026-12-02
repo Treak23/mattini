@@ -221,9 +221,11 @@ func test_surfaces_flow_that_decodes_to_other_codes() -> void:
 	_assert_hints(SurfaceGrid.new, path, "flow.pixels_sha256", "python -m mattini surfaces")
 
 
-func test_tree_chunk_missing() -> void:
-	var path := _write_case("trees_fixture", _keep)
-	_assert_hints(TreeChunks.new, path, "is missing", "python -m mattini trees")
+func test_bridge_chunk_missing() -> void:
+	_cases += 1
+	var path := CompleteWorld.write(SCRATCH_DIR.path_join("case_%d" % _cases))
+	DirAccess.remove_absolute(path.get_base_dir().path_join(CompleteWorld.BRIDGES_FILE))
+	_assert_hints(BridgeChunks.new, path, "is missing", "python -m mattini bridges")
 
 
 func test_building_chunk_missing() -> void:

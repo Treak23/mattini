@@ -1,5 +1,6 @@
 {
   "alpine": null,
+  "bridges": null,
   "buildings": null,
   "photo": null,
   "roofs": null,
@@ -49,7 +50,6 @@
   },
   "surroundings": null,
   "terrain": null,
-  "trees": null,
   "world": {
     "areas": {
       "fixture": {

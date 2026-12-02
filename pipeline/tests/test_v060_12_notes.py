@@ -34,7 +34,7 @@ from fake_tools import REPO
 TEMPLATE = REPO / "tools" / "release_notes.md"
 MAIN_GD = REPO / "game" / "scripts" / "main.gd"
 WALLS_GD = REPO / "game" / "scripts" / "buildings" / "building_loader.gd"
-TREES_GD = REPO / "game" / "scripts" / "trees" / "tree_loader.gd"
+BRIDGES_GD = REPO / "game" / "scripts" / "bridges" / "bridge_loader.gd"
 SURROUNDINGS_CONFIG = REPO / "config" / "surroundings.json"
 ALPINE_CONFIG = REPO / "config" / "alpine.json"
 DATASETS_CONFIG = REPO / "config" / "datasets.json"
@@ -44,12 +44,12 @@ SECTION_HEADING = "## Placeholders and limits"
 # paragraph holds too, so a key word alone would pass with this sentence gone.
 START_SENTENCE = (
     "At the start the window may stay blank for several seconds while the tiled terrain tiers, "
-    "buildings, trees and far terrain are built."
+    "buildings, bridges and far terrain are built."
 )
 # The notes the game always lists, and the file each const is in.
 FIXED_NOTES = {
     "WALLS_NOTE": WALLS_GD,
-    "TREES_NOTE": TREES_GD,
+    "BRIDGES_NOTE": BRIDGES_GD,
     "STREAMS_NOTE": MAIN_GD,
 }
 

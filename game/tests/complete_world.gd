@@ -54,12 +54,12 @@ extends RefCounted
 const TERRAIN_FIXTURE := "tests/shared/terrain_fixture/generated/manifest.json"
 const PHOTO_FIXTURE := "tests/shared/photo_fixture/generated/manifest.json"
 const SURFACES_FIXTURE := "tests/shared/surfaces_fixture/generated/manifest.json"
-const TREES_FIXTURE := "tests/shared/trees_fixture/generated/manifest.json"
 const SHADOWS_FIXTURE := "tests/shared/shadows_fixture/generated/shadows/fixture.json"
 const SURROUNDINGS_FIXTURE := "tests/shared/surroundings_fixture/generated/manifest.json"
 const ALPINE_FIXTURE := "tests/shared/alpine_fixture/generated/manifest.json"
 const TILE := "2601-1199"
 const CHUNK_FILE := "buildings/2601-1199.bin"
+const BRIDGES_FILE := "bridges/2601-1199.bin"
 ## The box's floor, local: at the fixture terrain's centre, 603 m (LN02 1603 m). The
 ## fixture's ground under the box lies from about 604.2 to 606.7 m (605.4 m at its middle),
 ## between the floor and the roof, as a building stands on its terrain (brief M2-08, M2 R1
@@ -67,6 +67,10 @@ const CHUNK_FILE := "buildings/2601-1199.bin"
 const BOX_FLOOR := Vector3(1024.0, 603.0, 15.5)
 ## The box's height from its floor to its roof, in metres.
 const BOX_HEIGHT := 6.0
+## One synthetic bridge deck (6 m x 2 m x 0.6 m) spanning cleanly above the fixture terrain,
+## away from the building box (local x 1018..1024, y 608.4..609.0, z 12.0..14.0).
+const BRIDGE_ORIGIN := Vector3(1018.0, 608.4, 12.0)
+const BRIDGE_SIZE := Vector3(6.0, 0.6, 2.0)
 ## The photo's box in LV95: 16 m x 8 m (80 x 40 texels at 0.2 m), inside the terrain's area
 ## (E 2'601'015 - 2'601'035, N 1'199'978 - 1'199'989.5), 2 m east and 1 m south of its
 ## north-west corner.
@@ -100,20 +104,6 @@ const ALPINE_CUT := {"e_max": 2601500.0, "e_min": 2600500.0, "n_max": 1200500.0,
 const ALPINE_SHADOWS_BOX := {
 	"e_max": 2602500.0, "e_min": 2599500.0, "n_max": 1201500.0, "n_min": 1198500.0
 }
-## The trees, test data: [column, row, height_m, crown_radius_m] of the terrain grid's pixel
-## (the cell between vertices column and column + 1, row and row + 1) each one stands on. No
-## tree's foot is within 2 m of the box; no two share a row or a column, and the terrain under
-## them differs by more than 0.4 m from tree to tree, and by about 0.09 m between a pixel's mean
-## and its north-west vertex, so a tree set from the wrong pixel or the wrong vertex stands off
-## the ground by far more than the 1 mm the tests allow.
-const TREES := [
-	[6, 3, 8.0, 1.8],
-	[12, 12, 14.0, 3.0],
-	[31, 5, 20.0, 3.5],
-	[25, 17, 6.0, 1.5],
-	[35, 9, 11.0, 2.4]
-]
-const TREES_FILE := "trees/2601-1199.bin"
 ## The box's roof colour, sRGB, as the roofs block writes it.
 const ROOF := "b4532a"
 const ROOF_UUID := "{0F1E2D3C-4B5A-4978-8796-A5B4C3D2E1F0}"
@@ -139,9 +129,9 @@ static func write(dir: String, change := Callable(), heights := PackedByteArray(
 	for folder in [
 		"terrain",
 		"buildings",
+		"bridges",
 		"photo",
 		"surfaces",
-		"trees",
 		"shadows",
 		"surroundings",
 		"alpine",
@@ -158,6 +148,7 @@ static func write(dir: String, change := Callable(), heights := PackedByteArray(
 	_store(dir.path_join(CHUNK_FILE), chunk)
 	var world_sha256: String = manifest["world_sha256"]
 	var box: Dictionary = manifest["terrain"]["lv95_box"]
+	manifest.erase("trees")
 	manifest["buildings"] = {
 		"area": "fixture",
 		"chunks":
@@ -183,12 +174,12 @@ static func write(dir: String, change := Callable(), heights := PackedByteArray(
 		},
 		"world_sha256": world_sha256,
 	}
+	manifest["bridges"] = _bridges(dir, box, world_sha256)
 	manifest["photo"] = _moved(PHOTO_FIXTURE, "photo", dir, PHOTO_BOX, world_sha256)
 	manifest["surfaces"] = _moved(SURFACES_FIXTURE, "surfaces", dir, SURFACES_BOX, world_sha256)
 	manifest["shadows"] = _moved_description(SHADOWS_FIXTURE, dir, SHADOWS_BOX, world_sha256)
 	manifest["surroundings"] = _surroundings(dir, manifest, world_sha256)
 	manifest["alpine"] = _alpine(dir, world_sha256)
-	manifest["trees"] = _trees(dir, manifest, WorldConfig.from_manifest(source), heights)
 	manifest["roofs"] = {
 		"area": "fixture",
 		"chunks":
@@ -296,54 +287,76 @@ static func _alpine(dir: String, world_sha256: String) -> Dictionary:
 	return block
 
 
-## The shared trees fixture's block with the one chunk of TREES written into [param dir], its
-## box [param manifest]'s terrain box and its world_sha256 the manifest's.
-static func _trees(
-	dir: String, manifest: Dictionary, world: WorldConfig, heights: PackedByteArray
-) -> Dictionary:
-	var block: Dictionary = _parse(repo_file(TREES_FIXTURE))["trees"]
-	var data := tree_records(manifest["terrain"], world, heights).to_byte_array()
-	_store(dir.path_join(TREES_FILE), data)
-	block["chunks"] = [
-		{"file": TREES_FILE, "sha256": sha256(data), "tile": TILE, "trees": TREES.size()}
+## One synthetic bridge deck chunk in [param dir], format mesh-f32-u32-le.
+static func _bridges(dir: String, box: Dictionary, world_sha256: String) -> Dictionary:
+	var data := prism_chunk(BRIDGE_ORIGIN, BRIDGE_SIZE)
+	_store(dir.path_join(BRIDGES_FILE), data)
+	return {
+		"area": "fixture",
+		"chunks":
+		[
+			{
+				"bridges": 1,
+				"file": BRIDGES_FILE,
+				"sha256": sha256(data),
+				"tile": TILE,
+				"triangles": 12,
+				"vertices": 8,
+			}
+		],
+		"format": "mesh-f32-u32-le",
+		"lv95_box": box.duplicate(),
+		"source":
+		{
+			"attribution": "© swisstopo",
+			"collection": "ch.swisstopo.swisstlm3d",
+			"dataset": "swisstlm3d",
+			"edition": "2026-02",
+			"file": "swisstlm3d_2026-02_2056_5728.gdb.zip",
+			"sha256": "0".repeat(64),
+		},
+		"world_sha256": world_sha256,
+	}
+
+
+## One closed box prism at [param o] with dimensions [param size], counter-clockwise from outside.
+static func prism_chunk(o: Vector3, size: Vector3) -> PackedByteArray:
+	var corners := [
+		o,
+		o + Vector3(size.x, 0, 0),
+		o + Vector3(size.x, 0, size.z),
+		o + Vector3(0, 0, size.z),
+		o + Vector3(0, size.y, 0),
+		o + Vector3(size.x, size.y, 0),
+		o + Vector3(size.x, size.y, size.z),
+		o + Vector3(0, size.y, size.z),
 	]
-	block["lv95_box"] = manifest["terrain"]["lv95_box"].duplicate()
-	block["world_sha256"] = manifest["world_sha256"]
-	return block
-
-
-## The trees' records, five float32 per tree as the chunk file holds them: x, y, z, height_m and
-## crown_radius_m. [param terrain] is the manifest's terrain block, [param world] its WorldConfig,
-## [param heights] the terrain's heights file (float32, row-major, rows from the north). Each
-## tree stands at the centre of its pixel of the grid, placed through the WorldConfig as the
-## grid is (to_local of the box's north-west corner), and its y is the mean of the pixel's four
-## vertices: the pipeline's rule for a base height, the bilinear height at the centre.
-static func tree_records(
-	terrain: Dictionary, world: WorldConfig, heights: PackedByteArray
-) -> PackedFloat32Array:
-	var box: Dictionary = terrain["lv95_box"]
-	var north_west := world.to_local(box["e_min"], box["n_max"], world.height_offset)
-	var spacing: float = terrain["spacing_m"]
-	var columns := int(terrain["columns"])
-	var vertices := heights.to_float32_array()
-	var records := PackedFloat32Array()
-	for tree: Array in TREES:
-		var at: int = int(tree[1]) * columns + int(tree[0])
-		var base := (
-			(
-				float(vertices[at])
-				+ vertices[at + 1]
-				+ vertices[at + columns]
-				+ vertices[at + columns + 1]
-			)
-			/ 4.0
-		)
-		records.append(north_west.x + spacing * (int(tree[0]) + 0.5))
-		records.append(base)
-		records.append(north_west.z + spacing * (int(tree[1]) + 0.5))
-		records.append(tree[2])
-		records.append(tree[3])
-	return records
+	var triangles := [
+		[0, 1, 2],
+		[0, 2, 3],
+		[4, 7, 6],
+		[4, 6, 5],
+		[0, 4, 5],
+		[0, 5, 1],
+		[3, 2, 6],
+		[3, 6, 7],
+		[0, 3, 7],
+		[0, 7, 4],
+		[1, 5, 6],
+		[1, 6, 2],
+	]
+	var data := PackedByteArray()
+	data.resize(12 * corners.size() + 12 * triangles.size())
+	var at := 0
+	for corner: Vector3 in corners:
+		for axis in 3:
+			data.encode_float(at, corner[axis])
+			at += 4
+	for triangle: Array in triangles:
+		for index: int in triangle:
+			data.encode_u32(at, index)
+			at += 4
+	return data
 
 
 ## One closed box, 2 m wide and BOX_HEIGHT tall, its floor's corner at BOX_FLOOR,

@@ -53,7 +53,7 @@ build on GitHub's machine, and its log is the delivery's proof.
       downloads `download terrain`, `download buildings`, `download photo`, `download surface`,
       `download tlm`, `download regio` and `download farphoto` (from 0.6.0 the last two:
       swissALTIRegio and SWISSIMAGE at 2 m, the far terrain's and alpine ring's inputs), then the
-      steps in this order: `terrain`, `buildings`, `photo`, `roofs`, `surfaces`, `trees`,
+      steps in this order: `terrain`, `buildings`, `photo`, `roofs`, `surfaces`, `bridges`,
       `surroundings`, `farcolour`, `alpine`, `shadows`, `sky`, then `manifest` (the workflow's
       order, pinned by `pipeline/tests/test_release_workflow.py`).
 - [ ] Every built output has its designed value: the village heights at 0.5 m `b6334c1f…`
@@ -62,8 +62,9 @@ build on GitHub's machine, and its log is the delivery's proof.
       surfaces by their pixels and their PNG's bytes (`config/surfaces.json`: the PNG's
       bytes depend on the zlib build, so they are design's too; a machine whose zlib writes
       other bytes is refused, M3-R1-fix-6), from 0.4.0 the river's flow grid by its pixels and
-      its PNG's bytes (`config/surfaces.json`: `c05a7535…`, `c51120dd…`), the six tree chunks
-      (`config/trees.json`), from 0.4.0 the sky's site (`config/sky.json`), from 0.5.0 the
+      its PNG's bytes (`config/surfaces.json`: `c05a7535…`, `c51120dd…`), from 1.0.0 the
+      bridge deck chunks (`config/bridges.json`; replacing M3's placeholder tree chunks per
+      SPEC §13 row 62), from 0.4.0 the sky's site (`config/sky.json`), from 0.5.0 the
       capture-shadow mask by its pixels and its PNG's bytes (`config/shadows.json`: `203cae73…`,
       `918dfdf6…`, the surfaces' zlib rule), from 0.6.0 the far terrain: its heights at 50 m
       by their file's bytes and its colour at 10 m by its pixels and its JPEG's bytes
@@ -73,7 +74,7 @@ build on GitHub's machine, and its log is the delivery's proof.
       bytes (`config/alpine.json`: `c78510f4…`, `9200b737…`, `3ca2c4f2…`, `c215e724…`,
       `d916ecf9…`, the surfaces' zlib rule). Every step compares before it writes, and
       `manifest` refuses any other file (M2-01, M2-04, M3-04 to M3-07, M3-13, v0.5.0-01, -02,
-      v0.6.0-06, -07, v0.7.0-03), so their exit 0 in the fresh clone is the check.
+      v0.6.0-06, -07, v0.7.0-03, v1.0.0), so their exit 0 in the fresh clone is the check.
 - [ ] The fresh clone's `game/assets/generated/manifest.json` has the size and SHA-256
       the release's plan names (0.7.0: 331'038 bytes,
       `0cb9ec3688dfb997f4ce88cbaae4bea61456f3aa3166f242a820af37204fed13`, 0.6.0's with the
@@ -113,13 +114,13 @@ build on GitHub's machine, and its log is the delivery's proof.
 - [ ] The Linux export starts: `tools/export.sh`'s step 6 runs
       `build/linux/mattini.x86_64 --headless --quit-after 300` and requires eleven startup lines
       and no `ERROR` line: one per data pack (two), then the terrain's (columns, rows,
-      spacing), the buildings' (their count), the photo's, the surfaces', the trees', the
+      spacing), the buildings' (their count), the photo's, the surfaces', the bridges', the
       roofs', from 0.5.0 the shadows' (`mattini <version>: shadows village loaded, 4000 x
       6000 cells at 0.5 m`), from 0.6.0 the far terrain's (`mattini <version>:
       surroundings village loaded, 841 x 861 vertices at 50 m, colour 4200 x 4300 at 10 m`)
       and, from 0.7.0, the alpine ring's (`mattini <version>: alpine village loaded, 1601 x
       1201 vertices at 10 m, colour 8000 x 6000 at 2 m`) (M2-02, M2-05, M3-08, M3-14,
-      v0.5.0-05, v0.6.0-09, -10, v0.7.0-07, -08). The sky block prints no line of its own
+      v0.5.0-05, v0.6.0-09, -10, v0.7.0-07, -08, v1.0.0). The sky block prints no line of its own
       (0.4.0): a refused `sky` block would print an `ERROR` line, so "no `ERROR`" is its check.
 - [ ] `tools/release_checks.sh` passes on `build/linux`: its last line reads `== release checks:
       all passed`, and its five lines go into the record. They replace the hand checks of
@@ -178,13 +179,16 @@ build on GitHub's machine, and its log is the delivery's proof.
 
 From `0.8.0`, the full 466-tile mixed-resolution Zermatt municipality exceeds GitHub-hosted
 runner time/storage budgets for end-to-end derivation, so municipality builds are prepared
-from a **desktop clean clone** (keeping `config/municipality.lock.json` and
-`config/municipality.json` pinned):
+from a **desktop clean clone** (keeping `config/municipality.lock.json`,
+`config/bridges.json`, and `config/municipality.json` pinned):
 
+- [ ] Inspect real swissTLM3D bridge elevation deltas against cached DTM (`1.0.0`):
+      `uv run --project pipeline python -m mattini bridges --inspect`.
 - [ ] Build or verify the per-tile source cache from pinned raw inputs via
       `uv run --project pipeline python -m mattini source <step>` (`terrain`, `buildings`,
-      `photo`, `roofs`, `surfaces`, `trees`, `shadows`).
-- [ ] Derive mixed-resolution municipality assets and validate against `config/municipality.json`:
+      `photo`, `roofs`, `surfaces`, `bridges`, `shadows`).
+- [ ] Derive mixed-resolution municipality assets, pin `config/bridges.json` &
+      `config/municipality.json` if updated, and validate:
       `uv run --project pipeline python -m mattini derive --target municipality --out game/assets/generated`,
       `uv run --project pipeline python -m mattini sky --out game/assets/generated`,
       then `uv run --project pipeline python -m mattini manifest --target municipality --out game/assets/generated`.
@@ -193,7 +197,8 @@ from a **desktop clean clone** (keeping `config/municipality.lock.json` and
       `32 MiB` (`33'554'432` bytes, covering `surroundings/municipality_colour.jpg` at ~11.54 MiB)
       in `mattini.pck`; step 2 accepts `alpine: null` when `surroundings.cut_tiles` is non-empty,
       and step 6 verifies the two data-pack lines plus the eight municipality startup lines
-      against `game/project.godot` (`0.8.0`).
+      (terrain, buildings, photo, surfaces, bridges, roofs, shadows, surroundings) against
+      `game/project.godot` (`1.0.0`).
 - [ ] Verify runtime behaviour via `tools/release_checks.sh build/linux` (`== release checks: all passed`)
       and package the five-file Linux/Windows archives plus `SHA256SUMS` via
       `tools/release_pack.sh`.

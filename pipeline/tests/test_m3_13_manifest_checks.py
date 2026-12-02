@@ -24,6 +24,7 @@ import json
 import pytest
 
 from mattini import manifest as manifest_module
+from mattini.bridges import BridgesError
 from mattini.datasets import load_datasets
 from mattini.lock import fit_problem, load_lock, write_lock
 from mattini.manifest import build_manifest, write_manifest
@@ -31,7 +32,6 @@ from mattini.photo import PhotoError
 from mattini.roofs import RoofsError
 from mattini.surfaces import SurfacesError
 from mattini.terrain import configured_area, load_terrain_config
-from mattini.trees import TreesError
 from mattini.world import REPO, load_world
 
 WORLD_PATH = REPO / "config" / "world.json"
@@ -39,12 +39,17 @@ COMMITTED = load_lock(REPO / "config" / "datasets.lock.json")
 DATASETS = load_datasets()
 WORLD = load_world()
 AREA = configured_area(load_terrain_config())
-ERROR = {"photo": PhotoError, "roofs": RoofsError, "surfaces": SurfacesError, "trees": TreesError}
+ERROR = {
+    "bridges": BridgesError,
+    "photo": PhotoError,
+    "roofs": RoofsError,
+    "surfaces": SurfacesError,
+}
 DATASETS_OF = {
+    "bridges": ["swisstlm3d"],
     "photo": ["swissimage"],
     "roofs": ["swissbuildings3d", "swissimage"],
     "surfaces": ["swisstlm3d"],
-    "trees": ["swissalti3d", "swissbuildings3d", "swisssurface3d", "swisstlm3d"],
 }
 COMMAND = {
     "swissalti3d": "python -m mattini lock terrain",
@@ -182,7 +187,7 @@ def test_the_step_s_own_block_check_is_reached_only_after_the_three(tmp_path, mo
     monkeypatch.setattr(manifest_module, f"built_{step}_block", block)
     manifest = _build(tmp_path, step)
     assert manifest[step] == SENTINEL and len(seen) == 1
-    others = {"buildings", "photo", "roofs", "surfaces", "terrain", "trees"} - {step}
+    others = {"bridges", "buildings", "photo", "roofs", "surfaces", "terrain"} - {step}
     if step == "roofs":
         others -= {"buildings"}
     assert all(manifest[key] is None for key in others)
@@ -209,10 +214,10 @@ def test_roofs_are_refused_for_the_world_and_the_lock_before_the_missing_buildin
 @pytest.mark.parametrize(
     ("step", "keyword"),
     [
+        ("bridges", "bridges_config_path"),
         ("photo", "photo_config_path"),
         ("roofs", "roofs_config_path"),
         ("surfaces", "surfaces_config_path"),
-        ("trees", "trees_config_path"),
     ],
 )
 def test_every_step_config_is_checked_even_when_its_step_has_not_run(tmp_path, step, keyword):

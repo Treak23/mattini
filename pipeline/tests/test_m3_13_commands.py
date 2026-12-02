@@ -27,8 +27,8 @@ from pathlib import Path
 import pytest
 
 import mattini.__main__ as cli
+from mattini import bridges, photo, roofs, surfaces
 from mattini import manifest as manifest_module
-from mattini import photo, roofs, surfaces, trees
 from mattini.datasets import load_datasets
 from mattini.lock import LOCK_PATH, load_lock
 from mattini.manifest import FILENAME, write_manifest
@@ -36,13 +36,13 @@ from mattini.terrain import load_terrain_config
 from mattini.world import REPO, load_world
 
 WORLD_ARGUMENT = REPO / "tests" / "shared" / "terrain_fixture" / "world.json"
-BLOCKS = ["buildings", "photo", "roofs", "surfaces", "terrain", "trees"]
+BLOCKS = ["bridges", "buildings", "photo", "roofs", "surfaces", "terrain"]
 # step -> (module, what it is given between the lock and the folders, in order)
 STEPS = {
+    "bridges": (bridges, lambda: [bridges.load_bridges_config()]),
     "photo": (photo, lambda: [photo.load_photo_config()]),
     "roofs": (roofs, lambda: [roofs.load_roofs_config(), load_terrain_config()]),
     "surfaces": (surfaces, lambda: [surfaces.load_surfaces_config()]),
-    "trees": (trees, lambda: [trees.load_trees_config(), load_terrain_config()]),
 }
 
 
@@ -80,7 +80,9 @@ def test_a_refusal_of_the_step_is_one_error_line_and_no_manifest(
     tmp_path, monkeypatch, capsys, step
 ):
     module, _ = STEPS[step]
-    error = {"photo": "PhotoError", "roofs": "RoofsError"}.get(step, f"{step.title()}Error")
+    error = {"bridges": "BridgesError", "photo": "PhotoError", "roofs": "RoofsError"}.get(
+        step, f"{step.title()}Error"
+    )
 
     def refuse(*args, **kwargs):
         raise getattr(module, error)("the step says no")

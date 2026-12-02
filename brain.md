@@ -1,16 +1,12 @@
 # brain.md — mattini, the whole picture in one file
 
-Orientation for any session. Current as of **2026-12-02 — version 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix": `FB-011` 4-split shadow cascade fix `0.015 / 0.06 / 0.25`, M5 Stage 1 `466`-tile `BFS 6300` + `2 km` source map & `2023-09-06` Sentinel-2A L2A, M5 Stage 2 `derive.py` mixed-resolution game with dual-tier `Terrain3D` + `128 m` collar, `Texture2DArray` + `textureGrad`, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far; built, reviewed, and release-gated locally in `build/release-0.8.0/` from `main` `b5908b6`, recorded in `docs/releases/v0.8.0.md`, awaiting owner PC test before `git push` and GitHub Release `v0.8.0` upload; `FB-011` archived; `FB-004` open for Windows first start)** (0.5.0 was published 2026-10-31
-as `v0.5.0`, 0.6.0 was published 2026-11-30 as `v0.6.0`, and 0.7.0 was published 2026-12-02 as `v0.7.0`
-https://github.com/Treak23/mattini/releases/tag/v0.7.0; `dist` holds
-0.1.0 to 0.3.1) (update this header when a phase closes). `CLAUDE.md` (rules) and
+Orientation for any session. Current as of **2026-12-02 — version 1.0.0 ("Zermatt Base Map v1": `FB-012` Option A removal of generic procedural 3D trees across game/pipeline/manifest/export/CI while keeping `swissSURFACE3D` for capture shadows; `FB-013` clear alpine blue daytime sky and elimination of valley horizon olive-yellow bleed; `FB-004` real 3D road & railway bridge decks from `swissTLM3D` `KUNSTBAUTE` in `{200, 300, 400}` with `bridges --inspect`, `source bridges`, `BridgeChunks` / `BridgeLoader` / `bridge_deck.gdshader`; P2/P3 code & test residue closed; version bumped to `1.0.0` in `game/project.godot`; cloud-gated on `main`, awaiting desktop PC `bridges --inspect`, `source bridges`, `derive --target municipality`, pinning `config/bridges.json` & `config/municipality.json`, `tools/export.sh`, and RTX 4090 sign-off per `docs/RELEASE.md §C2`)** (`0.8.0` published 2026-12-02 as `v0.8.0`; `0.7.0` published 2026-12-02 as `v0.7.0`; `0.6.0` published 2026-11-30 as `v0.6.0`; `0.5.0` published 2026-10-31 as `v0.5.0`; `dist` holds `0.1.0` to `0.3.1`) (update this header when a phase closes). `CLAUDE.md` (rules) and
 `docs/SPEC.md` (design) outrank this file.
 
 ## 1. WHAT
-A desktop game (Windows, Linux) set in Zermatt on swisstopo open geodata; a realistic look
-made from the data (from M3; M1–M2 a stylised model); real day/night and weather; sandbox first, game modes later. The owner's learning
-project, shared later with a few people; commercial release undecided. v1 = the sandbox
-with free-fly camera, walking, day/night cycle and weather (SPEC §2).
+A pure measured-data desktop 3D map of Zermatt (Windows, Linux) on swisstopo open geodata; a realistic look
+made from the data (aerial photo on terrain, roof colours from it, `swissTLM3D` surfaces, flowing water, and 3D bridge decks, `swissBUILDINGS3D` buildings, real day/night solar & lunar cycle, alpine physical sky, capture-shadow lifting, and 60 × 50 km Sentinel-2-filled surroundings). The owner's learning
+project, shared later with a few people; commercial release undecided. v1 (`1.0.0`, "Zermatt Base Map v1") = the full Zermatt municipality base map with free-fly camera and day/night cycle; procedural 3D trees, walking, weather (M6), and game modes live in game branches/forks (`SPEC §2`, `§13 rows 50, 62–65`).
 
 ## 2. SHAPE
 Python pipeline (swisstopo → chunks + manifest) → Godot game that reads only the generated
@@ -32,22 +28,20 @@ copies it into the generated manifest, and the game learns the origin only from 
 ## 4. STACK
 Godot 4.6.3 (standard build, Forward+), GDScript, Terrain3D 1.0.2, GUT 9.6.1, gdtoolkit
 4.5.0; Python 3.13 via uv with a committed lockfile; pytest and ruff; rasterio and numpy
-from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the last gate (0.8.0's release gate
-from a fresh clone of `b5908b6`, 2026-12-02): pytest 4830 passed, 8 network tests deselected; GUT 88 scripts, 626/626 tests, 32763
-asserts; the gate's render step passes all eight RENDER checks (photo, classes, lift, flow, trees, distance, surroundings, ridge_seam).
+from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the `1.0.0` cloud gate
+(2026-12-02): pytest `4541` passed (`8` network tests deselected); GUT `85` scripts, `602/602` tests,
+`29189` asserts; the gate's render step passes all 6 render scripts / 8 RENDER checks (`photo`, `classes`, `tiled_seam`, `lift`, `flow`, `bridges`, `distance`/`ridge_seam`, `surroundings`).
 
 ## 5. HISTORY
 Per-arc record: `docs/history/ARCS.md`. Releases: `docs/releases/` (0.1.0, 2026-09-25;
 0.2.0, 2026-09-26; 0.3.0, 2026-10-16, `dist` `5f08379`; 0.3.1, 2026-10-26, `dist` `5b51347`; 0.4.0, 2026-10-29,
 recorded, never delivered on its own; 0.5.0, 2026-10-31, GitHub Release `v0.5.0`; 0.6.0, 2026-11-05, published
 2026-11-30 as GitHub Release `v0.6.0`; 0.7.0, 2026-12-01, published 2026-12-02 as GitHub Release `v0.7.0`; 0.8.0,
-2026-12-02, built and gated locally in `build/release-0.8.0/` from `main` `b5908b6`, awaiting owner PC test).
+2026-12-02, published 2026-12-02 as GitHub Release `v0.8.0` from `main` `b5908b6`; 1.0.0, 2026-12-02, cloud-gated on `main` awaiting desktop build & RTX 4090 sign-off).
 Lessons: `docs/LESSONS.md`. Ledger: `docs/history/LEDGER.md`.
 
 ## 6. NEXT
-0.8.0 is built, reviewed, and release-gated locally in `build/release-0.8.0/` (`main` `b5908b6`, `docs/releases/v0.8.0.md`), completing M5 Stages 1 and 2 (`466`-tile `BFS 6300` + `2 km` source map, mixed-resolution derived municipality with `25` valley `0.5 m` + `441` outer `2.0 m` tiles, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far) and fixing `FB-011` distant shadow shifting; awaiting owner PC test before `git push` and GitHub Release `v0.8.0` upload (`0.7.0` live as `v0.7.0`). Next up: bridges as decks from swissTLM3D; the move to
-Godot 4.8 once it is stable and GUT follows (Terrain3D 1.1.0 already supports it); M6 weather and walking. The board is the live
-version.
+`1.0.0` ("Zermatt Base Map v1") is cloud-gated on `main`; desktop follow-up per `docs/RELEASE.md §C2` runs `bridges --inspect`, `source bridges`, `derive --target municipality`, pins `config/bridges.json` & `config/municipality.json`, runs `tools/gate.sh`, `tools/export.sh`, `tools/release_checks.sh`, `tools/release_pack.sh`, and performs RTX 4090 visual sign-off before drafting `v1.0.0`. Post-v1: game branches/forks for walking, weather (M6), 3D trees if desired, and close-range detail; Godot 4.8 migration once Godot 4.8, Terrain3D, and GUT all support it. The board (`docs/ROADMAP.md`) is the live version.
 
 ## 7. HAZARDS
 All measured in a cloud container on 2026-09-24 (Godot 4.6.3): on day one, by M0's

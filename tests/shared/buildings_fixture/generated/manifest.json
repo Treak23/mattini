@@ -1,5 +1,6 @@
 {
   "alpine": null,
+  "bridges": null,
   "buildings": {
     "area": "fixture",
     "chunks": [
@@ -57,7 +58,6 @@
   "surfaces": null,
   "surroundings": null,
   "terrain": null,
-  "trees": null,
   "world": {
     "areas": {
       "fixture": {

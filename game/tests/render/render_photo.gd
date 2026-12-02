@@ -124,7 +124,7 @@ func _check() -> bool:
 		func(m: Dictionary) -> void:
 			m["terrain"]["sha256"] = CompleteWorld.sha256(bytes)
 			Common.bury_buildings(WORLD_DIR, m)
-			Common.bury_trees(WORLD_DIR, m),
+			Common.bury_bridges(WORLD_DIR, m),
 		bytes
 	)
 	var main: Node3D = load("res://main.tscn").instantiate()

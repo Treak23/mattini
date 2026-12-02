@@ -55,7 +55,7 @@ if spec["interrupt"]:
 sys.exit(cli.main(spec["argv"]))
 """
 
-STEPS = ["photo", "roofs", "surfaces", "trees"]
+STEPS = ["bridges", "photo", "roofs", "surfaces"]
 PIPELINE_ORDER = [
     "lock",
     "download",
@@ -64,7 +64,7 @@ PIPELINE_ORDER = [
     "photo",
     "roofs",
     "surfaces",
-    "trees",
+    "bridges",
     "surroundings",
     "farcolour",
     "alpine",

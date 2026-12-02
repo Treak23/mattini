@@ -48,14 +48,14 @@ PASSED = "== gate: all steps passed"
 FAILED = "== gate: FAILED at step: render"
 SKIPPED = (
     "== render: SKIPPED (MATTINI_SKIP_RENDER=1): where the photo, the water class, the lift and "
-    "the crowns' colour land, whether the crowns are drawn, which way the ripples drift, "
-    "distant terrain and shadows and surroundings cut, lift, skirt and rock are not checked"
+    "the bridges land, which way the ripples drift, distant terrain and shadows and surroundings "
+    "cut, lift, skirt and rock are not checked"
 )
 PHOTO = "RENDER photo: PASS correlation 0.9761"
 CLASSES = "RENDER classes: PASS agreement 83091 of 83427"
 LIFT = "RENDER lift: PASS correlation 1.0000"
 FLOW = "RENDER flow: PASS the ripples' shift in 0.25 s"
-TREES = "RENDER trees: PASS correlation 0.9380 over 20 trees"
+BRIDGES = "RENDER bridges: PASS changed_samples=412 max_diff=0.3120"
 DISTANCE = "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px)"
 SURROUNDINGS = "RENDER surroundings: PASS cut=0/45698px lift_corr=1.0000"
 SCRIPT = "--rendering-method gl_compatibility --resolution 1280x720 -s res://tests/render/"
@@ -90,22 +90,22 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
         "render_photo.gd",
         "render_lift.gd",
         "render_flow.gd",
-        "render_trees.gd",
+        "render_bridges.gd",
         "render_distance.gd",
         "render_surroundings.gd",
     ]
-    photo, lift, flow, trees, distance, surroundings = scripts
-    for script in (photo, lift, flow, trees, distance, surroundings):
+    photo, lift, flow, bridges, distance, surroundings = scripts
+    for script in (photo, lift, flow, bridges, distance, surroundings):
         assert script.startswith("xvfb-run -d timeout --kill-after=10 180 "), script
         assert "--audio-driver Dummy" in script
     assert photo.endswith(SCRIPT + "render_photo.gd")
     assert lift.endswith(SCRIPT + "render_lift.gd")
     assert flow.endswith(SCRIPT + "render_flow.gd")
-    assert trees.endswith(SCRIPT + "render_trees.gd")
+    assert bridges.endswith(SCRIPT + "render_bridges.gd")
     assert distance.endswith(SCRIPT + "render_distance.gd")
     assert surroundings.endswith(SCRIPT + "render_surroundings.gd")
     assert PHOTO in done.stdout and CLASSES in done.stdout and LIFT in done.stdout
-    assert FLOW in done.stdout and TREES in done.stdout and DISTANCE in done.stdout
+    assert FLOW in done.stdout and BRIDGES in done.stdout and DISTANCE in done.stdout
     assert SURROUNDINGS in done.stdout
 
 
@@ -234,7 +234,7 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
     assert "MATTINI_SKIP_RENDER=1 is set but xvfb-run is here" in done.stdout
     failing = _gate(
         tmp_path / "failing",
-        render={"render_trees": ["RENDER trees: FAIL correlation 0.1495 below 0.60"]},
+        render={"render_bridges": ["RENDER bridges: FAIL bridge deck not visibly drawn"]},
         render_status=1,
         env={"MATTINI_SKIP_RENDER": "1"},
     )
@@ -256,14 +256,14 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
         ("render_flow", [], "flow"),
         ("render_flow", ["RENDER flow: PASSED"], "flow"),
         ("render_flow", [LIFT], "flow"),
-        ("render_trees", [], "trees"),
-        ("render_trees", ["RENDER trees: PASSED"], "trees"),
-        ("render_trees", ["render trees: PASS"], "trees"),
-        ("render_trees", [" RENDER trees: PASS"], "trees"),
-        ("render_trees", ["RENDER photo: PASS"], "trees"),
+        ("render_bridges", [], "bridges"),
+        ("render_bridges", ["RENDER bridges: PASSED"], "bridges"),
+        ("render_bridges", ["render bridges: PASS"], "bridges"),
+        ("render_bridges", [" RENDER bridges: PASS"], "bridges"),
+        ("render_bridges", ["RENDER photo: PASS"], "bridges"),
         ("render_distance", [], "distance"),
         ("render_distance", ["RENDER distance: PASSED"], "distance"),
-        ("render_distance", [TREES], "distance"),
+        ("render_distance", [BRIDGES], "distance"),
         ("render_surroundings", [], "surroundings"),
         ("render_surroundings", ["RENDER surroundings: PASSED"], "surroundings"),
         ("render_surroundings", [DISTANCE], "surroundings"),
@@ -278,14 +278,14 @@ def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
         "flow-script-prints-nothing",
         "flow-near-miss-word",
         "flow-script-prints-the-lift-s-line",
-        "trees-script-prints-nothing",
+        "bridges-script-prints-nothing",
         "a-near-miss-word",
         "lower-case-prefix",
         "indented-line",
         "another-check-s-line",
         "distance-script-prints-nothing",
         "distance-near-miss-word",
-        "distance-script-prints-trees-line",
+        "distance-script-prints-bridges-line",
         "surroundings-script-prints-nothing",
         "surroundings-near-miss-word",
         "surroundings-script-prints-distance-line",
@@ -327,14 +327,14 @@ def test_a_script_that_exits_non_zero_after_its_pass_lines_fails(tmp_path):
     ids=["engine-error", "script-error"],
 )
 def test_an_engine_error_line_fails_even_with_every_pass_line_printed(tmp_path, line):
-    done = _gate(tmp_path, render={"render_trees": [line, TREES]})
+    done = _gate(tmp_path, render={"render_bridges": [line, BRIDGES]})
     _fails_at_render(done)
     assert "error lines in the output" in done.stdout
 
 
 def test_a_global_allowlist_entry_excepts_an_error_line_and_a_scoped_one_does_not(tmp_path):
     line = "ERROR: the harness printed this line on purpose"
-    render = {"render_trees": [line, TREES]}
+    render = {"render_bridges": [line, BRIDGES]}
     entry = "the harness printed this line on purpose"
     done = _gate(tmp_path / "global", render=render, allowlist=f"{entry} # a test\n")
     _passes(done)

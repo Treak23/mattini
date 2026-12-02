@@ -20,8 +20,8 @@ take the tiles' margin and spacing for that area from config/surroundings.json, 
 ends in one `mattini: error:` line naming the file when it cannot, before swisstopo is asked
 anything.
 
-`photo`, `roofs`, `surfaces` and `trees` build the M3 steps' outputs as `terrain` and
-`buildings` build theirs (brief M3-13); each then writes the manifest. They read the
+`photo`, `roofs`, `surfaces` and `bridges` build the ground/roof/bridge steps' outputs as `terrain` and
+`buildings` build theirs (brief M3-13, v1.0.0); each then writes the manifest. They read the
 datasets that `download` fetched, and a step without its download ends in one
 `mattini: error:` line naming the `download` command.
 
@@ -65,6 +65,7 @@ from pathlib import Path
 from mattini import (
     alpine,
     boundaries,
+    bridges,
     buildings,
     derive,
     download,
@@ -76,17 +77,16 @@ from mattini import (
     sentinel,
     shadows,
     sky,
+    source_bridges,
     source_buildings,
     source_photo,
     source_roofs,
     source_shadows,
     source_surfaces,
     source_terrain,
-    source_trees,
     surfaces,
     surroundings,
     terrain,
-    trees,
 )
 from mattini.datasets import DatasetsConfigError, load_datasets
 from mattini.manifest import DEFAULT_OUT, write_manifest
@@ -108,25 +108,25 @@ DATASETS = {
 # `lock` serves the same nine datasets as `download` (swissALTIRegio's download is brief
 # v0.6.0-02's, the far photo's brief v0.6.0-05's): one table, under both its names
 LOCK_DATASETS = DATASETS
-# the M3 steps, in pipeline order: what each builds from the downloads
+# the M3+ steps, in pipeline order: what each builds from the downloads
 STEPS = {
     "photo": "build the aerial photo of the area from the downloaded tiles",
     "roofs": "measure each building's roof colour from the photo",
     "surfaces": "classify roads, paths, water and rock from swissTLM3D",
-    "trees": "find the trees in the surface model",
+    "bridges": "extrude 3D bridge decks from swissTLM3D road and railway lines",
     "surroundings": "build the far terrain's heights from the swissALTIRegio tiles",
     "farcolour": "build the far terrain's colour from the 2 m aerial photo",
     "alpine": "build the 10 m alpine ring heights, 2 m colour and 10 m far capture shadows",
     "shadows": "build the capture shadows mask from the surface model",
 }
 SOURCE_STEPS = (
+    "bridges",
     "buildings",
     "photo",
     "roofs",
     "shadows",
     "surfaces",
     "terrain",
-    "trees",
 )
 DATASETS_HELP = (
     "terrain: swissALTI3D; buildings: swissBUILDINGS3D 3.0, its map sheets; photo: "
@@ -179,6 +179,17 @@ def main(argv: list[str] | None = None) -> int:
         step.add_argument(
             "--out", default=DEFAULT_OUT, help="output directory (default: game/assets/generated)"
         )
+        if name == "bridges":
+            step.add_argument(
+                "--inspect",
+                action="store_true",
+                help="measure swissTLM3D bridge counts and heights without writing outputs",
+            )
+            step.add_argument(
+                "--lock",
+                default=None,
+                help="optional lock JSON path for --inspect (default: municipality lock if present)",
+            )
     sun = commands.add_parser(
         "sky", help="write the sun's place for the configured area, then the manifest"
     )
@@ -257,7 +268,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "buildings":
             print(_build_buildings(Path(args.raw), Path(args.out)))
         elif args.command in STEPS:
-            print(_build_step(args.command, Path(args.raw), Path(args.out)))
+            if args.command == "bridges" and getattr(args, "inspect", False):
+                print(_inspect_bridges(Path(args.raw), getattr(args, "lock", None)))
+            else:
+                print(_build_step(args.command, Path(args.raw), Path(args.out)))
         elif args.command == "sky":
             print(_build_sky(Path(args.out)))
         elif args.command == "source":
@@ -307,10 +321,10 @@ def main(argv: list[str] | None = None) -> int:
         sentinel.SentinelError,
         terrain.TerrainError,
         buildings.BuildingsError,
+        bridges.BridgesError,
         photo.PhotoError,
         roofs.RoofsError,
         surfaces.SurfacesError,
-        trees.TreesError,
         surroundings.SurroundingsError,
         farcolour.FarColourError,
         alpine.AlpineError,
@@ -320,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         source_photo.SourcePhotoError,
         source_roofs.SourceRoofsError,
         source_surfaces.SourceSurfacesError,
-        source_trees.SourceTreesError,
+        source_bridges.SourceBridgesError,
         derive.DeriveError,
         municipality_manifest.MunicipalityManifestError,
         OSError,
@@ -523,7 +537,7 @@ def _build_step(step: str, raw_root: Path, out_dir: Path) -> Path:
     """Build one of the steps (`STEPS`) for the configured area, then the manifest.
 
     Each loads config/world.json, datasets.json, datasets.lock.json and its own config, the
-    roofs and the trees config/terrain.json too (`surroundings` and `farcolour` both read
+    roofs config/terrain.json too (`surroundings` and `farcolour` both read
     config/surroundings.json, through `surroundings.load_surroundings_config`), and calls its
     module's `build_<step>` through the module, so a step is replaced in one place only. Progress
     on stderr.
@@ -590,7 +604,17 @@ def _build_step(step: str, raw_root: Path, out_dir: Path) -> Path:
             out_dir,
             progress=progress,
         )
-    elif step == "shadows":
+    elif step == "bridges":
+        bridges.build_bridges(
+            world,
+            datasets,
+            pinned,
+            bridges.load_bridges_config(),
+            raw_root,
+            out_dir,
+            progress=progress,
+        )
+    else:
         shadows.build_shadows(
             world,
             datasets,
@@ -600,18 +624,29 @@ def _build_step(step: str, raw_root: Path, out_dir: Path) -> Path:
             out_dir,
             progress=progress,
         )
-    else:
-        trees.build_trees(
-            world,
-            datasets,
-            pinned,
-            trees.load_trees_config(),
-            terrain.load_terrain_config(),
-            raw_root,
-            out_dir,
-            progress=progress,
-        )
     return write_manifest(out_dir)
+
+
+def _inspect_bridges(raw_root: Path, lock_arg: str | None) -> str:
+    """Print JSON summary of swissTLM3D bridge counts over configured world and municipality boxes."""
+    import json
+
+    world = load_world()
+    datasets = load_datasets()
+    resolved_lock = Path(lock_arg) if lock_arg else _default_source_lock_path()
+    pinned = lock.load_lock(resolved_lock)
+    zip_path = bridges._verify_raw_tlm(raw_root, datasets, pinned["datasets"][download.TLM])
+    report: dict[str, object] = {}
+    for area_name, box in sorted(world.areas.items()):
+        report[area_name] = bridges.inspect_bridges_elevation(zip_path, box)
+    if municipality_manifest.MUNICIPALITY_CONFIG_PATH.is_file():
+        mcfg = municipality_manifest.load_municipality_config()
+        mbox = mcfg["lv95_box"]
+        report["municipality"] = bridges.inspect_bridges_elevation(
+            zip_path,
+            (mbox["e_min"], mbox["e_max"], mbox["n_min"], mbox["n_max"]),
+        )
+    return json.dumps(report, indent=2, sort_keys=True)
 
 
 def _build_sky(out_dir: Path) -> Path:
@@ -674,6 +709,21 @@ def _build_source(
             workers=workers,
             progress=progress,
         )
+    elif step == "bridges":
+        selected = (
+            tiles
+            if tiles is not None
+            else sorted(pinned["datasets"][download.DATASET]["tiles"].keys())
+        )
+        source_bridges.build_source_bridges(
+            world,
+            datasets,
+            pinned,
+            selected,
+            raw_root,
+            source_root,
+            progress=progress,
+        )
     elif step == "photo":
         source_photo.build_source_photo(
             world,
@@ -705,17 +755,6 @@ def _build_source(
             source_root,
             tiles=tiles,
             area=area,
-            workers=workers,
-            progress=progress,
-        )
-    elif step == "trees":
-        source_trees.build_source_trees(
-            world,
-            datasets,
-            pinned,
-            raw_root,
-            source_root,
-            tiles=tiles,
             workers=workers,
             progress=progress,
         )

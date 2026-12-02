@@ -1,10 +1,10 @@
 """The capture shadows step: where the photo lay in shadow when it was flown (v0.5.0-01; SPEC §13
 rows 41 and 47).
 
-From the swissSURFACE3D 0.5 m tiles that `download surface` fetches (for the trees) the step
+From the swissSURFACE3D 0.5 m tiles that `download surface` fetches the step
 computes where SWISSIMAGE 2023 lay in shadow at the flight's sun and writes a 0.5 m mask,
 `shadows/<area>.png` (0 lit, 255 shadow), its `.png.import` and its description
-`shadows/<area>.json`. The game lifts the photo inside the mask (a later batch), so that the
+`shadows/<area>.json`. The game lifts the photo inside the mask, so that the
 moving sun's shadows read and the photo's do not darken a second time.
 
 The rule (the pinned tests write it out cell by cell):
@@ -24,8 +24,6 @@ The rule (the pinned tests write it out cell by cell):
 The sun and the threshold are read from config/shadows.json (design's data), never held here.
 The mask's SHA-256 and the PNG's are compared with the config's expected values before
 anything is written (lesson 38); the checks of the inputs run in the order of `build_shadows`.
-The tiles, their provenance and their checks are the trees step's (`trees._provenance`,
-`trees._mosaic`), read-only.
 
 Does NOT prove: that the mask lies on the photo's shadows (the surface model is from 2021/22,
 the photo from 2023, and the flight spans 11.6 degrees of azimuth while the mask uses the
@@ -38,14 +36,17 @@ import hashlib
 import json
 import math
 import os
+import re
 import struct
 import zlib
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
+from rasterio.errors import RasterioError
+from rasterio.io import MemoryFile
 
-from mattini.download import area_tiles
+from mattini.download import PROVENANCE, area_tiles
 from mattini.lock import entry_sha256, fit_problem, shape_problem
 from mattini.surfaces import (
     MIB,
@@ -64,7 +65,6 @@ from mattini.terrain import (
     inputs_refusal,
     world_refusal,
 )
-from mattini.trees import SAFE_NAME, TreesError, _mosaic, _provenance, _raw_dir
 from mattini.world import REPO, World, parse_world, read_config_bytes
 
 SHADOWS_CONFIG_PATH = REPO / "config" / "shadows.json"
@@ -73,6 +73,11 @@ SCHEMA = 1
 DATASET = "swisssurface3d"
 CELL_M = 0.5  # the mask
 MARCH_CELL_M = 1  # the march
+TILE_ID = re.compile(r"([0-9]+)-([0-9]+)")
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+TILE_M = 1000
+TILE_PIXELS = round(TILE_M / CELL_M)
+TILE_EPSG = 2056
 SHADOWS_COMMAND = "python -m mattini shadows"
 DOWNLOAD_COMMAND = "python -m mattini download surface"
 FORMAT = "png-l8"
@@ -487,10 +492,7 @@ def build_shadows(
 
     tiles = area_tiles(world, area)
     folder = _raw_dir(raw_root, DATASET, config)
-    try:
-        listed = {DATASET: _provenance(raw_root, DATASET, config, entry, world, area)}
-    except TreesError as exc:
-        raise ShadowsError(str(exc)) from exc
+    listed = {DATASET: _provenance(raw_root, DATASET, config, entry, world, area)}
     for tile in tiles:
         path = folder / listed[DATASET][tile]["file"]
         if not path.is_file():
@@ -499,12 +501,7 @@ def build_shadows(
             )
 
     say(f"reading the {len(tiles)} surface tiles")
-    try:
-        surface = _mosaic(
-            raw_root, DATASET, {DATASET: config}, {DATASET: entry}, listed, box, tiles
-        )
-    except TreesError as exc:
-        raise ShadowsError(str(exc)) from exc
+    surface = _mosaic(raw_root, DATASET, {DATASET: config}, {DATASET: entry}, listed, box, tiles)
     say(f"marching a {surface.shape[1] // 2} x {surface.shape[0] // 2} grid of 1 m cells")
     mask = capture_mask(
         surface, sun["azimuth_grid_deg"], sun["elevation_deg"], shadows_config["threshold_m"]
@@ -657,3 +654,151 @@ def built_shadows_block(
             f"{zlib.ZLIB_RUNTIME_VERSION})"
         )
     return block
+
+
+# ----------------------------------------------------------------- swissSURFACE3D tiles
+
+
+def _raw_dir(raw_root: Path | str, name: str, config: dict) -> Path:
+    """Where `download` leaves a dataset: <raw>/<dataset>/<edition>, or the editions joined."""
+    edition = "-".join(config["editions"]) if name == DATASET else config["edition"]
+    return Path(raw_root) / name / edition
+
+
+def _provenance(raw_root, name: str, config: dict, entry: dict, world: World, area: str) -> dict:
+    """provenance.json of `swisssurface3d`, once shown to match the config and lock."""
+    path = _raw_dir(raw_root, name, config) / PROVENANCE
+
+    def fail(message: str) -> ShadowsError:
+        return ShadowsError(f"{path}: {message}; `{DOWNLOAD_COMMAND}` downloads what it asks for")
+
+    try:
+        provenance = json.loads(path.read_bytes().decode("utf-8"))
+    except FileNotFoundError as exc:
+        raise fail("no download has completed here") from exc
+    except OSError as exc:
+        raise fail(f"cannot read it: {exc}") from exc
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise fail(f"not valid JSON: {exc}") from exc
+    if not isinstance(provenance, dict):
+        raise fail("it is not a JSON object")
+    for key in ("dataset", "collection", "editions", "resolution_m"):
+        wanted = name if key == "dataset" else config[key]
+        if provenance.get(key) != wanted:
+            raise fail(f"it lists {key} {provenance.get(key)!r}, the config asks for {wanted!r}")
+    needed = area_tiles(world, area)
+    items = provenance.get("tiles")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise fail("its tiles are not a list of objects")
+    listed = [item.get("tile") for item in items]
+    if listed != needed:
+        raise fail(f"it lists the tiles {listed}, the area needs {needed}")
+    pinned = entry["tiles"]
+    for item in items:
+        part = item["tile"]
+        file, sha256 = item.get("file"), item.get("sha256")
+        if not (isinstance(file, str) and SAFE_NAME.fullmatch(file)):
+            raise fail(f"tile {part}: file {file!r} is not a plain file name")
+        if not isinstance(sha256, str):
+            raise fail(f"tile {part}: no sha256")
+        if file != pinned[part]["file"] or sha256.lower() != pinned[part]["sha256"]:
+            raise fail(
+                f"tile {part}: it lists {file} with SHA-256 {sha256}, the lock pins "
+                f"{pinned[part]['file']} with SHA-256 {pinned[part]['sha256']}"
+            )
+        if item.get("edition") != pinned[part]["edition"]:
+            raise fail(
+                f"tile {part}: it lists the edition {item.get('edition')!r}, the lock pins "
+                f"{pinned[part]['edition']!r}"
+            )
+    return {item["tile"]: item for item in items}
+
+
+def _verified_bytes(path: Path, what: str, sha256: str) -> bytes:
+    """The bytes of `path`, whose SHA-256 must be `sha256`; the bytes hashed are the bytes read."""
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ShadowsError(
+            f"{what}: cannot read {path}: {exc}; `{DOWNLOAD_COMMAND}` fetches it again"
+        ) from exc
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != sha256:
+        raise ShadowsError(
+            f"{what}: {path} has SHA-256 {actual}, provenance.json and the lock pin {sha256}; "
+            f"`{DOWNLOAD_COMMAND}` fetches it again"
+        )
+    return data
+
+
+def _mosaic(
+    raw_root, name: str, configs, entries, listed, box: Box, tiles: list[str]
+) -> np.ndarray:
+    """The area's 0.5 m mosaic (float32) of the dataset's tiles, each tile checked."""
+    del entries
+    folder = _raw_dir(raw_root, name, configs[name])
+    e_min, e_max, n_min, n_max = box
+    mosaic = np.full(
+        (round((n_max - n_min) / CELL_M), round((e_max - e_min) / CELL_M)),
+        np.nan,
+        dtype=np.float32,
+    )
+    for tile in tiles:
+        item = listed[name][tile]
+        data = _verified_bytes(folder / item["file"], f"{name} tile {tile}", item["sha256"].lower())
+        _place_tile(mosaic, box, tile, folder / item["file"], data, name)
+        del data
+    if not np.isfinite(mosaic).all():
+        raise ShadowsError(f"the {name} tiles {tiles} leave part of the area uncovered")
+    return mosaic
+
+
+def _place_tile(mosaic: np.ndarray, box: Box, tile: str, path: Path, raw: bytes, name: str) -> None:
+    """Check the tile is where its id says and copy in its intersection with `box`."""
+    e_km, n_km = (int(v) for v in TILE_ID.fullmatch(tile).groups())
+    west, north = e_km * TILE_M, (n_km + 1) * TILE_M
+
+    def fail(message: str) -> ShadowsError:
+        return ShadowsError(f"{name} tile {tile}: {path}: {message}")
+
+    try:
+        with MemoryFile(raw) as memory, memory.open() as ds:
+            epsg = ds.crs.to_epsg() if ds.crs is not None else None
+            if epsg != TILE_EPSG:
+                raise fail(f"its CRS is {ds.crs}, expected EPSG:{TILE_EPSG}")
+            if (ds.width, ds.height, ds.count) != (TILE_PIXELS, TILE_PIXELS, 1):
+                raise fail(
+                    f"it is {ds.width} × {ds.height} pixels in {ds.count} bands, expected "
+                    f"{TILE_PIXELS} × {TILE_PIXELS} in 1"
+                )
+            if ds.dtypes[0] != "float32":
+                raise fail(f"its pixels are {ds.dtypes[0]}, expected float32")
+            t = ds.transform
+            if (t.a, t.b, t.c, t.d, t.e, t.f) != (CELL_M, 0.0, west, 0.0, -CELL_M, north):
+                raise fail(
+                    f"its top-left corner is ({t.c}, {t.f}) with {t.a} × {-t.e} m pixels, its id "
+                    f"says ({west}, {north}) with {CELL_M} m pixels"
+                )
+            nodata = ds.nodata
+            data = ds.read(1)
+    except RasterioError as exc:
+        raise fail(f"cannot read it as a GeoTIFF: {exc}") from exc
+
+    e_min, e_max, n_min, n_max = box
+    i0 = round((north - min(n_max, north)) / CELL_M)
+    i1 = round((north - max(n_min, north - TILE_M)) / CELL_M)
+    j0 = round((max(e_min, west) - west) / CELL_M)
+    j1 = round((min(e_max, west + TILE_M) - west) / CELL_M)
+    part = data[i0:i1, j0:j1]
+    bad = ~np.isfinite(part)
+    if nodata is not None:
+        bad |= part == np.float32(nodata)
+    if bad.any():
+        i, j = (int(v) for v in np.argwhere(bad)[0])
+        raise fail(
+            f"pixel (row {i0 + i}, column {j0 + j}) at LV95 ({west + (j0 + j) * CELL_M}, "
+            f"{north - (i0 + i) * CELL_M}) is {part[i, j]!r}, not a height (nodata {nodata!r})"
+        )
+    r0 = round((n_max - (north - i0 * CELL_M)) / CELL_M)
+    c0 = round((west + j0 * CELL_M - e_min) / CELL_M)
+    mosaic[r0 : r0 + part.shape[0], c0 : c0 + part.shape[1]] = part

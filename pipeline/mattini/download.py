@@ -177,11 +177,11 @@ DATASETS_CONFIG_NAME = "config/datasets.json"  # the home of the datasets, for m
 # the config whose expected values design recomputes when a dataset's inputs change, and
 # the step the republish refusals name after the lock command (brief M2-07)
 EXPECTED_CONFIG_NAMES = {
-    DATASET: "config/terrain.json and config/trees.json",
-    BUILDINGS: "config/buildings.json, config/roofs.json and config/trees.json",
+    DATASET: "config/terrain.json",
+    BUILDINGS: "config/buildings.json and config/roofs.json",
     PHOTO: "config/photo.json and config/roofs.json",
-    SURFACE: "config/trees.json",
-    TLM: "config/surfaces.json and config/trees.json",
+    SURFACE: "config/shadows.json",
+    TLM: "config/surfaces.json and config/bridges.json",
     REGIO: "config/surroundings.json",
     FARPHOTO: "config/surroundings.json",
     BOUNDARIES: "config/terrain.json",

@@ -247,6 +247,36 @@ func test_the_complete_world_carries_the_mask_at_its_own_box() -> void:
 	assert_ne(grid.rect(), surfaces.rect(), "not the classes' rectangle")
 
 
+func test_non_float32_exact_lv95_origin_and_box_keep_64_bit_precision() -> void:
+	# 0.5.0 residue R1-CD-02: LV95 coordinates around 2'623'000 lose 0.25 m if cast to float32
+	# before subtracting the origin; CaptureShadowGrid must subtract in 64-bit float via WorldConfig.
+	var origin_e := 2623456.125
+	var origin_n := 1096789.375
+	var e_min := 2623466.375
+	var n_max := 1096800.125
+	var dir := SCRATCH_DIR.path_join("precision_64bit")
+	var change := func(m: Dictionary) -> void:
+		m["world"]["origin_lv95"]["e"] = origin_e
+		m["world"]["origin_lv95"]["n"] = origin_n
+		m["shadows"]["lv95_box"] = {
+			"e_min": e_min,
+			"e_max": e_min + 32.0,
+			"n_min": n_max - 48.0,
+			"n_max": n_max,
+		}
+	var path := CompleteWorld.write(dir, change)
+	var world := WorldConfig.from_manifest(path)
+	var grid := CaptureShadowGrid.from_manifest(path, world)
+	assert_not_null(grid, "non-float32-exact LV95 shadow box is read")
+	if grid == null:
+		return
+	var r := grid.rect()
+	assert_almost_eq(r.x, e_min - origin_e, 1e-5, "64-bit easting subtraction (10.25 m)")
+	assert_almost_eq(r.y, origin_n - n_max, 1e-5, "64-bit northing subtraction (-10.75 m)")
+	assert_almost_eq(r.z, 32.0, 1e-5, "width stays 32.0 m")
+	assert_almost_eq(r.w, 48.0, 1e-5, "depth stays 48.0 m")
+
+
 func _assert_refused(path: String, why: String, needle := "") -> void:
 	var world := WorldConfig.from_manifest(path)
 	assert_not_null(world, "%s: the case's world block itself is valid" % why)

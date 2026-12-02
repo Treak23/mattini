@@ -17,7 +17,7 @@ const COMMAND := "python -m mattini sky"
 const RELEASE_HINT := "; it ships in the release's packs: download the release folder again"
 const RENDER_SCRIPTS := [
 	"res://tests/render/render_photo.gd",
-	"res://tests/render/render_trees.gd",
+	"res://tests/render/render_bridges.gd",
 ]
 
 var _cases := 0

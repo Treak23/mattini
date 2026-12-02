@@ -53,6 +53,7 @@ SHARED = REPO / "tests" / "shared"
 SHADOWS_FIXTURE = SHARED / "shadows_fixture"
 TOP_LEVEL = {
     "alpine",
+    "bridges",
     "buildings",
     "photo",
     "roofs",
@@ -62,12 +63,13 @@ TOP_LEVEL = {
     "surfaces",
     "surroundings",
     "terrain",
-    "trees",
     "world",
     "world_sha256",
 }
 BLOCKS = sorted(TOP_LEVEL - {"schema", "world", "world_sha256"})
 ALPINE_LINE = '  "alpine": null,'
+BRIDGES_LINE = '  "bridges": null,'
+TREES_LINE = '  "trees": null,'
 SHADOWS_LINE = '  "shadows": null,'
 SURROUNDINGS_LINE = '  "surroundings": null,'  # brief v0.6.0-07's line, before `terrain`
 # Each M2 and M3 fixture's committed manifest before brief v0.5.0-02 (v0.4.0-07's, ten keys).
@@ -78,19 +80,17 @@ PREVIOUS = {
     "photo_fixture": "e5da20895a8d0ea13e381d39606beb823392a8db143516960fe00fc93023c5c3",
     "roofs_fixture": "235f82267a6117321b53afd03503230170b06190515a2e9b4b899b9b62c8e3d8",
     "surfaces_fixture": "5e4c63e28a0857fa22c9f39c184fd830fc32067e681655ab3c54b69d64cae278",
-    "trees_fixture": "1ab1492704fbff77527264b2207c6db913607c039c54df745a62499abcfcc0c8",
 }
-# A folder holding only the fixture's sky description: the manifest's SHA-256 and size (brief
-# v0.6.0-07: v0.5.0-02's ff90b955… 907 and 136685fd… 908 with the surroundings line, two ways).
+# A folder holding only the fixture's sky description: the manifest's SHA-256 and size (1.0.0).
 SKY_FIXTURES = {
-    "shadows_fixture": ("f11eeb5245ef50acf8cef6bdd024f59befba2ba8fea3ca6a458e052e09d65035", 949),
+    "shadows_fixture": ("ca9f98071733271c8b7facfc1f8a5dc6f59391d4706e210b248979051a210965", 951),
     "surroundings_fixture": (
-        "6bf9fe6f4335d5763327db29dff422bc5fa67bb53921dee426d229fff263350c",
-        950,
+        "94f6243b7dc0e1851943ad40f7c2933ed5a932fe8909e6f93ff0edf34604790d",
+        952,
     ),
 }
-# The shadows fixture's committed manifest (v0.7.0-05 added the alpine line): its SHA-256 and size.
-SHADOWS_MANIFEST = ("7b88eed3a88c2d41ce07670bdfd862f55b443ba15da22487fc5381fbcd7bc1f5", 2119)
+# The shadows fixture's committed manifest (1.0.0 replaced trees with bridges): SHA-256 and size.
+SHADOWS_MANIFEST = ("fea64180b436a7fad05f27cfbc01625b83f207aa7091f053e38d9b2c58b7c59b", 2121)
 
 
 def _sky_only(tmp_path, name: str) -> Path:
@@ -126,25 +126,30 @@ def _shadows_fixture_manifest(out: Path) -> Path:
 
 @pytest.mark.parametrize("name", sorted(PREVIOUS))
 def test_an_m3_fixture_s_manifest_is_its_previous_text_with_two_null_lines(name):
-    """The seven earlier fixtures change by exactly the null lines, nothing else (their blocks,
+    """The six earlier fixtures change by exactly the null lines, nothing else (their blocks,
     the sky's null, world and world_sha256 stay byte for byte)."""
     raw = (SHARED / name / "generated" / "manifest.json").read_bytes()
     lines = raw.decode("utf-8").split("\n")
     assert lines.count(ALPINE_LINE) == 1, name
-    assert lines[lines.index(ALPINE_LINE) + 1].startswith('  "buildings": '), name
+    assert lines[lines.index(ALPINE_LINE) + 1] == BRIDGES_LINE, name
     lines.remove(ALPINE_LINE)
+    lines.remove(BRIDGES_LINE)
     assert lines.count(SURROUNDINGS_LINE) == 1, name
     assert lines[lines.index(SURROUNDINGS_LINE) + 1].startswith('  "terrain": '), name
     lines.remove(SURROUNDINGS_LINE)
     assert lines.count(SHADOWS_LINE) == 1, name
     at = lines.index(SHADOWS_LINE)
     assert lines[at - 1] == '  "schema": 1,' and lines[at + 1] == '  "sky": null,', name
-    previous = "\n".join(lines[:at] + lines[at + 1 :]).encode("utf-8")
+    lines = lines[:at] + lines[at + 1 :]
+    world_at = next(i for i, line in enumerate(lines) if line.startswith('  "world": '))
+    lines.insert(world_at, TREES_LINE)
+    previous = "\n".join(lines).encode("utf-8")
     assert hashlib.sha256(previous).hexdigest() == PREVIOUS[name], name
     manifest = json.loads(raw)
     assert (
         set(manifest) == TOP_LEVEL
         and manifest["alpine"] is None
+        and manifest["bridges"] is None
         and manifest["shadows"] is None
         and manifest["sky"] is None
     )

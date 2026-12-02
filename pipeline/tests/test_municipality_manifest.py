@@ -64,6 +64,7 @@ def test_committed_municipality_configs_are_consistent_and_under_size_limit():
         "n_max": 1120000.0,
     }
     assert set(cfg["subsystems"]) == {
+        "bridges",
         "buildings",
         "photo",
         "roofs",
@@ -73,7 +74,6 @@ def test_committed_municipality_configs_are_consistent_and_under_size_limit():
         "surroundings_heights",
         "surroundings_shadows",
         "terrain",
-        "trees",
     }
 
 
@@ -107,7 +107,7 @@ def _make_mini_municipality(tmp_path: Path):
     files["shadows/2623-1096.png"] = _write_bin(out_dir / "shadows/2623-1096.png", b"shv")
     files["shadows/2624-1096.png"] = _write_bin(out_dir / "shadows/2624-1096.png", b"sho")
     files["buildings/2623-1096.bin"] = _write_bin(out_dir / "buildings/2623-1096.bin", b"\x00" * 48)
-    files["trees/2623-1096.bin"] = _write_bin(out_dir / "trees/2623-1096.bin", b"\x00" * 20)
+    files["bridges/2623-1096.bin"] = _write_bin(out_dir / "bridges/2623-1096.bin", b"\x00" * 48)
     sur_f32_sha = _write_bin(out_dir / "surroundings/municipality.f32", b"\x00" * 16)
     files["surroundings/municipality.f32"] = sur_f32_sha
     sur_col_sha = _write_bin(out_dir / "surroundings/municipality_colour.jpg", b"scol")
@@ -359,24 +359,30 @@ def _make_mini_municipality(tmp_path: Path):
             "world_sha256": world_sha,
         },
     )
-    sub_shas["trees"] = _write_json(
-        out_dir / "trees/municipality.json",
+    sub_shas["bridges"] = _write_json(
+        out_dir / "bridges/municipality.json",
         {
             "area": "municipality",
             "chunks": [
                 {
-                    "file": "trees/2623-1096.bin",
-                    "sha256": files["trees/2623-1096.bin"],
-                    "terrain_spacing_m": 0.5,
-                    "tier": "valley",
+                    "bridges": 1,
+                    "file": "bridges/2623-1096.bin",
+                    "sha256": files["bridges/2623-1096.bin"],
                     "tile": "2623-1096",
-                    "trees": 1,
+                    "triangles": 12,
+                    "vertices": 8,
                 }
             ],
-            "format": "trees-f32x5-le",
+            "format": "mesh-f32-u32-le",
             "lv95_box": tile_box,
-            "parameters": {},
-            "source": {},
+            "source": {
+                "attribution": "© swisstopo",
+                "collection": "ch.swisstopo.swisstlm3d",
+                "dataset": "swisstlm3d",
+                "edition": "2026-02",
+                "file": "swisstlm3d.zip",
+                "sha256": "c" * 64,
+            },
             "world_sha256": world_sha,
         },
     )
@@ -448,6 +454,7 @@ def _make_mini_municipality(tmp_path: Path):
             "files": files,
             "schema": 1,
             "subsystems": {
+                "bridges": "bridges/municipality.json",
                 "buildings": "buildings/municipality.json",
                 "photo": "photo/municipality.json",
                 "roofs": "roofs/municipality.json",
@@ -457,7 +464,6 @@ def _make_mini_municipality(tmp_path: Path):
                 "surroundings_heights": "surroundings/municipality.json",
                 "surroundings_shadows": "surroundings/municipality_shadows.json",
                 "terrain": "terrain/municipality.json",
-                "trees": "trees/municipality.json",
             },
             "target": "municipality",
             "tiers": {"2623-1096": "valley", "2624-1096": "outer"},
@@ -540,11 +546,12 @@ def _make_mini_municipality(tmp_path: Path):
                     "tiles": 2,
                     "valley_tiles": 1,
                 },
-                "trees": {
+                "bridges": {
+                    "bridges": 1,
                     "chunks": 1,
-                    "file": "trees/municipality.json",
-                    "sha256": sub_shas["trees"],
-                    "trees": 1,
+                    "file": "bridges/municipality.json",
+                    "sha256": sub_shas["bridges"],
+                    "triangles": 12,
                 },
             },
             "surroundings_box": sur_box,
@@ -604,7 +611,14 @@ def test_municipality_manifest_transforms_all_blocks_for_gdscript(tmp_path):
     assert "sentinel_attribution" in m["surroundings"]
     assert "sentinel_filled_fraction" not in m["surroundings"]
     assert "threshold_m" not in m["surroundings"]
-    assert set(m["trees"]["chunks"][0]) == {"file", "sha256", "tile", "trees"}
+    assert set(m["bridges"]["chunks"][0]) == {
+        "bridges",
+        "file",
+        "sha256",
+        "tile",
+        "triangles",
+        "vertices",
+    }
     assert m["sky"]["area"] == "village"
 
 
@@ -674,9 +688,9 @@ def test_export_sh_supports_municipality_startup_lines_and_32_mib_unpacked(tmp_p
         f"mattini {v}: data pack mattini-terrain.pck loaded",
         f"mattini {v}: terrain municipality loaded, 3 tiles (1 valley at 0.5 m, 2 outer at 2 m)",
         f"mattini {v}: buildings village loaded, 1486 buildings in 2 chunks, 178910 triangles",
+        f"mattini {v}: bridges village loaded, 7 bridges in 2 chunks, 280 triangles",
         f"mattini {v}: photo municipality loaded, 2 tiles (1 valley at 0.2 m, 1 outer at 1 m)",
         f"mattini {v}: surfaces municipality loaded, 2 tiles (1 valley at 0.2 m, 1 outer at 1 m)",
-        f"mattini {v}: trees village loaded, 34423 trees in 3 chunks",
         f"mattini {v}: roofs village loaded, 1485 of 1486 buildings coloured",
         f"mattini {v}: shadows municipality loaded, 2 tiles (1 valley at 0.5 m, 1 outer at 2 m)",
         f"mattini {v}: surroundings village loaded, 841 x 861 vertices at 50 m, colour 4200 x 4300 at 10 m",

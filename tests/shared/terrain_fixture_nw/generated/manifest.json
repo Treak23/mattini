@@ -1,5 +1,6 @@
 {
   "alpine": null,
+  "bridges": null,
   "buildings": null,
   "photo": null,
   "roofs": null,
@@ -37,7 +38,6 @@
     "spacing_m": 2.0,
     "world_sha256": "f5bef4818256f23b1e5dc6f99957ccafd4c83a075558d16ceab139c53adb2a40"
   },
-  "trees": null,
   "world": {
     "areas": {
       "fixture_nw": {

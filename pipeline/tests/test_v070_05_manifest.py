@@ -14,11 +14,12 @@ REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests" / "shared" / "alpine_fixture"
 GENERATED = FIXTURE / "generated"
 ALPINE_FIXTURE_MANIFEST = (
-    "6bb2a75dc1ecc6d6f7310c56d13c8436b40c4e8bc9917e4c123a9bbe5b00302f",
-    2814,
+    "4efac487bf3d0c909cb71241b5467831ea1ad5c697fc5be78e77035808ce7692",
+    2816,
 )
 TOP_LEVEL = {
     "alpine",
+    "bridges",
     "buildings",
     "photo",
     "roofs",
@@ -28,7 +29,6 @@ TOP_LEVEL = {
     "surfaces",
     "surroundings",
     "terrain",
-    "trees",
     "world",
     "world_sha256",
 }
