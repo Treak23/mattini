@@ -408,6 +408,11 @@ static func _import_tiled(
 		func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x)
 	)
 	var tile_images := {}
+	var default_color := Image.create_empty(
+		region_vertices, region_vertices, false, Image.FORMAT_RGBA8
+	)
+	default_color.fill(Color(1.0, 1.0, 1.0, 1.0))
+	var added := 0
 	for key: Vector2i in keys:
 		var region_x0 := key.x * REGION_WIDTH_M
 		var region_z0 := key.y * REGION_WIDTH_M
@@ -444,9 +449,23 @@ static func _import_tiled(
 				hole
 			)
 		if any_valid:
-			terrain.data.import_images(
-				[region_height, region_control, null], Vector3(region_x0, 0.0, region_z0), 0.0, 1.0
-			)
+			# Batch region registration before a single update_maps(): per-region import_images()
+			# reallocates Texture2DArray layers O(N^2) times in one frame, exhausting GPU VRAM.
+			var region := Terrain3DRegion.new()
+			region.set_region_size(region_vertices)
+			region.set_vertex_spacing(s)
+			region.set_location(key)
+			region.set_height_map(region_height)
+			region.set_control_map(region_control)
+			region.set_color_map(default_color)
+			region.sanitize_maps()
+			region.set_modified(true)
+			terrain.data.add_region(region, false)
+			added += 1
+	tile_images.clear()
+	if added > 0:
+		terrain.data.update_maps(Terrain3DRegion.TYPE_MAX, true, false)
+		terrain.data.calc_height_range(true)
 
 
 static func _blit_tile_into_region(
