@@ -1,11 +1,8 @@
 # brain.md — mattini, the whole picture in one file
 
-Orientation for any session. Current as of **2026-12-02 — version 0.7.0 ("The Alpine Ring & Far Shadows": 8192 32-bit 30 km
-directional shadows, Terrain3D 32.7 km reach and border clamping, `HAZE_DENSITY = 1.8e-5` keeping sunrise/sunset colours,
-15 km conifers, 16 x 12 km 10 m alpine ring with 2 m colour, inner/outer skirts, rock shading, and 42 x 43 km far shadow
-mask; built from `main` `0b08728`, recorded in `docs/releases/v0.7.0.md`, published 2026-12-02 as `v0.7.0`
-https://github.com/Treak23/mattini/releases/tag/v0.7.0; owner RTX 4090 feedback `FB-011` open)** (0.5.0 was published 2026-10-31
-as `v0.5.0`, and 0.6.0 was published 2026-11-30 as `v0.6.0`; `dist` holds
+Orientation for any session. Current as of **2026-12-02 — version 0.8.0 ("The Zermatt Municipality & Distant Shadow Fix": `FB-011` 4-split shadow cascade fix `0.015 / 0.06 / 0.25`, M5 Stage 1 `466`-tile `BFS 6300` + `2 km` source map & `2023-09-06` Sentinel-2A L2A, M5 Stage 2 `derive.py` mixed-resolution game with dual-tier `Terrain3D` + `128 m` collar, `Texture2DArray` + `textureGrad`, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far; built, reviewed, and release-gated locally in `build/release-0.8.0/` from `main` `b5908b6`, recorded in `docs/releases/v0.8.0.md`, awaiting owner PC test before `git push` and GitHub Release `v0.8.0` upload; `FB-011` archived; `FB-004` open for Windows first start)** (0.5.0 was published 2026-10-31
+as `v0.5.0`, 0.6.0 was published 2026-11-30 as `v0.6.0`, and 0.7.0 was published 2026-12-02 as `v0.7.0`
+https://github.com/Treak23/mattini/releases/tag/v0.7.0; `dist` holds
 0.1.0 to 0.3.1) (update this header when a phase closes). `CLAUDE.md` (rules) and
 `docs/SPEC.md` (design) outrank this file.
 
@@ -35,22 +32,20 @@ copies it into the generated manifest, and the game learns the origin only from 
 ## 4. STACK
 Godot 4.6.3 (standard build, Forward+), GDScript, Terrain3D 1.0.2, GUT 9.6.1, gdtoolkit
 4.5.0; Python 3.13 via uv with a committed lockfile; pytest and ruff; rasterio and numpy
-from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the last gate (0.7.0's release gate
-from a fresh clone of `0b08728`, 2026-12-01): pytest 4633 passed, 7 network tests deselected; GUT 87 scripts, 32344
-asserts; the gate's render step passes all seven RENDER checks (distance, surroundings, trees, photo, classes, lift, flow).
+from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the last gate (0.8.0's release gate
+from a fresh clone of `b5908b6`, 2026-12-02): pytest 4830 passed, 8 network tests deselected; GUT 88 scripts, 626/626 tests, 32763
+asserts; the gate's render step passes all eight RENDER checks (photo, classes, lift, flow, trees, distance, surroundings, ridge_seam).
 
 ## 5. HISTORY
 Per-arc record: `docs/history/ARCS.md`. Releases: `docs/releases/` (0.1.0, 2026-09-25;
 0.2.0, 2026-09-26; 0.3.0, 2026-10-16, `dist` `5f08379`; 0.3.1, 2026-10-26, `dist` `5b51347`; 0.4.0, 2026-10-29,
 recorded, never delivered on its own; 0.5.0, 2026-10-31, GitHub Release `v0.5.0`; 0.6.0, 2026-11-05, published
-2026-11-30 as GitHub Release `v0.6.0`; 0.7.0, 2026-12-01, published 2026-12-02 as GitHub Release `v0.7.0`).
+2026-11-30 as GitHub Release `v0.6.0`; 0.7.0, 2026-12-01, published 2026-12-02 as GitHub Release `v0.7.0`; 0.8.0,
+2026-12-02, built and gated locally in `build/release-0.8.0/` from `main` `b5908b6`, awaiting owner PC test).
 Lessons: `docs/LESSONS.md`. Ledger: `docs/history/LEDGER.md`.
 
 ## 6. NEXT
-0.6.0 (published 2026-11-30) and 0.7.0 (published 2026-12-02) are live; `FB-011` records the owner's 2026-12-02 RTX 4090 look feedback on 0.7.0. Next (`0.8.0`): M5 staged (SPEC §13 row 58, the owner's "follow your recommendations", 2026-11-02): stage 1, a per-tile
-full-resolution source map of the municipality of Zermatt plus 2 km and a derive step that first reproduces today's village
-(about two releases, nothing changes on screen); stage 2, a
-mixed-resolution game of the whole municipality with Sentinel-2 colour for Italy, plus fixing `FB-011` distant shadow shifting; bridges as decks from swissTLM3D; the move to
+0.8.0 is built, reviewed, and release-gated locally in `build/release-0.8.0/` (`main` `b5908b6`, `docs/releases/v0.8.0.md`), completing M5 Stages 1 and 2 (`466`-tile `BFS 6300` + `2 km` source map, mixed-resolution derived municipality with `25` valley `0.5 m` + `441` outer `2.0 m` tiles, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far) and fixing `FB-011` distant shadow shifting; awaiting owner PC test before `git push` and GitHub Release `v0.8.0` upload (`0.7.0` live as `v0.7.0`). Next up: bridges as decks from swissTLM3D; the move to
 Godot 4.8 once it is stable and GUT follows (Terrain3D 1.1.0 already supports it); M6 weather and walking. The board is the live
 version.
 

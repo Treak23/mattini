@@ -6,22 +6,6 @@ sequential across both files. Pull --rebase before every commit.
 
 ## Open
 
-### FB-011 · 2026-12-02 · bug · Shadows and Alpine Ring / 0.7.0 owner test results: distant shadows still shift with camera, flat trees outside village box
-Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
-Build: 0.7.0 (release-0.7.0 build launched from `build/release-0.7.0/mattini-0.7.0-linux/mattini.x86_64`; pause screen checked by owner, version not visible in the screenshots)
-Impact: degraded
-Owner's words: "test feedback:
-daytime haze a lot better
-still see shadows moving in and out far away but better than before
-seems are not visible per se, just the absence of details is visible.
-tree outside the box look a bit flat but not too bad
-startup seemed fine pause screen aswell"
-What happened: On 0.7.0, daytime haze is much improved, startup and the pause screen look fine, and no hard seam is visible at the 2 x 3 km village boundary (only the drop from 3D detail to the 10 m alpine ring's 2 m photo, where forest outside the box reads a bit flat). However, distant cast shadows on the ridges/slopes still visibly shift in and out as the camera moves, though less severely than before.
-Expected: Distant shadows stay locked to the terrain as the camera moves; trees/detail outside the village box transition naturally (future M5 scale-up).
-Repro / where exactly: Free-fly camera high above Zermatt village looking steeply down across the north/east valley wall and upper slopes, moving camera position slightly between three consecutive frames. Time of day not stated.
-Screenshots: shots/FB-011-a.png, shots/FB-011-b.png, shots/FB-011-c.png (three consecutive high-angle shots over Zermatt and the wooded slopes above it; across a -> b -> c the dark cast shadows on the upper ridges and mid-slope visibly shift/retract as the camera moves, and the abrupt boundary where 3D MultiMesh conifers stop and flat 2 m aerial-photo forest begins is visible across the middle of the frame).
-Possibly same as: FB-010 (distant shadow movement)
-
 ### FB-004 · 2026-10-17 · design · Whole game / 0.3.0 owner test results (the M3 release's test list)
 Machine: linux (the owner's laptop, not the RTX 4090 PC: RTX 3060 Laptop GPU 6 GB plus AMD Vega iGPU, game on the NVIDIA GPU via prime-run, Vulkan 1.4.341, Forward+; EndeavourOS, KDE Plasma on Wayland, NVIDIA driver 610.57.04, 15 GB RAM, 1920x1080 at 300 Hz, windowed, on AC, performance profile)
 Build: 0.3.0 (dist 5f08379, all 10 files match the README's SHA-256 block; pause screen shows "mattini 0.3.0")

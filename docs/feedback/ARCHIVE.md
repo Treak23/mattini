@@ -3,6 +3,23 @@
 Moved here from `INBOX.md` §Open by the design realm's drain, each with its disposition and
 version. Entries keep their original text; nothing is deleted.
 
+### FB-011 · 2026-12-02 · bug · Shadows and Alpine Ring / 0.7.0 owner test results: distant shadows still shift with camera, flat trees outside village box
+Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
+Build: 0.7.0 (release-0.7.0 build launched from `build/release-0.7.0/mattini-0.7.0-linux/mattini.x86_64`; pause screen checked by owner, version not visible in the screenshots)
+Impact: degraded
+Owner's words: "test feedback:
+daytime haze a lot better
+still see shadows moving in and out far away but better than before
+seems are not visible per se, just the absence of details is visible.
+tree outside the box look a bit flat but not too bad
+startup seemed fine pause screen aswell"
+What happened: On 0.7.0, daytime haze is much improved, startup and the pause screen look fine, and no hard seam is visible at the 2 x 3 km village boundary (only the drop from 3D detail to the 10 m alpine ring's 2 m photo, where forest outside the box reads a bit flat). However, distant cast shadows on the ridges/slopes still visibly shift in and out as the camera moves, though less severely than before.
+Expected: Distant shadows stay locked to the terrain as the camera moves; trees/detail outside the village box transition naturally (future M5 scale-up).
+Repro / where exactly: Free-fly camera high above Zermatt village looking steeply down across the north/east valley wall and upper slopes, moving camera position slightly between three consecutive frames. Time of day not stated.
+Screenshots: shots/FB-011-a.png, shots/FB-011-b.png, shots/FB-011-c.png (three consecutive high-angle shots over Zermatt and the wooded slopes above it; across a -> b -> c the dark cast shadows on the upper ridges and mid-slope visibly shift/retract as the camera moves, and the abrupt boundary where 3D MultiMesh conifers stop and flat 2 m aerial-photo forest begins is visible across the middle of the frame).
+Possibly same as: FB-010 (distant shadow movement)
+Disposition (0.8.0, 2026-12-02): shipped in 0.8.0 (`docs/releases/v0.8.0.md`, built and release-gated locally in `build/release-0.8.0/` from `main` `b5908b6`, awaiting owner PC test before `git push` and GitHub Release `v0.8.0` upload): 4-split directional shadow cascades tightened to `0.015 / 0.06 / 0.25` with `shadow_normal_bias = 0.75`, `shadow_bias = 0.04`, and `directional_shadow_pancake_size = 20.0` on `Sun` and `Moon` (`f1e8d0f`), plus full M5 Stages 1 and 2 scaling up the `466`-tile Zermatt municipality (`25` valley `0.5 m` tiles + `441` outer `2.0 m` tiles, `1,972,453` trees, `2,554` buildings, `60 x 50 km` `Surroundings` with `42.10%` Sentinel-2 colour, `90 km` camera far).
+
 ### FB-010 · 2026-11-30 · bug · Shadows and terrain / shadows move with camera and high-res box turns unicolour from far away
 Machine: linux (Wayland, NVIDIA GeForce RTX 4090, Vulkan 1.4.341, Forward+)
 Build: 0.6.0 (Release v0.6.0, main 8d4fa3f; Linux archive and all 5 files verified against SHA256SUMS)
