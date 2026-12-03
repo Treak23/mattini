@@ -3,11 +3,28 @@ extends RigidBody3D
 ## Sim-cade helicopter RigidBody3D under Jolt Physics (SPEC §5).
 
 signal sas_changed(enabled: bool)
+signal searchlight_changed(enabled: bool)
+signal strobes_changed(enabled: bool)
+signal nvg_changed(enabled: bool)
+signal hoist_power_changed(enabled: bool)
+signal jettison_triggered
+signal systems_changed
 signal heli_reset
+
+const INPUT_SMOOTH_TAU_S := 0.085
+const SAS_KP_PITCH := 30000.0
+const SAS_KD_PITCH := 22000.0
+const SAS_KP_ROLL := 33000.0
+const SAS_KD_ROLL := 24500.0
+const SAS_KD_YAW := 25000.0
 
 @export var spec: HeliSpec
 @export var brand: BrandCatalog
 @export var sas_enabled: bool = true
+@export var searchlight_enabled: bool = false
+@export var strobes_enabled: bool = true
+@export var nvg_enabled: bool = false
+@export var hoist_enabled: bool = true
 @export var read_player_input: bool = true
 
 var collective: float = 0.0
@@ -27,6 +44,9 @@ var vario_mps: float = 0.0
 var current_wind: Vector3 = Vector3.ZERO
 var spawn_transform: Transform3D = Transform3D.IDENTITY
 
+var _eff_cyclic: Vector2 = Vector2.ZERO
+var _eff_yaw: float = 0.0
+var _prev_l_key: bool = false
 var _disc_tilt: Vector2 = Vector2.ZERO
 var _wind_field: WindField = WindField.new()
 var _sim_time: float = 0.0
@@ -71,12 +91,20 @@ func _ready() -> void:
 	_visuals = H125MeshBuilder.build_h125_visuals(self, brand, spec)
 	_ensure_ige_ray()
 	_ensure_rotor_wash()
+	_update_lights_visuals()
+	_update_cockpit_controls()
 
 
 func _physics_process(delta: float) -> void:
 	_sim_time += delta
 	if read_player_input:
 		_poll_inputs(delta)
+		_eff_cyclic = cyclic_input
+		_eff_yaw = yaw_input
+	else:
+		var alpha := Aerodynamics.compute_input_smoothing_alpha(delta, INPUT_SMOOTH_TAU_S)
+		_eff_cyclic = _eff_cyclic.lerp(cyclic_input, alpha)
+		_eff_yaw = lerpf(_eff_yaw, yaw_input, alpha)
 
 	var alt_m := global_position.y
 	asl_m = alt_m
@@ -97,9 +125,9 @@ func _physics_process(delta: float) -> void:
 	if absf(mass - active_mass) > 2.0:
 		mass = active_mass
 
-	# Smooth rotor disc tilt.
+	# Smooth rotor disc tilt driven by smoothed cyclic.
 	var max_tilt := 0.42
-	var target_tilt := cyclic_input * max_tilt
+	var target_tilt := _eff_cyclic * max_tilt
 	_disc_tilt = _disc_tilt.lerp(target_tilt, clampf(delta * 9.0, 0.0, 1.0))
 
 	var disc_basis := (
@@ -154,7 +182,7 @@ func _physics_process(delta: float) -> void:
 	var h_force := Aerodynamics.compute_rotor_h_force(yaw_vel, rho, spec)
 	apply_central_force(yaw_basis * h_force)
 
-	# Rotational torques (cyclic, yaw, weathervane, SAS, VRS buffet).
+	# Rotational torques (cyclic, yaw, smooth weathervane, critically damped SAS, VRS buffet).
 	var local_torque := _compute_rotational_torque(local_vel)
 	apply_torque(global_basis * local_torque)
 
@@ -170,6 +198,8 @@ func _physics_process(delta: float) -> void:
 	_pending_cable_forces.clear()
 
 	_update_rotor_visuals(delta)
+	_update_cockpit_controls()
+	_update_lights_visuals()
 	_update_rotor_wash()
 
 
@@ -177,27 +207,26 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 	var torque := Vector3.ZERO
 
 	# Manual yaw pedal torque (Q left -> +Y, E right -> -Y).
-	torque.y += -yaw_input * spec.yaw_authority
+	torque.y += -_eff_yaw * spec.yaw_authority
 
 	# Collective anti-torque reaction (compensated by SAS tail-rotor governor when SAS ON).
 	var reaction := -collective * spec.yaw_authority * 0.42
 	torque.y += reaction * (0.0 if sas_enabled else 0.72)
 
-	# Weathervane directional stability at forward airspeed.
+	# Smooth sideslip angle weathervane torque (no bang-bang saturation at low sideslip).
 	var fwd_speed := maxf(-local_vel.z, 0.0)
-	var weathervane := clampf(local_vel.x * 0.08 * fwd_speed, -1.0, 1.0)
-	torque.y += -weathervane * spec.yaw_authority * 0.55
+	torque.y += Aerodynamics.compute_weathervane_torque_y(local_vel, spec)
 
-	# Stability Augmentation System (PD Attitude-Command) vs Pro Mode (Rate + Guard).
+	# Stability Augmentation System (Critically damped PD) vs Pro Mode (Rate + Guard).
 	var local_ang := global_basis.inverse() * angular_velocity
 	var local_up := global_basis.inverse() * Vector3.UP
 	if sas_enabled:
 		var target_pitch := (
-			-deg_to_rad(30.0) * cyclic_input.y
-			if cyclic_input.y >= 0.0
-			else -deg_to_rad(26.0) * cyclic_input.y
+			-deg_to_rad(30.0) * _eff_cyclic.y
+			if _eff_cyclic.y >= 0.0
+			else -deg_to_rad(26.0) * _eff_cyclic.y
 		)
-		var target_roll := deg_to_rad(36.0) * cyclic_input.x
+		var target_roll := deg_to_rad(36.0) * _eff_cyclic.x
 		var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
 		var target_basis := (
 			yaw_basis
@@ -213,17 +242,17 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 		if err_angle > 1e-5:
 			err_axis = Vector3(err_q.x, err_q.y, err_q.z).normalized() * err_angle
 
-		torque.x += err_axis.x * 60800.0 - local_ang.x * 31920.0
-		torque.z += err_axis.z * 81312.0 - local_ang.z * 38808.0
-		torque.y += -local_ang.y * spec.sas_yaw_gain
+		torque.x += err_axis.x * SAS_KP_PITCH - local_ang.x * SAS_KD_PITCH
+		torque.z += err_axis.z * SAS_KP_ROLL - local_ang.z * SAS_KD_ROLL
+		torque.y += -local_ang.y * SAS_KD_YAW
 
 		# Cruise turn coordination when banked at forward speed.
-		if fwd_speed > 6.0 and absf(yaw_input) < 0.05:
+		if fwd_speed > 6.0 and absf(_eff_yaw) < 0.05:
 			var bank_sin := clampf(local_up.x, -0.7, 0.7)
 			torque.y += bank_sin * spec.yaw_authority * 0.35
 	else:
-		torque.x += -cyclic_input.y * spec.cyclic_authority
-		torque.z += -cyclic_input.x * spec.roll_authority
+		torque.x += -_eff_cyclic.y * spec.cyclic_authority
+		torque.z += -_eff_cyclic.x * spec.roll_authority
 		torque.x += -local_ang.x * (spec.sas_pitch_gain * 0.45)
 		torque.y += -local_ang.y * (spec.sas_yaw_gain * 0.35)
 		torque.z += -local_ang.z * (spec.sas_roll_gain * 0.45)
@@ -251,14 +280,23 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 	return torque
 
 
-func _poll_inputs(_delta: float) -> void:
-	var cyc_x := Input.get_axis("cyclic_left", "cyclic_right")
-	var cyc_y := Input.get_axis("cyclic_back", "cyclic_forward")
-	cyclic_input = Vector2(cyc_x, cyc_y)
-	if cyclic_input.length() > 1.0:
-		cyclic_input = cyclic_input.normalized()
+func _poll_inputs(delta: float) -> void:
+	var raw_cyc_x := Input.get_axis("cyclic_left", "cyclic_right")
+	var raw_cyc_y := Input.get_axis("cyclic_back", "cyclic_forward")
+	if is_zero_approx(raw_cyc_x):
+		raw_cyc_x = float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT))
+	if is_zero_approx(raw_cyc_y):
+		raw_cyc_y = float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))
 
-	yaw_input = Input.get_axis("yaw_left", "yaw_right")
+	var raw_cyc := Vector2(raw_cyc_x, raw_cyc_y)
+	if raw_cyc.length() > 1.0:
+		raw_cyc = raw_cyc.normalized()
+
+	var raw_yaw := Input.get_axis("yaw_left", "yaw_right")
+	var alpha := Aerodynamics.compute_input_smoothing_alpha(delta, INPUT_SMOOTH_TAU_S)
+	cyclic_input = cyclic_input.lerp(raw_cyc, alpha)
+	yaw_input = lerpf(yaw_input, raw_yaw, alpha)
+
 	throttle_cmd = Input.get_axis("collective_down", "collective_up")
 	_manual_collective_override = false
 
@@ -266,17 +304,76 @@ func _poll_inputs(_delta: float) -> void:
 		toggle_sas()
 	if Input.is_action_just_pressed("reset_heli"):
 		reset_to_pad()
+	if InputMap.has_action("heli_lights"):
+		if Input.is_action_just_pressed("heli_lights"):
+			toggle_searchlight()
+	else:
+		var l_down := Input.is_key_pressed(KEY_L)
+		if l_down and not _prev_l_key:
+			toggle_searchlight()
+		_prev_l_key = l_down
 
 
 func toggle_sas() -> void:
-	sas_enabled = not sas_enabled
-	sas_changed.emit(sas_enabled)
+	set_sas_enabled(not sas_enabled)
 
 
 func set_sas_enabled(enabled: bool) -> void:
 	if sas_enabled != enabled:
 		sas_enabled = enabled
 		sas_changed.emit(sas_enabled)
+		systems_changed.emit()
+
+
+func toggle_searchlight() -> void:
+	set_searchlight_enabled(not searchlight_enabled)
+
+
+func set_searchlight_enabled(enabled: bool) -> void:
+	if searchlight_enabled != enabled:
+		searchlight_enabled = enabled
+		_update_lights_visuals()
+		searchlight_changed.emit(searchlight_enabled)
+		systems_changed.emit()
+
+
+func toggle_strobes() -> void:
+	set_strobes_enabled(not strobes_enabled)
+
+
+func set_strobes_enabled(enabled: bool) -> void:
+	if strobes_enabled != enabled:
+		strobes_enabled = enabled
+		_update_lights_visuals()
+		strobes_changed.emit(strobes_enabled)
+		systems_changed.emit()
+
+
+func toggle_nvg() -> void:
+	set_nvg_enabled(not nvg_enabled)
+
+
+func set_nvg_enabled(enabled: bool) -> void:
+	if nvg_enabled != enabled:
+		nvg_enabled = enabled
+		nvg_changed.emit(nvg_enabled)
+		systems_changed.emit()
+
+
+func toggle_hoist_power() -> void:
+	set_hoist_enabled(not hoist_enabled)
+
+
+func set_hoist_enabled(enabled: bool) -> void:
+	if hoist_enabled != enabled:
+		hoist_enabled = enabled
+		hoist_power_changed.emit(hoist_enabled)
+		systems_changed.emit()
+
+
+func trigger_jettison() -> void:
+	jettison_triggered.emit()
+	systems_changed.emit()
 
 
 func set_throttle_command(cmd: float) -> void:
@@ -309,6 +406,8 @@ func reset_to_pad() -> void:
 	_manual_collective_override = false
 	cyclic_input = Vector2.ZERO
 	yaw_input = 0.0
+	_eff_cyclic = Vector2.ZERO
+	_eff_yaw = 0.0
 	_disc_tilt = Vector2.ZERO
 	vrs_intensity = 0.0
 	fuel_kg = spec.fuel_capacity_kg * 0.65
@@ -316,6 +415,7 @@ func reset_to_pad() -> void:
 	_last_cable_tension = 0.0
 	_pending_cable_down_n = 0.0
 	_last_cable_vertical_load_n = 0.0
+	_update_cockpit_controls()
 	heli_reset.emit()
 
 
@@ -347,6 +447,11 @@ func set_cable_readout(length_m: float, tension_n: float) -> void:
 
 
 func get_telemetry() -> Dictionary:
+	var heading_rad := atan2(-global_basis.z.x, -global_basis.z.z)
+	var heading_deg := fposmod(rad_to_deg(heading_rad), 360.0)
+	var pitch_rad := asin(clampf(-global_basis.z.y, -1.0, 1.0))
+	var roll_rad := atan2(-global_basis.x.y, global_basis.y.y)
+	var local_vel := global_basis.inverse() * (linear_velocity - current_wind)
 	return {
 		"airspeed_kmh": airspeed_kmh,
 		"asl_m": asl_m,
@@ -356,12 +461,23 @@ func get_telemetry() -> Dictionary:
 		"fuel_kg": fuel_kg,
 		"fuel_pct": (fuel_kg / maxf(spec.fuel_capacity_kg, 1.0)) * 100.0,
 		"sas_enabled": sas_enabled,
+		"searchlight_enabled": searchlight_enabled,
+		"strobes_enabled": strobes_enabled,
+		"nvg_enabled": nvg_enabled,
+		"hoist_enabled": hoist_enabled,
 		"vrs_active": vrs_intensity > 0.05,
 		"vrs_intensity": vrs_intensity,
 		"collective": collective,
 		"rotor_rpm_pct": rotor_rpm_pct,
 		"cable_length_m": cable_length_m,
 		"cable_tension_n": cable_tension_n,
+		"heading_deg": heading_deg,
+		"pitch_rad": pitch_rad,
+		"roll_rad": roll_rad,
+		"sideslip_mps": local_vel.x,
+		"position": global_position,
+		"cyclic_input": _eff_cyclic,
+		"yaw_input": _eff_yaw,
 	}
 
 
@@ -381,6 +497,9 @@ func _update_rotor_visuals(delta: float) -> void:
 	var main_sock := get_node_or_null("MainRotorSocket") as Node3D
 	if main_sock != null:
 		main_sock.rotate_y(omega * delta)
+	var swash := get_node_or_null("SwashplateUpper") as Node3D
+	if swash != null:
+		swash.rotation = Vector3(-_disc_tilt.y * 0.45, 0.0, -_disc_tilt.x * 0.45)
 	var tail_sock := get_node_or_null("TailRotorSocket") as Node3D
 	if tail_sock != null:
 		# Non-aliasing 22.7 rad/s (~21.7 deg/frame at 60 FPS) prevents 180 deg wagon-wheel stall.
@@ -397,6 +516,77 @@ func _update_rotor_visuals(delta: float) -> void:
 				var dmat := tail_disc.mesh.surface_get_material(0) as StandardMaterial3D
 				if dmat != null:
 					dmat.albedo_color.a = clampf((rpm - 0.2) / 0.8, 0.0, 1.0)
+
+
+func _update_cockpit_controls() -> void:
+	var cyclic_pivot := _visuals.get("cyclic_pivot") as Node3D
+	if cyclic_pivot == null:
+		cyclic_pivot = get_node_or_null("CyclicStickPivot") as Node3D
+	if cyclic_pivot != null:
+		cyclic_pivot.rotation = Vector3(
+			-_eff_cyclic.y * deg_to_rad(18.0),
+			0.0,
+			-_eff_cyclic.x * deg_to_rad(18.0)
+		)
+
+	var col_pivot := _visuals.get("collective_pivot") as Node3D
+	if col_pivot == null:
+		col_pivot = get_node_or_null("CollectiveLeverPivot") as Node3D
+	if col_pivot != null:
+		col_pivot.rotation.x = deg_to_rad(lerpf(-8.0, 22.0, collective))
+
+	var pedal_l := _visuals.get("pedal_left_pivot") as Node3D
+	if pedal_l == null:
+		pedal_l = get_node_or_null("PedalLeftPivot") as Node3D
+	var pedal_r := _visuals.get("pedal_right_pivot") as Node3D
+	if pedal_r == null:
+		pedal_r = get_node_or_null("PedalRightPivot") as Node3D
+	if pedal_l != null:
+		pedal_l.position.z = -1.58 + _eff_yaw * 0.06
+	if pedal_r != null:
+		pedal_r.position.z = -1.58 - _eff_yaw * 0.06
+
+	var brake_pivot := _visuals.get("rotor_brake_pivot") as Node3D
+	if brake_pivot == null:
+		brake_pivot = get_node_or_null("RotorBrakePivot") as Node3D
+	if brake_pivot != null:
+		brake_pivot.rotation.x = deg_to_rad(32.0 if rotor_rpm_pct < 0.2 else 0.0)
+
+
+func _update_lights_visuals() -> void:
+	var spot := _visuals.get("searchlight_spot") as SpotLight3D
+	if spot == null:
+		spot = get_node_or_null("SearchlightSpot") as SpotLight3D
+	if spot != null:
+		spot.visible = searchlight_enabled
+
+	var search_bulb := _visuals.get("searchlight_bulb") as MeshInstance3D
+	if search_bulb != null and search_bulb.material_override is StandardMaterial3D:
+		var smat := search_bulb.material_override as StandardMaterial3D
+		smat.emission_enabled = searchlight_enabled
+		smat.emission_energy_multiplier = 4.5 if searchlight_enabled else 0.0
+
+	var nav_port := _visuals.get("nav_port") as OmniLight3D
+	var nav_stbd := _visuals.get("nav_starboard") as OmniLight3D
+	if nav_port != null:
+		nav_port.visible = strobes_enabled
+	if nav_stbd != null:
+		nav_stbd.visible = strobes_enabled
+
+	var strobe_phase := fmod(_sim_time, 1.2)
+	var pulse_on := strobes_enabled and (
+		strobe_phase < 0.10 or (strobe_phase > 0.22 and strobe_phase < 0.32)
+	)
+	for key in ["strobe_top", "strobe_belly"]:
+		var st_light := _visuals.get(key) as OmniLight3D
+		if st_light != null:
+			st_light.visible = strobes_enabled
+			st_light.light_energy = 6.0 if pulse_on else 0.0
+	for key in ["strobe_top_bulb", "strobe_belly_bulb"]:
+		var bulb := _visuals.get(key) as MeshInstance3D
+		if bulb != null and bulb.material_override is StandardMaterial3D:
+			var bmat := bulb.material_override as StandardMaterial3D
+			bmat.emission_energy_multiplier = 6.0 if pulse_on else (0.35 if strobes_enabled else 0.0)
 
 
 func _update_rotor_wash() -> void:

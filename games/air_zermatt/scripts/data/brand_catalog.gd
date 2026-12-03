@@ -11,6 +11,7 @@ const DEFAULT_PATH := "res://data/brand_catalog.tres"
 @export var company_name: String = ""
 @export var home_base_name: String = ""
 @export var default_registration: String = ""
+@export var registration_secondary: String = "HB-ZVS"
 @export var primary_red: Color = Color(0.839, 0.122, 0.149, 1.0)
 @export var secondary_white: Color = Color(0.957, 0.965, 0.973, 1.0)
 @export var slate_dark: Color = Color(0.118, 0.141, 0.169, 1.0)
@@ -18,6 +19,13 @@ const DEFAULT_PATH := "res://data/brand_catalog.tres"
 @export var attribution_text: String = "© swisstopo"
 @export var aircraft_names: Dictionary = {}
 @export var aircraft_registrations: Dictionary = {}
+@export var livery_markings: Dictionary = {
+	"company_upper": "AIR ZERMATT",
+	"aircraft_model": "AIRBUS H125",
+	"engine_brand": "SAFRAN",
+	"hoist_brand": "GOODRICH",
+	"h125_alt_reg": "HB-ZVS",
+}
 
 
 static func load_default() -> BrandCatalog:
@@ -34,3 +42,13 @@ func get_aircraft_name(aircraft_id: String) -> String:
 
 func get_registration(aircraft_id: String) -> String:
 	return String(aircraft_registrations.get(aircraft_id, default_registration))
+
+
+func get_h125_registration() -> String:
+	if not registration_secondary.is_empty():
+		return registration_secondary
+	return get_registration("h125")
+
+
+func get_marking(key: String, fallback: String = "") -> String:
+	return String(livery_markings.get(key, fallback))

@@ -7,6 +7,7 @@ script = ExtResource("1_brand")
 company_name = "Air Zermatt"
 home_base_name = "Zermatt Heliport"
 default_registration = "HB-ZAZ"
+registration_secondary = "HB-ZVS"
 primary_red = Color(0.839216, 0.121569, 0.14902, 1)
 secondary_white = Color(0.956863, 0.964706, 0.972549, 1)
 slate_dark = Color(0.117647, 0.141176, 0.168627, 1)
@@ -23,4 +24,11 @@ aircraft_registrations = {
 "h125": "HB-ZAZ",
 "h130": "HB-ZSU",
 "lama": "HB-XSA"
+}
+livery_markings = {
+"company_upper": "AIR ZERMATT",
+"aircraft_model": "AIRBUS H125",
+"engine_brand": "SAFRAN",
+"hoist_brand": "GOODRICH",
+"h125_alt_reg": "HB-ZVS"
 }

@@ -178,3 +178,23 @@ static func compute_rotor_h_force(
 	var f_mag := rho_ratio * rotor_scale * (24.0 * horiz_speed + 9.2 * excess * excess)
 	var dir := horiz / horiz_speed
 	return Vector3(-dir.x * f_mag, 0.0, -dir.y * f_mag)
+
+
+static func compute_input_smoothing_alpha(delta: float, tau_s: float = 0.085) -> float:
+	if tau_s <= 0.0:
+		return 1.0
+	return clampf(1.0 - exp(-maxf(delta, 0.0) / tau_s), 0.0, 1.0)
+
+
+static func compute_sideslip_beta(local_vel: Vector3) -> float:
+	var fwd_speed := maxf(-local_vel.z, 0.0)
+	return atan2(local_vel.x, maxf(fwd_speed, 8.0))
+
+
+static func compute_weathervane_torque_y(local_vel: Vector3, spec: HeliSpec) -> float:
+	var fwd_speed := maxf(-local_vel.z, 0.0)
+	if fwd_speed < 1.0:
+		return 0.0
+	var beta := compute_sideslip_beta(local_vel)
+	var speed_factor := clampf(fwd_speed / 28.0, 0.0, 1.25)
+	return -sin(beta) * spec.yaw_authority * 0.85 * speed_factor
