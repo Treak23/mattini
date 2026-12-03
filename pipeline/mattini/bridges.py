@@ -57,15 +57,20 @@ LOCK_COMMAND = "python -m mattini lock tlm"
 
 STRASSE = "TLM_STRASSE"
 EISENBAHN = "TLM_EISENBAHN"
-# Brücke (200), Brücke mit Galerie (300), Gedeckte Brücke (400) in swissTLM3D Objektkatalog 2.4.
+# Road: 200 Bruecke, 300 Bruecke mit Galerie, 400 Gedeckte Bruecke.
+# Rail: 200 Bruecke, 300 Bruecke mit Galerie, 500 Gedeckte Bruecke (400 is Galerie, excluded).
 BRIDGE_KUNSTBAUTE = frozenset({200, 300, 400})
+BRIDGE_KUNSTBAUTE_BY_LAYER = {
+    STRASSE: BRIDGE_KUNSTBAUTE,
+    EISENBAHN: frozenset({200, 300, 500}),
+}
 
 # Road widths come directly from swisstopo TLM_STRASSE OBJEKTART classes (surfaces.WIDTH_MM).
 ROAD_WIDTH_MM = surfaces.WIDTH_MM
-# ASSUMED railway deck widths (mm) by TLM_EISENBAHN OBJEKTART (5 Normalspur, 6 Schmalspur,
-# 7 Kleinbahn, 8 Zahnradbahn) and track count (ANZAHL_SPUREN == 2 vs single/unknown).
-RAIL_SINGLE_WIDTH_MM = {5: 4500, 6: 3500, 7: 3500, 8: 3500}
-RAIL_DOUBLE_WIDTH_MM = {5: 8000, 6: 6500, 7: 6500, 8: 6500}
+# ASSUMED railway deck widths (mm) by TLM_EISENBAHN OBJEKTART (0 Normalspur, 2 Schmalspur,
+# 4 Schmalspur mit Normalspur, 5 Kleinbahn) and track count (ANZAHL_SPUREN == 2 vs single/unknown).
+RAIL_SINGLE_WIDTH_MM = {0: 4500, 2: 3500, 4: 4500, 5: 3500}
+RAIL_DOUBLE_WIDTH_MM = {0: 8000, 2: 6500, 4: 8000, 5: 6500}
 DEFAULT_RAIL_SINGLE_MM = 3500
 DEFAULT_RAIL_DOUBLE_MM = 6500
 
@@ -188,7 +193,8 @@ def snap_point(point: Sequence[float], where: str = "bridge") -> Point3D:
 def _bridge_width_and_thickness(layer: str, attributes: dict) -> tuple[float, float] | None:
     """Return `(width_m, thickness_m)` for a bridge feature, or None if excluded."""
     kunstbaute = attributes.get("KUNSTBAUTE")
-    if type(kunstbaute) is not int or kunstbaute not in BRIDGE_KUNSTBAUTE:
+    allowed = BRIDGE_KUNSTBAUTE_BY_LAYER.get(layer, frozenset())
+    if type(kunstbaute) is not int or kunstbaute not in allowed:
         return None
     objektart = attributes.get("OBJEKTART")
     if layer == STRASSE:
@@ -376,7 +382,14 @@ def read_tlm_bridges(zip_path: Path, box: Box) -> list[dict]:
     import fiona
 
     with zipfile.ZipFile(zip_path) as zf:
-        gdb_names = sorted({n.split("/", 1)[0] for n in zf.namelist() if ".gdb/" in n})
+        gdb_names = sorted(
+            {
+                parts[0]
+                for n in zf.namelist()
+                for parts in (n.replace("\\", "/").split("/"),)
+                if len(parts) > 1 and parts[0].lower().endswith(".gdb")
+            }
+        )
         if len(gdb_names) != 1:
             raise BridgesError(
                 f"{zip_path}: expected one .gdb folder inside swisstlm3d zip, found {gdb_names!r}"
@@ -395,11 +408,12 @@ def read_tlm_bridges(zip_path: Path, box: Box) -> list[dict]:
     for layer in (STRASSE, EISENBAHN):
         if layer not in available:
             raise BridgesError(f"{zip_path}: missing required layer {layer}")
+        allowed_kb = BRIDGE_KUNSTBAUTE_BY_LAYER.get(layer, frozenset())
         with fiona.open(vsi, layer=layer) as src:
             for feat in src.filter(bbox=bbox):
                 props = feat.properties
                 kb = props.get("KUNSTBAUTE")
-                if type(kb) is not int or kb not in BRIDGE_KUNSTBAUTE:
+                if type(kb) is not int or kb not in allowed_kb:
                     continue
                 uuid = props.get("UUID")
                 if not isinstance(uuid, str) or not uuid:

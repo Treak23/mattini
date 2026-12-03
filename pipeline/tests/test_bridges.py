@@ -196,3 +196,147 @@ def test_source_bridges_parse_tile_validation() -> None:
     assert source_bridges.parse_tile("2624-1096") == (2624, 1096)
     with pytest.raises(source_bridges.SourceBridgesError):
         source_bridges.parse_tile("not-a-tile")
+
+
+def test_per_layer_kunstbaute_excludes_rail_gallery_and_includes_covered_bridges(
+    tmp_path: Path,
+) -> None:
+    world, _ = _make_world(tmp_path)
+    box = world.areas["fixture"]
+    feats = [
+        {
+            # Rail gallery (400 in TLM_BAHN_KUNSTBAUTE_CD) -> excluded
+            "layer": bridges.EISENBAHN,
+            "uuid": "{RAIL-GAL}",
+            "attributes": {"KUNSTBAUTE": 400, "OBJEKTART": 2, "ANZAHL_SPUREN": 1},
+            "parts": [[(2624100.0, 1096100.0, 1610.0), (2624120.0, 1096100.0, 1610.0)]],
+        },
+        {
+            # Rail covered bridge (500 in TLM_BAHN_KUNSTBAUTE_CD) -> included
+            "layer": bridges.EISENBAHN,
+            "uuid": "{RAIL-COV}",
+            "attributes": {"KUNSTBAUTE": 500, "OBJEKTART": 0, "ANZAHL_SPUREN": 2},
+            "parts": [[(2624200.0, 1096200.0, 1610.0), (2624220.0, 1096200.0, 1610.0)]],
+        },
+        {
+            # Road covered bridge (400 in TLM_STRASSE_KUNSTBAUTE_CD) -> included
+            "layer": bridges.STRASSE,
+            "uuid": "{ROAD-COV}",
+            "attributes": {"KUNSTBAUTE": 400, "OBJEKTART": 16},
+            "parts": [[(2624300.0, 1096300.0, 1610.0), (2624320.0, 1096300.0, 1610.0)]],
+        },
+    ]
+    chunks = bridges.build_bridge_chunks(feats, box, world)
+    assert len(chunks) == 1
+    assert chunks[0]["bridges"] == 2
+    assert (
+        bridges._bridge_width_and_thickness(bridges.EISENBAHN, {"KUNSTBAUTE": 400, "OBJEKTART": 2})
+        is None
+    )
+    assert bridges._bridge_width_and_thickness(
+        bridges.EISENBAHN, {"KUNSTBAUTE": 500, "OBJEKTART": 0, "ANZAHL_SPUREN": 2}
+    ) == (8.0, bridges.RAIL_DECK_THICKNESS_M)
+    assert bridges._bridge_width_and_thickness(
+        bridges.STRASSE, {"KUNSTBAUTE": 400, "OBJEKTART": 16}
+    ) == (1.0, bridges.ROAD_DECK_THICKNESS_M)
+
+
+def test_read_tlm_bridges_handles_backslash_zip_members(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types
+    import zipfile
+
+    import fiona
+
+    zip_path = tmp_path / "tlm_backslash.gdb.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("sample.gdb\\a00000001.gdbtable", b"placeholder")
+
+    seen_uris: list[str] = []
+
+    fake_geom = types.SimpleNamespace(
+        type="MultiLineString",
+        coordinates=[[(2624100.0, 1096100.0, 1610.0), (2624120.0, 1096100.0, 1610.0)]],
+    )
+
+    class _FakeSrc:
+        def __init__(self, feats):
+            self._feats = feats
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def filter(self, bbox=None):
+            return iter(self._feats)
+
+    def fake_listlayers(uri: str):
+        seen_uris.append(uri)
+        return [bridges.STRASSE, bridges.EISENBAHN]
+
+    def fake_open(uri: str, layer: str):
+        if layer == bridges.STRASSE:
+            feats = [
+                types.SimpleNamespace(
+                    properties={"UUID": "{R1}", "KUNSTBAUTE": 200, "OBJEKTART": 10},
+                    geometry=fake_geom,
+                )
+            ]
+        else:
+            feats = [
+                types.SimpleNamespace(
+                    properties={
+                        "UUID": "{E_GAL}",
+                        "KUNSTBAUTE": 400,
+                        "OBJEKTART": 2,
+                        "ANZAHL_SPUREN": 1,
+                    },
+                    geometry=fake_geom,
+                ),
+                types.SimpleNamespace(
+                    properties={
+                        "UUID": "{E_BR}",
+                        "KUNSTBAUTE": 200,
+                        "OBJEKTART": 2,
+                        "ANZAHL_SPUREN": 1,
+                    },
+                    geometry=fake_geom,
+                ),
+            ]
+        return _FakeSrc(feats)
+
+    monkeypatch.setattr(fiona, "listlayers", fake_listlayers)
+    monkeypatch.setattr(fiona, "open", fake_open)
+
+    box = (2624000.0, 2625000.0, 1096000.0, 1097000.0)
+    got = bridges.read_tlm_bridges(zip_path, box)
+    assert seen_uris == [f"/vsizip/{zip_path.resolve().as_posix()}/sample.gdb"]
+    assert [(f["layer"], f["uuid"]) for f in got] == [
+        (bridges.EISENBAHN, "{E_BR}"),
+        (bridges.STRASSE, "{R1}"),
+    ]
+
+
+def test_default_source_tiles_includes_absent_tiles(tmp_path: Path) -> None:
+    from mattini.__main__ import _default_source_tiles
+
+    world, _ = _make_world(tmp_path)
+    pinned = {
+        "datasets": {
+            "swissalti3d": {
+                "tiles": {"2624-1096": {}, "2625-1096": {}},
+                "absent": ["2624-1095", "2625-1095"],
+            }
+        }
+    }
+    assert _default_source_tiles(world, pinned, None, None) == [
+        "2624-1095",
+        "2624-1096",
+        "2625-1095",
+        "2625-1096",
+    ]
+    assert _default_source_tiles(world, pinned, ["2624-1096"], None) == ["2624-1096"]
+    assert _default_source_tiles(world, pinned, None, "fixture") == ["2624-1096"]

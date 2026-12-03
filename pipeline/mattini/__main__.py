@@ -90,7 +90,7 @@ from mattini import (
 )
 from mattini.datasets import DatasetsConfigError, load_datasets
 from mattini.manifest import DEFAULT_OUT, write_manifest
-from mattini.world import WorldConfigError, load_world
+from mattini.world import World, WorldConfigError, load_world
 
 # the datasets `lock` and `download` serve: (their name in the configs and the lock, what
 # they are made of)
@@ -664,6 +664,20 @@ def _default_source_lock_path() -> Path:
     return candidate if candidate.exists() else lock.LOCK_PATH
 
 
+def _default_source_tiles(
+    world: World,
+    pinned: dict,
+    tiles: list[str] | None,
+    area: str | None,
+) -> list[str]:
+    if tiles is not None:
+        return tiles
+    if area is not None:
+        return download.area_tiles(world, area)
+    alti_entry = pinned["datasets"][download.DATASET]
+    return sorted({*alti_entry["tiles"].keys(), *alti_entry.get("absent", ())})
+
+
 def _build_source(
     step: str,
     raw_root: Path,
@@ -694,11 +708,7 @@ def _build_source(
             progress=progress,
         )
     elif step == "buildings":
-        selected = (
-            tiles
-            if tiles is not None
-            else sorted(pinned["datasets"][download.DATASET]["tiles"].keys())
-        )
+        selected = _default_source_tiles(world, pinned, tiles, area)
         source_buildings.build_source_buildings(
             world,
             datasets,
@@ -710,11 +720,7 @@ def _build_source(
             progress=progress,
         )
     elif step == "bridges":
-        selected = (
-            tiles
-            if tiles is not None
-            else sorted(pinned["datasets"][download.DATASET]["tiles"].keys())
-        )
+        selected = _default_source_tiles(world, pinned, tiles, area)
         source_bridges.build_source_bridges(
             world,
             datasets,
