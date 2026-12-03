@@ -62,13 +62,13 @@ func test_camera_rig_cycles_three_modes_and_winch_focus() -> void:
 	await get_tree().process_frame
 
 	assert_eq(rig.current_mode, CameraRig.Mode.DIORAMA)
-	assert_almost_eq(rig.camera.fov, 38.0, 0.1)
+	assert_almost_eq(rig.camera.fov, 72.0, 0.1)
 
 	assert_eq(rig.cycle_mode(), CameraRig.Mode.TAIL_CHASE)
-	assert_almost_eq(rig.camera.fov, 56.0, 0.1)
+	assert_almost_eq(rig.camera.fov, 78.0, 0.1)
 
 	assert_eq(rig.cycle_mode(), CameraRig.Mode.COCKPIT)
-	assert_almost_eq(rig.camera.fov, 72.0, 0.1)
+	assert_almost_eq(rig.camera.fov, 74.0, 0.1)
 
 	assert_eq(rig.cycle_mode(), CameraRig.Mode.DIORAMA)
 	var pos_no_winch := rig.camera.global_position

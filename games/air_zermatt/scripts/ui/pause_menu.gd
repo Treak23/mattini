@@ -1,6 +1,7 @@
 class_name PauseMenu
 extends CanvasLayer
-## Always-active pause overlay (Esc / Joypad Start) with gamepad focus and joypad diagnostics.
+## Always-active pause overlay (Esc / Joypad Start) with Day/Night, Camera/HUD,
+## Graphics Quality, and live Steam Controller diagnostic strip (v0.3.0).
 
 signal resume_requested
 signal reset_requested
@@ -9,24 +10,67 @@ signal sas_toggle_requested
 signal audio_muted_changed(muted: bool)
 signal quit_requested
 
+signal time_passing_changed(enabled: bool)
+signal time_scale_changed(scale_value: float)
+signal time_of_day_selected(hours: float)
+signal external_fov_changed(fov_deg: float)
+signal follow_cam_altimeter_changed(enabled: bool)
+signal graphics_quality_changed(quality_name: String)
+
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
+const TIME_PRESETS := [
+	{"name": "TimePresetDawnButton", "label": "Dawn 06:15", "hours": 6.25},
+	{"name": "TimePresetMorningButton", "label": "Morning 09:30", "hours": 9.5},
+	{"name": "TimePresetNoonButton", "label": "Noon 13:00", "hours": 13.0},
+	{"name": "TimePresetAlpenglowButton", "label": "Alpenglow 19:45", "hours": 19.75},
+	{"name": "TimePresetNightButton", "label": "Night 23:00", "hours": 23.0},
+]
+const TIME_SCALES := [
+	{"name": "Speed1xButton", "label": "1x", "scale": 1.0},
+	{"name": "Speed60xButton", "label": "60x", "scale": 60.0},
+	{"name": "Speed240xButton", "label": "240x", "scale": 240.0},
+]
+const GRAPHICS_QUALITIES := [
+	{"name": "QualityUltraButton", "label": "Ultra RTX"},
+	{"name": "QualityHighButton", "label": "High"},
+	{"name": "QualityPerfButton", "label": "Performance"},
+]
 
 var is_paused: bool = false
 var is_muted: bool = false
 var sas_enabled: bool = true
 var world_name: String = "stylized_zermatt"
 
+var time_passing_enabled: bool = true
+var time_scale_value: float = 60.0
+var external_fov_deg: float = 72.0
+var follow_cam_altimeter_enabled: bool = true
+var graphics_quality: String = "Ultra RTX"
+
+var day_night_controller: Node = null
+var world_loader: Node = null
+
 var _backdrop: ColorRect
 var _panel: PanelContainer
 var _title_label: Label
 var _joypad_label: Label
+var _controller_live_label: Label
 var _bindings_label: Label
+
 var _resume_button: Button
 var _reset_button: Button
 var _switch_world_button: Button
 var _sas_toggle_button: Button
 var _mute_audio_button: Button
 var _quit_button: Button
+
+var _time_passing_button: Button
+var _speed_buttons: Dictionary = {}
+var _preset_buttons: Array[Button] = []
+var _fov_value_label: Label
+var _fov_slider: HSlider
+var _follow_altimeter_button: Button
+var _quality_buttons: Dictionary = {}
 
 
 func _init() -> void:
@@ -46,6 +90,11 @@ func _ready() -> void:
 	_refresh_button_labels()
 	if _can_manage_cursor():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _process(_delta: float) -> void:
+	if is_paused:
+		refresh_joypad_status()
 
 
 func _exit_tree() -> void:
@@ -88,6 +137,11 @@ func set_paused(paused: bool) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func set_world_nodes(dn_controller: Node, loader: Node) -> void:
+	day_night_controller = dn_controller
+	world_loader = loader
+
+
 func set_sas_enabled(enabled: bool) -> void:
 	sas_enabled = enabled
 	_refresh_button_labels()
@@ -104,20 +158,51 @@ func set_audio_muted(muted: bool) -> void:
 	_refresh_button_labels()
 
 
+func set_time_passing(enabled: bool) -> void:
+	time_passing_enabled = enabled
+	_refresh_button_labels()
+
+
+func set_time_scale(scale_value: float) -> void:
+	time_scale_value = scale_value
+	_refresh_button_labels()
+
+
+func set_external_fov(fov_deg: float) -> void:
+	external_fov_deg = clampf(fov_deg, 55.0, 95.0)
+	if _fov_slider != null:
+		_fov_slider.set_value_no_signal(external_fov_deg)
+	_refresh_button_labels()
+
+
+func set_follow_cam_altimeter_enabled(enabled: bool) -> void:
+	follow_cam_altimeter_enabled = enabled
+	_refresh_button_labels()
+
+
+func set_graphics_quality(quality_name: String) -> void:
+	graphics_quality = quality_name
+	_refresh_button_labels()
+
+
 func refresh_joypad_status() -> void:
 	if _joypad_label == null:
 		return
-	var ids := Input.get_connected_joypads()
-	if ids.is_empty():
+	var diag := SteamControllerMapper.get_active_diagnostic_summary()
+	var count := int(diag.get("connected_count", 0))
+	if count <= 0:
 		_joypad_label.text = "Controllers: None detected (Keyboard + Mouse active)"
-		return
-	var names := PackedStringArray()
-	for id in ids:
-		var jname := Input.get_joy_name(id)
-		if jname.is_empty():
-			jname = "Gamepad"
-		names.append("[%d] %s" % [id, jname])
-	_joypad_label.text = "Controllers (%d): %s" % [ids.size(), ", ".join(names)]
+	else:
+		var dev_name := str(diag.get("device_name", "Gamepad"))
+		var guid := str(diag.get("guid", ""))
+		var mapped_txt := "Mapped" if bool(diag.get("mapped", false)) else "Unmapped"
+		var steam_tag := " [Steam Controller]" if bool(diag.get("is_steam_controller", false)) else ""
+		_joypad_label.text = (
+			"Controller (%d): [%d] %s%s | %s | GUID: %s"
+			% [count, int(diag.get("device_id", 0)), dev_name, steam_tag, mapped_txt, guid]
+		)
+	if _controller_live_label != null:
+		_controller_live_label.text = str(diag.get("summary_text", ""))
 
 
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
@@ -158,6 +243,50 @@ func _on_quit_pressed() -> void:
 		get_tree().quit()
 
 
+func _on_time_passing_pressed() -> void:
+	time_passing_enabled = not time_passing_enabled
+	_refresh_button_labels()
+	if day_night_controller != null and day_night_controller.has_method("set_time_passing"):
+		day_night_controller.call("set_time_passing", time_passing_enabled)
+	time_passing_changed.emit(time_passing_enabled)
+
+
+func _on_time_scale_pressed(scale_value: float) -> void:
+	time_scale_value = scale_value
+	_refresh_button_labels()
+	if day_night_controller != null and day_night_controller.has_method("set_time_scale"):
+		day_night_controller.call("set_time_scale", scale_value)
+	time_scale_changed.emit(scale_value)
+
+
+func _on_time_preset_pressed(hours: float) -> void:
+	if day_night_controller != null and day_night_controller.has_method("set_time_of_day_hours"):
+		day_night_controller.call("set_time_of_day_hours", hours)
+	time_of_day_selected.emit(hours)
+
+
+func _on_fov_slider_changed(new_value: float) -> void:
+	external_fov_deg = clampf(new_value, 55.0, 95.0)
+	_refresh_button_labels()
+	external_fov_changed.emit(external_fov_deg)
+
+
+func _on_follow_altimeter_pressed() -> void:
+	follow_cam_altimeter_enabled = not follow_cam_altimeter_enabled
+	_refresh_button_labels()
+	follow_cam_altimeter_changed.emit(follow_cam_altimeter_enabled)
+
+
+func _on_graphics_quality_pressed(quality_name: String) -> void:
+	graphics_quality = quality_name
+	_refresh_button_labels()
+	if world_loader != null and world_loader.has_method("set_graphics_quality"):
+		world_loader.call("set_graphics_quality", quality_name)
+	if day_night_controller != null and day_night_controller.has_method("set_graphics_quality"):
+		day_night_controller.call("set_graphics_quality", quality_name)
+	graphics_quality_changed.emit(quality_name)
+
+
 func _apply_master_mute(muted: bool) -> void:
 	if AudioServer.get_bus_count() > 0:
 		AudioServer.set_bus_mute(0, muted)
@@ -175,6 +304,27 @@ func _refresh_button_labels() -> void:
 			_switch_world_button.text = "Switch World (to Proving Ground)"
 		else:
 			_switch_world_button.text = "Switch World (to Stylized Zermatt)"
+	if _time_passing_button != null:
+		_time_passing_button.text = (
+			"Time Passing: ON" if time_passing_enabled else "Time Passing: OFF"
+		)
+	for scale_val in _speed_buttons.keys():
+		var btn: Button = _speed_buttons[scale_val]
+		var active := is_equal_approx(float(scale_val), time_scale_value)
+		var base_lbl := "%dx" % roundi(float(scale_val))
+		btn.text = "[%s]" % base_lbl if active else base_lbl
+	if _fov_value_label != null:
+		_fov_value_label.text = "External FOV: %d°" % roundi(external_fov_deg)
+	if _follow_altimeter_button != null:
+		_follow_altimeter_button.text = (
+			"Follow-Cam Altimeter: ON"
+			if follow_cam_altimeter_enabled
+			else "Follow-Cam Altimeter: OFF"
+		)
+	for qname in _quality_buttons.keys():
+		var qbtn: Button = _quality_buttons[qname]
+		var active := str(qname) == graphics_quality
+		qbtn.text = "[%s]" % str(qname) if active else str(qname)
 
 
 func _can_manage_cursor() -> bool:
@@ -204,23 +354,49 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.name = "PausePanel"
-	_panel.custom_minimum_size = Vector2(560, 0)
+	_panel.custom_minimum_size = Vector2(980, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.08, 0.10, 0.14, 0.96)
 	style.border_color = Color(0.8392, 0.1216, 0.1529)
 	style.set_border_width_all(3)
 	style.set_corner_radius_all(10)
-	style.set_content_margin_all(22)
+	style.set_content_margin_all(20)
 	_panel.add_theme_stylebox_override("panel", style)
 	center.add_child(_panel)
 
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	_panel.add_child(vbox)
+	var root_vbox := VBoxContainer.new()
+	root_vbox.add_theme_constant_override("separation", 10)
+	_panel.add_child(root_vbox)
 
+	_build_header(root_vbox)
+	_build_controller_strip(root_vbox)
+
+	var columns := HBoxContainer.new()
+	columns.name = "PauseColumns"
+	columns.add_theme_constant_override("separation", 20)
+	root_vbox.add_child(columns)
+
+	var left_col := VBoxContainer.new()
+	left_col.name = "FlightActionsColumn"
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.add_theme_constant_override("separation", 8)
+	columns.add_child(left_col)
+
+	var right_col := VBoxContainer.new()
+	right_col.name = "SettingsColumn"
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.add_theme_constant_override("separation", 8)
+	columns.add_child(right_col)
+
+	_build_flight_actions(left_col)
+	_build_settings_sections(right_col)
+	_build_bindings_footer(root_vbox)
+
+
+func _build_header(parent: VBoxContainer) -> void:
 	var header_row := HBoxContainer.new()
 	header_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(header_row)
+	parent.add_child(header_row)
 
 	if ResourceLoader.exists(BRAND_EMBLEM_PATH):
 		var emblem_tex := ResourceLoader.load(BRAND_EMBLEM_PATH) as Texture2D
@@ -228,68 +404,183 @@ func _build_ui() -> void:
 			var emblem := TextureRect.new()
 			emblem.name = "BrandEmblemTexture"
 			emblem.texture = emblem_tex
-			emblem.custom_minimum_size = Vector2(36, 36)
+			emblem.custom_minimum_size = Vector2(34, 34)
 			emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			header_row.add_child(emblem)
 
 	_title_label = Label.new()
 	_title_label.name = "PauseTitleLabel"
-	_title_label.text = "AIR ZERMATT  —  FLIGHT PAUSED"
+	_title_label.text = "AIR ZERMATT v0.3.0  —  FLIGHT PAUSED"
 	_title_label.add_theme_font_size_override("font_size", 20)
 	_title_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98))
 	header_row.add_child(_title_label)
+
+
+func _build_controller_strip(parent: VBoxContainer) -> void:
+	var diag_panel := PanelContainer.new()
+	diag_panel.name = "ControllerDiagPanel"
+	var diag_style := StyleBoxFlat.new()
+	diag_style.bg_color = Color(0.05, 0.07, 0.10, 0.90)
+	diag_style.border_color = Color(0.28, 0.42, 0.36, 0.70)
+	diag_style.set_border_width_all(1)
+	diag_style.set_corner_radius_all(6)
+	diag_style.set_content_margin_all(8)
+	diag_panel.add_theme_stylebox_override("panel", diag_style)
+	parent.add_child(diag_panel)
+
+	var diag_vbox := VBoxContainer.new()
+	diag_vbox.add_theme_constant_override("separation", 2)
+	diag_panel.add_child(diag_vbox)
 
 	_joypad_label = Label.new()
 	_joypad_label.name = "JoypadStatusLabel"
 	_joypad_label.add_theme_font_size_override("font_size", 13)
 	_joypad_label.add_theme_color_override("font_color", Color(0.72, 0.88, 0.78))
 	_joypad_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vbox.add_child(_joypad_label)
+	diag_vbox.add_child(_joypad_label)
+
+	_controller_live_label = Label.new()
+	_controller_live_label.name = "ControllerLiveLabel"
+	_controller_live_label.add_theme_font_size_override("font_size", 12)
+	_controller_live_label.add_theme_color_override("font_color", Color(0.68, 0.80, 0.92))
+	_controller_live_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	diag_vbox.add_child(_controller_live_label)
+
+
+func _build_flight_actions(parent: VBoxContainer) -> void:
+	parent.add_child(_make_section_label("FLIGHT & DISPATCH"))
 
 	_resume_button = _make_button("ResumeButton", "Resume Flight")
 	_resume_button.pressed.connect(_on_resume_pressed)
-	vbox.add_child(_resume_button)
+	parent.add_child(_resume_button)
 
 	_reset_button = _make_button("ResetButton", "Reset to Helipad")
 	_reset_button.pressed.connect(_on_reset_pressed)
-	vbox.add_child(_reset_button)
+	parent.add_child(_reset_button)
 
 	_switch_world_button = _make_button("SwitchWorldButton", "Switch World")
 	_switch_world_button.pressed.connect(_on_switch_world_pressed)
-	vbox.add_child(_switch_world_button)
+	parent.add_child(_switch_world_button)
 
 	_sas_toggle_button = _make_button("SasToggleButton", "SAS Flight Mode: ASSISTED (ON)")
 	_sas_toggle_button.pressed.connect(_on_sas_toggle_pressed)
-	vbox.add_child(_sas_toggle_button)
+	parent.add_child(_sas_toggle_button)
 
 	_mute_audio_button = _make_button("MuteAudioButton", "Audio: ON")
 	_mute_audio_button.pressed.connect(_on_mute_audio_pressed)
-	vbox.add_child(_mute_audio_button)
+	parent.add_child(_mute_audio_button)
 
 	_quit_button = _make_button("QuitButton", "Quit to Desktop")
 	_quit_button.pressed.connect(_on_quit_pressed)
-	vbox.add_child(_quit_button)
+	parent.add_child(_quit_button)
 
 	_resume_button.focus_neighbor_top = _quit_button.get_path()
 	_quit_button.focus_neighbor_bottom = _resume_button.get_path()
 
+
+func _build_settings_sections(parent: VBoxContainer) -> void:
+	parent.add_child(_make_section_label("DAY / NIGHT CYCLE"))
+
+	var time_ctrl_row := HBoxContainer.new()
+	time_ctrl_row.add_theme_constant_override("separation", 6)
+	parent.add_child(time_ctrl_row)
+
+	_time_passing_button = _make_button("TimePassingButton", "Time Passing: ON")
+	_time_passing_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_time_passing_button.pressed.connect(_on_time_passing_pressed)
+	time_ctrl_row.add_child(_time_passing_button)
+
+	for spec in TIME_SCALES:
+		var sbtn := _make_button(str(spec["name"]), str(spec["label"]))
+		var scale_val := float(spec["scale"])
+		sbtn.custom_minimum_size = Vector2(58, 32)
+		sbtn.pressed.connect(func() -> void: _on_time_scale_pressed(scale_val))
+		time_ctrl_row.add_child(sbtn)
+		_speed_buttons[scale_val] = sbtn
+
+	var presets_row := HBoxContainer.new()
+	presets_row.name = "TimePresetsRow"
+	presets_row.add_theme_constant_override("separation", 6)
+	parent.add_child(presets_row)
+	for preset in TIME_PRESETS:
+		var pbtn := _make_button(str(preset["name"]), str(preset["label"]))
+		pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var hours := float(preset["hours"])
+		pbtn.pressed.connect(func() -> void: _on_time_preset_pressed(hours))
+		presets_row.add_child(pbtn)
+		_preset_buttons.append(pbtn)
+
+	parent.add_child(_make_section_label("CAMERA & PER-CAMERA HUD"))
+
+	var fov_row := HBoxContainer.new()
+	fov_row.add_theme_constant_override("separation", 10)
+	parent.add_child(fov_row)
+
+	_fov_value_label = Label.new()
+	_fov_value_label.name = "ExternalFovValueLabel"
+	_fov_value_label.text = "External FOV: 72°"
+	_fov_value_label.custom_minimum_size = Vector2(150, 0)
+	_fov_value_label.add_theme_font_size_override("font_size", 13)
+	_fov_value_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
+	fov_row.add_child(_fov_value_label)
+
+	_fov_slider = HSlider.new()
+	_fov_slider.name = "ExternalFovSlider"
+	_fov_slider.min_value = 55.0
+	_fov_slider.max_value = 95.0
+	_fov_slider.step = 1.0
+	_fov_slider.value = external_fov_deg
+	_fov_slider.focus_mode = Control.FOCUS_ALL
+	_fov_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fov_slider.value_changed.connect(_on_fov_slider_changed)
+	fov_row.add_child(_fov_slider)
+
+	_follow_altimeter_button = _make_button(
+		"FollowCamAltimeterButton", "Follow-Cam Altimeter: ON"
+	)
+	_follow_altimeter_button.pressed.connect(_on_follow_altimeter_pressed)
+	parent.add_child(_follow_altimeter_button)
+
+	parent.add_child(_make_section_label("GRAPHICS QUALITY"))
+
+	var quality_row := HBoxContainer.new()
+	quality_row.name = "GraphicsQualityRow"
+	quality_row.add_theme_constant_override("separation", 6)
+	parent.add_child(quality_row)
+	for qspec in GRAPHICS_QUALITIES:
+		var qname := str(qspec["label"])
+		var qbtn := _make_button(str(qspec["name"]), qname)
+		qbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qbtn.pressed.connect(func() -> void: _on_graphics_quality_pressed(qname))
+		quality_row.add_child(qbtn)
+		_quality_buttons[qname] = qbtn
+
+
+func _build_bindings_footer(parent: VBoxContainer) -> void:
 	_bindings_label = Label.new()
 	_bindings_label.name = "BindingsLabel"
 	_bindings_label.add_theme_font_size_override("font_size", 12)
 	_bindings_label.add_theme_color_override("font_color", Color(0.74, 0.79, 0.86))
 	_bindings_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_bindings_label.text = (
-		"KEYBOARD & MOUSE:\n"
-		+ "W/S/A/D Cyclic | Shift/Ctrl Climb/Descend (Release = Auto-Hover) | Q/E Yaw\n"
-		+ "Mouse / Trackpad Orbit | Wheel Winch | Space Hook | X (1s) Jettison\n"
-		+ "1-4 Dispatch | C Cam | Z SAS | R Reset | Tab/M Kneeboard | F2 World | Esc Pause\n\n"
-		+ "CONTROLLER / STEAM CONTROLLER:\n"
-		+ "L-Stick Cyclic | RT/LT Climb/Descend (Release = Auto-Hover) | RB/LB Yaw\n"
-		+ "R-Stick / Trackpad Orbit (R3 Recenter) | D-Up/Dn Winch | A Hook | X (1s) Jettison\n"
+		"KEYBOARD & MOUSE: W/S/A/D or Arrows Cyclic | Shift/Ctrl Climb/Descend "
+		+ "(Release = Auto-Hover) | Q/E Yaw | Mouse Orbit | Alt+Click Cockpit Switch\n"
+		+ "Wheel Winch | Space Hook | X (1s) Jettison | 1-4 Dispatch | C Cam | Z SAS | "
+		+ "L Lights | ,/. Time | T Speed | R Reset | Tab/M Kneeboard | F2 World | Esc Pause\n"
+		+ "STEAM CONTROLLER: L-Stick Cyclic | RT/LT Climb/Descend | RB/LB Yaw | "
+		+ "R-Stick/Pad Orbit (R3 Recenter) | D-Up/Dn Winch | A Hook | X Jettison | "
 		+ "Y Cam | D-Left SAS | D-Right Reset | Back Kneeboard | Start Pause"
 	)
-	vbox.add_child(_bindings_label)
+	parent.add_child(_bindings_label)
+
+
+func _make_section_label(text_val: String) -> Label:
+	var lbl := Label.new()
+	lbl.text = text_val
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(0.92, 0.42, 0.44))
+	return lbl
 
 
 func _make_button(btn_name: String, label_text: String) -> Button:
@@ -297,5 +588,5 @@ func _make_button(btn_name: String, label_text: String) -> Button:
 	btn.name = btn_name
 	btn.text = label_text
 	btn.focus_mode = Control.FOCUS_ALL
-	btn.custom_minimum_size = Vector2(0, 34)
+	btn.custom_minimum_size = Vector2(0, 32)
 	return btn

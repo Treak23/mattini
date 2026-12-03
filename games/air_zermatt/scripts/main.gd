@@ -18,6 +18,7 @@ var proving_ground: ProvingGroundBuilder
 var stylized_world: StylizedWorldLoader
 var heli: HeliBody
 var camera_rig: CameraRig
+var flight_hud: FlightHudOverlay
 var instruments: CockpitInstruments
 var kneeboard: KneeboardTablet
 var pause_menu: PauseMenu
@@ -25,6 +26,10 @@ var audio_synth: HeliAudioSynth
 var winch_controller: WinchController
 var active_world_name: String = WORLD_PROVING_GROUND
 var has_stylized_manifest: bool = false
+
+
+func _enter_tree() -> void:
+	SteamControllerMapper.install()
 
 
 func _ready() -> void:
@@ -47,6 +52,15 @@ func _ready() -> void:
 		camera_rig.name = "CameraRig"
 		add_child(camera_rig)
 	camera_rig.target_heli = heli
+	if not camera_rig.cockpit_interact_hit.is_connected(_on_cockpit_interact_hit):
+		camera_rig.cockpit_interact_hit.connect(_on_cockpit_interact_hit)
+
+	flight_hud = get_node_or_null("FlightHudOverlay") as FlightHudOverlay
+	if flight_hud == null:
+		flight_hud = FlightHudOverlay.new()
+		flight_hud.name = "FlightHudOverlay"
+		add_child(flight_hud)
+	flight_hud.setup(heli, camera_rig)
 
 	kneeboard = get_node_or_null("KneeboardTablet") as KneeboardTablet
 	if kneeboard == null:
@@ -80,19 +94,7 @@ func _ready() -> void:
 		pause_menu = PauseMenu.new()
 		pause_menu.name = "PauseMenu"
 		add_child(pause_menu)
-	pause_menu.set_sas_enabled(heli.sas_enabled)
-	if not pause_menu.resume_requested.is_connected(_update_cursor_capture):
-		pause_menu.resume_requested.connect(_update_cursor_capture)
-	if not pause_menu.reset_requested.is_connected(heli.reset_to_pad):
-		pause_menu.reset_requested.connect(heli.reset_to_pad)
-	if not pause_menu.world_switch_requested.is_connected(toggle_world):
-		pause_menu.world_switch_requested.connect(toggle_world)
-	if not pause_menu.sas_toggle_requested.is_connected(heli.toggle_sas):
-		pause_menu.sas_toggle_requested.connect(heli.toggle_sas)
-	if not pause_menu.audio_muted_changed.is_connected(_on_pause_audio_muted_changed):
-		pause_menu.audio_muted_changed.connect(_on_pause_audio_muted_changed)
-	if not pause_menu.quit_requested.is_connected(_on_quit_requested):
-		pause_menu.quit_requested.connect(_on_quit_requested)
+	_wire_pause_menu()
 
 	has_stylized_manifest = _try_init_stylized_world()
 	if has_stylized_manifest:
@@ -167,6 +169,7 @@ func switch_to_world(target_world: String) -> bool:
 		kneeboard.set_world_switch_state(WORLD_STYLIZED, has_stylized_manifest)
 		if pause_menu != null:
 			pause_menu.set_world_name(WORLD_STYLIZED)
+		_sync_pause_menu_world_nodes()
 		var reg := brand.get_registration(heli.spec.id)
 		kneeboard.show_radio_callout(
 			"%s Dispatch: %s cleared at %s (1,620 m)."
@@ -203,6 +206,7 @@ func switch_to_world(target_world: String) -> bool:
 	kneeboard.set_world_switch_state(WORLD_PROVING_GROUND, has_stylized_manifest)
 	if pause_menu != null:
 		pause_menu.set_world_name(WORLD_PROVING_GROUND)
+	_sync_pause_menu_world_nodes()
 	var reg_pg := brand.get_registration(heli.spec.id)
 	kneeboard.show_radio_callout(
 		"%s Dispatch: %s cleared at Alpine Proving Ground (1,620 m)."
@@ -211,6 +215,47 @@ func switch_to_world(target_world: String) -> bool:
 	)
 	world_switch_requested.emit(active_world_name)
 	return true
+
+
+func _wire_pause_menu() -> void:
+	pause_menu.set_sas_enabled(heli.sas_enabled)
+	if not pause_menu.resume_requested.is_connected(_update_cursor_capture):
+		pause_menu.resume_requested.connect(_update_cursor_capture)
+	if not pause_menu.reset_requested.is_connected(heli.reset_to_pad):
+		pause_menu.reset_requested.connect(heli.reset_to_pad)
+	if not pause_menu.world_switch_requested.is_connected(toggle_world):
+		pause_menu.world_switch_requested.connect(toggle_world)
+	if not pause_menu.sas_toggle_requested.is_connected(heli.toggle_sas):
+		pause_menu.sas_toggle_requested.connect(heli.toggle_sas)
+	if not pause_menu.audio_muted_changed.is_connected(_on_pause_audio_muted_changed):
+		pause_menu.audio_muted_changed.connect(_on_pause_audio_muted_changed)
+	if not pause_menu.quit_requested.is_connected(_on_quit_requested):
+		pause_menu.quit_requested.connect(_on_quit_requested)
+	if not pause_menu.external_fov_changed.is_connected(camera_rig.set_external_fov):
+		pause_menu.external_fov_changed.connect(camera_rig.set_external_fov)
+	if not pause_menu.follow_cam_altimeter_changed.is_connected(
+		flight_hud.set_follow_cam_altimeter_enabled
+	):
+		pause_menu.follow_cam_altimeter_changed.connect(
+			flight_hud.set_follow_cam_altimeter_enabled
+		)
+
+
+func _sync_pause_menu_world_nodes() -> void:
+	if pause_menu == null:
+		return
+	var active_world: Node = (
+		stylized_world if active_world_name == WORLD_STYLIZED else proving_ground
+	)
+	var dn_node: Node = get_node_or_null("DayNightController")
+	if dn_node == null and active_world != null:
+		dn_node = active_world.find_child("DayNightController", true, false)
+	pause_menu.set_world_nodes(dn_node, active_world)
+
+
+func _on_cockpit_interact_hit(hit: Dictionary) -> void:
+	if instruments != null and instruments.has_method("handle_cockpit_raycast_hit"):
+		instruments.call("handle_cockpit_raycast_hit", hit)
 
 
 func _try_init_stylized_world() -> bool:
@@ -303,8 +348,11 @@ func _update_cursor_capture() -> void:
 		return
 	var pause_open := pause_menu != null and pause_menu.is_open()
 	var kb_open := kneeboard != null and kneeboard.is_open()
+	var cockpit_click := camera_rig != null and camera_rig.is_cockpit_interact_active()
 	var desired := (
-		Input.MOUSE_MODE_VISIBLE if (pause_open or kb_open) else Input.MOUSE_MODE_CAPTURED
+		Input.MOUSE_MODE_VISIBLE
+		if (pause_open or kb_open or cockpit_click)
+		else Input.MOUSE_MODE_CAPTURED
 	)
 	if Input.mouse_mode != desired:
 		Input.mouse_mode = desired

@@ -1,10 +1,27 @@
 class_name CameraRig
 extends Node3D
-## 3-way helicopter camera: Elevated Diorama, Close Tail-Chase, First-Person Cockpit (SPEC §4).
+## 3-way helicopter camera: Free 360 Diorama, Dynamic Tail-Chase, Seated Cockpit (v0.3.0).
 
 signal mode_changed(new_mode: int)
+signal camera_mode_changed(new_mode: int)
+signal cockpit_interact_hit(hit: Dictionary)
 
 enum Mode { DIORAMA = 0, TAIL_CHASE = 1, COCKPIT = 2 }
+
+const DIORAMA_BASE_FOV := 72.0
+const DIORAMA_DISTANCE_M := 18.5
+const DIORAMA_PITCH_DEG := 22.0
+
+const TAIL_CHASE_BASE_FOV := 78.0
+const TAIL_CHASE_SPEED_BOOST_FOV := 8.0
+const TAIL_CHASE_MAX_SPEED_KMH := 250.0
+const TAIL_CHASE_DISTANCE_M := 9.2
+const TAIL_CHASE_HEIGHT_M := 2.75
+
+const COCKPIT_FOV := 74.0
+
+const EXTERNAL_FOV_MIN := 55.0
+const EXTERNAL_FOV_MAX := 95.0
 
 @export var target_heli: HeliBody
 @export var current_mode: int = Mode.DIORAMA
@@ -16,6 +33,8 @@ var _cockpit_look_yaw: float = 0.0
 var _cockpit_look_pitch: float = 0.0
 var _velocity_lead: Vector3 = Vector3.ZERO
 var _orbit_idle_timer: float = 0.0
+var _external_fov_override: float = DIORAMA_BASE_FOV
+var _has_external_fov_override: bool = false
 
 # Winch framing state ready for M2.
 var _winch_active: bool = false
@@ -42,6 +61,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("cam_cycle"):
 		cycle_mode()
 		return
+
+	if current_mode == Mode.COCKPIT and _is_cockpit_interact_held():
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				if try_cockpit_interact_at(mb.position):
+					var vp := get_viewport()
+					if vp != null:
+						vp.set_input_as_handled()
+		return
+
 	if event is InputEventMouseMotion and (
 		Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
@@ -87,6 +117,62 @@ func set_mode(new_mode: int) -> void:
 	current_mode = clampi(new_mode, 0, 2)
 	_apply_mode_fov()
 	mode_changed.emit(current_mode)
+	camera_mode_changed.emit(current_mode)
+
+
+func set_external_fov(fov_deg: float) -> void:
+	_external_fov_override = clampf(fov_deg, EXTERNAL_FOV_MIN, EXTERNAL_FOV_MAX)
+	_has_external_fov_override = true
+	if current_mode != Mode.COCKPIT:
+		_apply_mode_fov()
+
+
+func get_external_fov() -> float:
+	if _has_external_fov_override:
+		return _external_fov_override
+	return TAIL_CHASE_BASE_FOV if current_mode == Mode.TAIL_CHASE else DIORAMA_BASE_FOV
+
+
+func compute_tail_chase_fov(speed_kmh: float) -> float:
+	var base := _external_fov_override if _has_external_fov_override else TAIL_CHASE_BASE_FOV
+	var speed_t := clampf(speed_kmh / TAIL_CHASE_MAX_SPEED_KMH, 0.0, 1.0)
+	return base + speed_t * TAIL_CHASE_SPEED_BOOST_FOV
+
+
+func is_cockpit_interact_active() -> bool:
+	return current_mode == Mode.COCKPIT and _is_cockpit_interact_held()
+
+
+func raycast_cockpit_at(screen_pos: Vector2, max_dist_m: float = 3.5) -> Dictionary:
+	if camera == null or not camera.is_inside_tree():
+		return {}
+	var world := camera.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return {}
+	var origin := camera.project_ray_origin(screen_pos)
+	var dir := camera.project_ray_normal(screen_pos)
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_dist_m)
+	query.collide_with_areas = true
+	query.collide_with_bodies = true
+	return world.direct_space_state.intersect_ray(query)
+
+
+func try_cockpit_interact_at(screen_pos: Vector2) -> bool:
+	var hit := raycast_cockpit_at(screen_pos)
+	if hit.is_empty():
+		return false
+	cockpit_interact_hit.emit(hit)
+	var collider: Object = hit.get("collider", null)
+	if collider != null:
+		if collider.has_method("toggle_by_raycast"):
+			collider.call("toggle_by_raycast")
+		elif collider.has_method("on_cockpit_click"):
+			collider.call("on_cockpit_click")
+		elif collider.has_method("interact"):
+			collider.call("interact")
+	if target_heli != null and target_heli.has_method("handle_cockpit_raycast_hit"):
+		target_heli.call("handle_cockpit_raycast_hit", hit)
+	return true
 
 
 func recenter_look() -> void:
@@ -105,7 +191,13 @@ func set_winch_focus(active: bool, cable_len: float, load_pos: Vector3) -> void:
 
 func set_diorama_orbit(yaw_rad: float, pitch_rad: float = 0.0) -> void:
 	_orbit_yaw = yaw_rad
-	_orbit_pitch = clampf(pitch_rad, -0.35, 0.45)
+	_orbit_pitch = clampf(pitch_rad, -0.35, 0.55)
+
+
+func _is_cockpit_interact_held() -> bool:
+	if InputMap.has_action("cockpit_interact") and Input.is_action_pressed("cockpit_interact"):
+		return true
+	return Input.is_key_pressed(KEY_ALT)
 
 
 func _apply_look_delta(delta_vec: Vector2) -> void:
@@ -115,7 +207,7 @@ func _apply_look_delta(delta_vec: Vector2) -> void:
 		_cockpit_look_pitch = clampf(_cockpit_look_pitch - delta_vec.y, -0.95, 0.75)
 	else:
 		_orbit_yaw -= delta_vec.x
-		_orbit_pitch = clampf(_orbit_pitch + delta_vec.y, -0.35, 0.45)
+		_orbit_pitch = clampf(_orbit_pitch + delta_vec.y, -0.35, 0.55)
 
 
 func _apply_mode_fov() -> void:
@@ -123,11 +215,12 @@ func _apply_mode_fov() -> void:
 		return
 	match current_mode:
 		Mode.DIORAMA:
-			camera.fov = 38.0
+			camera.fov = _external_fov_override if _has_external_fov_override else DIORAMA_BASE_FOV
 		Mode.TAIL_CHASE:
-			camera.fov = 56.0
+			var speed_kmh := target_heli.linear_velocity.length() * 3.6 if target_heli != null else 0.0
+			camera.fov = compute_tail_chase_fov(speed_kmh)
 		Mode.COCKPIT:
-			camera.fov = 72.0
+			camera.fov = COCKPIT_FOV
 
 
 func _update_diorama(delta: float) -> void:
@@ -145,8 +238,8 @@ func _update_diorama(delta: float) -> void:
 		extra_dist = clampf(_winch_cable_len * 0.75, 0.0, 28.0) * _winch_blend
 		extra_pitch = 0.16 * _winch_blend
 
-	var pitch_rad := deg_to_rad(32.0) + _orbit_pitch + extra_pitch
-	var dist := 26.0 + extra_dist
+	var pitch_rad := deg_to_rad(DIORAMA_PITCH_DEG) + _orbit_pitch + extra_pitch
+	var dist := DIORAMA_DISTANCE_M + extra_dist
 	var offset := Vector3(
 		sin(_orbit_yaw) * cos(pitch_rad),
 		sin(pitch_rad),
@@ -160,6 +253,9 @@ func _update_diorama(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(desired_pos, clampf(delta * 7.5, 0.0, 1.0))
 	camera.look_at(anchor, Vector3.UP)
 
+	var desired_fov := _external_fov_override if _has_external_fov_override else DIORAMA_BASE_FOV
+	camera.fov = lerpf(camera.fov, desired_fov, clampf(delta * 6.0, 0.0, 1.0))
+
 
 func _update_tail_chase(delta: float) -> void:
 	var heli_basis := target_heli.global_basis
@@ -169,16 +265,20 @@ func _update_tail_chase(delta: float) -> void:
 		flat_back = Vector3.BACK
 	var desired_pos := (
 		target_heli.global_position
-		+ flat_back * 11.5
-		+ Vector3(0.0, 3.3, 0.0)
+		+ flat_back * TAIL_CHASE_DISTANCE_M
+		+ Vector3(0.0, TAIL_CHASE_HEIGHT_M, 0.0)
 	)
 	if camera.global_position.distance_to(desired_pos) > 100.0:
 		camera.global_position = desired_pos
 	else:
 		camera.global_position = camera.global_position.lerp(desired_pos, clampf(delta * 8.5, 0.0, 1.0))
-	var look_pt := target_heli.global_position + heli_basis * Vector3(0.0, 1.4, -4.0)
+	var look_pt := target_heli.global_position + heli_basis * Vector3(0.0, 1.3, -4.0)
 	var up_vec := Vector3.UP.lerp(heli_basis.y, 0.25).normalized()
 	camera.look_at(look_pt, up_vec)
+
+	var speed_kmh := target_heli.linear_velocity.length() * 3.6
+	var target_fov := compute_tail_chase_fov(speed_kmh)
+	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 5.0, 0.0, 1.0))
 
 
 func _update_cockpit() -> void:
