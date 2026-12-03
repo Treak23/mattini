@@ -1,0 +1,29 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/flight/heli_body.gd" id="1_heli"]
+[ext_resource type="Resource" path="res://data/helicopters/h125.tres" id="2_spec"]
+
+[node name="AirbusH125" type="RigidBody3D"]
+script = ExtResource("1_heli")
+spec = ExtResource("2_spec")
+
+[node name="MainRotorSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.55, 0)
+
+[node name="TailRotorSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.22, 1.38, 6.95)
+
+[node name="BellyHookSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.42, 0)
+
+[node name="SideHoistSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.18, 1.5, -0.35)
+
+[node name="CockpitCameraSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.36, 1.48, -1.02)
+
+[node name="CockpitInstrumentsSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28, 1.20, -1.56)
+
+[node name="BellyMirrorSocket" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.58, 1.68, -1.48)

@@ -3,9 +3,11 @@
 
 # Pipeline output, regenerated on each machine (SPEC §9)
 /game/assets/generated/
+/games/air_zermatt/assets/generated/
 
 # Godot's import cache and editor state
 /game/.godot/
+/games/air_zermatt/.godot/
 
 # Python environment, caches and tool caches
 /pipeline/.venv/

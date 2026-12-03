@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="HeliSpec" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/flight/heli_spec.gd" id="1_spec"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "h130"
+role_label = "Tourism Specialist"
+mass_empty_kg = 1377.0
+max_takeoff_weight_kg = 2500.0
+rotor_radius_m = 5.345
+blade_count = 3
+main_rotor_rpm = 386.0
+max_power_kw = 632.0
+service_ceiling_m = 4770.0
+sea_level_max_thrust_n = 31800.0
+cyclic_authority = 6400.0
+roll_authority = 5100.0
+yaw_authority = 6000.0
+sas_pitch_gain = 3000.0
+sas_roll_gain = 2600.0
+sas_yaw_gain = 3600.0
+sas_level_gain = 2500.0
+fuel_capacity_kg = 426.0
+fuel_burn_kg_per_min = 2.7
+vne_kmh = 287.0
+drag_area_front_m2 = 1.95
+drag_area_side_m2 = 5.6
+drag_area_vert_m2 = 7.2
+skid_height_m = 0.0
+cockpit_seat_offset = Vector3(-0.36, 1.56, -1.05)
