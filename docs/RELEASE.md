@@ -180,25 +180,26 @@ build on GitHub's machine, and its log is the delivery's proof.
 From `0.8.0`, the full 466-tile mixed-resolution Zermatt municipality exceeds GitHub-hosted
 runner time/storage budgets for end-to-end derivation, so municipality builds are prepared
 from a **desktop clean clone** (keeping `config/municipality.lock.json`,
-`config/bridges.json`, and `config/municipality.json` pinned):
+`config/bridges.json`, `config/infrastructure.json`, and `config/municipality.json` pinned):
 
 - [ ] Inspect real swissTLM3D bridge elevation deltas against cached DTM (`1.0.0`):
       `uv run --project pipeline python -m mattini bridges --inspect`.
 - [ ] Build or verify the per-tile source cache from pinned raw inputs via
       `uv run --project pipeline python -m mattini source <step>` (`terrain`, `buildings`,
-      `photo`, `roofs`, `surfaces`, `bridges`, `shadows`).
-- [ ] Derive mixed-resolution municipality assets, pin `config/bridges.json` &
-      `config/municipality.json` if updated, and validate:
+      `photo`, `roofs`, `surfaces`, `bridges`, `infrastructure`, `shadows`).
+- [ ] Derive mixed-resolution municipality assets, pin `config/bridges.json`,
+      `config/infrastructure.json` & `config/municipality.json` if updated, and validate:
       `uv run --project pipeline python -m mattini derive --target municipality --out game/assets/generated`,
       `uv run --project pipeline python -m mattini sky --out game/assets/generated`,
-      then `uv run --project pipeline python -m mattini manifest --target municipality --out game/assets/generated`.
+      then `uv run --project pipeline python -m mattini manifest --target municipality --out game/assets/generated`
+      (`1.1.0`: `1,819,301` bytes, SHA-256 `7b42996296cce19fbb341d3bcc71cda56e64a48e1f1546ff04c99a82b4c3e6ec`).
 - [ ] Run `tools/export.sh`: packs up to `1.5 GiB` (`1'610'612'736` bytes, covering the
       `mattini-terrain.pck` and `mattini-photo.pck` municipality packs) and unpacked files under
       `32 MiB` (`33'554'432` bytes, covering `surroundings/municipality_colour.jpg` at ~11.54 MiB)
       in `mattini.pck`; step 2 accepts `alpine: null` when `surroundings.cut_tiles` is non-empty,
-      and step 6 verifies the two data-pack lines plus the eight municipality startup lines
-      (terrain, buildings, photo, surfaces, bridges, roofs, shadows, surroundings) against
-      `game/project.godot` (`1.0.0`).
+      and step 6 verifies the two data-pack lines plus the nine municipality startup lines
+      (terrain, buildings, bridges, infrastructure, photo, surfaces, roofs, shadows, surroundings)
+      against `game/project.godot` (`1.1.0`).
 - [ ] Verify runtime behaviour via `tools/release_checks.sh build/linux` (`== release checks: all passed`)
       and package the five-file Linux/Windows archives plus `SHA256SUMS` via
       `tools/release_pack.sh`.
