@@ -119,6 +119,7 @@ const MANIFEST_FIX := [RUN + "manifest"]
 const TERRAIN_FIX := [RUN + "download terrain", RUN + "terrain"]
 const BUILDINGS_FIX := [RUN + "download buildings", RUN + "buildings"]
 const BRIDGES_FIX := [RUN + "download tlm", RUN + "bridges"]
+const INFRASTRUCTURE_FIX := [RUN + "download tlm", RUN + "infrastructure"]
 const PHOTO_FIX := [RUN + "download photo", RUN + "photo"]
 const SURFACES_FIX := [RUN + "download tlm", RUN + "surfaces"]
 const ROOFS_FIX := [RUN + "download photo", RUN + "roofs"]
@@ -134,6 +135,7 @@ const SKY_FIX := [RUN + "sky"]
 const TERRAIN_WHAT := "the terrain"
 const BUILDINGS_WHAT := "the buildings"
 const BRIDGES_WHAT := "the bridges"
+const INFRASTRUCTURE_WHAT := "the infrastructure"
 const PHOTO_WHAT := "the aerial photo"
 const SURFACES_WHAT := "the surfaces (roads, paths, water and rock)"
 const ROOFS_WHAT := "the roof colours"
@@ -244,6 +246,7 @@ const CONTROLS := [
 	[&"day_later", "the date one day later"],
 	[&"time_speed", "the time's speed: 1×, 60×, 600×, stopped"],
 	[&"time_now", "the time and date now, this computer's clock"],
+	[&"toggle_labels", "toggle peak and station labels"],
 	[&"pause", "this screen; again to resume"],
 ]
 
@@ -284,6 +287,7 @@ var _alpine_note := ""
 ## The sun's place and the rig that lights the scene; null until made.
 var _site: SkySite
 var _rig: SkyRig
+var _labels: LandmarkLabels
 
 @onready var _camera: FreeFlyCamera = $Camera
 @onready var _sun: DirectionalLight3D = $Sun
@@ -343,6 +347,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if _pause_menu.visible:
+		return
+	if event.is_action_pressed(&"toggle_labels"):
+		if _labels != null:
+			_labels.toggle()
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed(&"time_earlier", true):
 		time_unix -= TIME_STEP_S
@@ -415,6 +424,13 @@ func _load_world() -> PackedStringArray:
 	_alpine_note = ""
 	_far = null
 	_alpine = null
+	if _labels == null:
+		_labels = LandmarkLabels.new()
+		_labels.name = "LandmarkLabels"
+		_ui.add_child(_labels)
+		_ui.move_child(_labels, 0)
+	else:
+		_labels.set_landmarks([])
 	if ReleaseBuild.is_exported():
 		_missing_packs = DATA_PACKS.missing_pack_errors(DATA_PACKS.packs_dir())
 	var read_world := _caught(WorldConfig.from_manifest.bind(manifest_path))
@@ -424,6 +440,7 @@ func _load_world() -> PackedStringArray:
 			TERRAIN_WHAT,
 			BUILDINGS_WHAT,
 			BRIDGES_WHAT,
+			INFRASTRUCTURE_WHAT,
 			PHOTO_WHAT,
 			SURFACES_WHAT,
 			ROOFS_WHAT,
@@ -448,6 +465,10 @@ func _load_world() -> PackedStringArray:
 	var bridges: BridgeChunks = read_bridges[0]
 	if bridges == null:
 		refusals.append([BRIDGES_WHAT, read_bridges[1], BRIDGES_FIX])
+	var read_infra := _caught(InfrastructureChunks.from_manifest.bind(manifest_path, world))
+	var infra: InfrastructureChunks = read_infra[0]
+	if infra == null:
+		refusals.append([INFRASTRUCTURE_WHAT, read_infra[1], INFRASTRUCTURE_FIX])
 	var read_photo := _caught(PhotoGrid.from_manifest.bind(manifest_path, world))
 	var photo: PhotoGrid = read_photo[0]
 	if photo == null:
@@ -497,6 +518,8 @@ func _load_world() -> PackedStringArray:
 			_start_view_over(node)
 	if bridges != null:
 		_show_bridges(bridges, photo, shadows)
+	if infra != null:
+		_show_infrastructure(infra)
 	if far != null:
 		_show_surroundings(far, alpine)
 		_far_colour_note = _colour_note(FAR_COLOUR_NOTE, far.filled_fraction, far.colour_edition)
@@ -505,10 +528,12 @@ func _load_world() -> PackedStringArray:
 		_alpine_note = _colour_note(
 			ALPINE_COLOUR_NOTE, alpine.filled_fraction, alpine.colour_edition
 		)
-	_print_startup_lines(grid, buildings, bridges, photo, surfaces, roofs, shadows, far, alpine)
+	_print_startup_lines(
+		grid, buildings, bridges, infra, photo, surfaces, roofs, shadows, far, alpine
+	)
 	if not refusals.is_empty() or not _missing_packs.is_empty():
 		_show_error(refusals)
-	return _credited(grid, buildings, bridges, photo, surfaces, roofs, shadows, far, alpine)
+	return _credited(grid, buildings, bridges, infra, photo, surfaces, roofs, shadows, far, alpine)
 
 
 ## Calls [param read] while an ErrorCatcher listens; returns [its result, the errors logged
@@ -544,6 +569,14 @@ func _show_terrain(
 ## capture-shadow mask; sides and undersides use neutral concrete.
 func _show_bridges(chunks: BridgeChunks, photo: PhotoGrid, shadows: CaptureShadowGrid) -> void:
 	move_child(BridgeLoader.create(chunks, self, photo, shadows), _ui.get_index())
+
+
+## Builds the unified 3D alpine infrastructure beside the terrain and buildings, and feeds
+## landmarks into the L-key LandmarkLabels overlay.
+func _show_infrastructure(chunks: InfrastructureChunks) -> void:
+	move_child(InfrastructureLoader.create(chunks, self), _ui.get_index())
+	if _labels != null:
+		_labels.set_landmarks(chunks.landmarks)
 
 
 ## Builds the buildings beside the terrain, each roof in its colour when there are roof
@@ -592,6 +625,7 @@ func _print_startup_lines(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
 	bridges: BridgeChunks,
+	infra: InfrastructureChunks,
 	photo: PhotoGrid,
 	surfaces: SurfaceGrid,
 	roofs: BuildingRoofs,
@@ -600,16 +634,29 @@ func _print_startup_lines(
 	alpine: AlpineGrid
 ) -> void:
 	MunicipalityHelpers.print_startup_lines(
-		_version(), grid, buildings, bridges, photo, surfaces, roofs, shadows, far, alpine, _number
+		_version(),
+		grid,
+		buildings,
+		bridges,
+		infra,
+		photo,
+		surfaces,
+		roofs,
+		shadows,
+		far,
+		alpine,
+		_number
 	)
 
 
 ## The credits' line of each dataset a block that was read comes from, once each, sorted:
-## the photo and the roof colours share one, and the bridges and surfaces share swisstlm3d.
+## the photo and the roof colours share one, and the bridges, infrastructure and surfaces share
+## swisstlm3d.
 func _credited(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
 	bridges: BridgeChunks,
+	infra: InfrastructureChunks,
 	photo: PhotoGrid,
 	surfaces: SurfaceGrid,
 	roofs: BuildingRoofs,
@@ -617,47 +664,25 @@ func _credited(
 	far: SurroundingsGrid,
 	alpine: AlpineGrid
 ) -> PackedStringArray:
-	var lines := {}
-	if grid != null:
-		var source := _terrain_source()
-		lines[_dataset_line(source.get("dataset"), source.get("edition"), grid.attribution)] = true
-	for block: Variant in [buildings, bridges, photo, surfaces, roofs]:
-		if block != null:
-			lines[_dataset_line(block.dataset, block.edition, block.attribution)] = true
-	if photo != null:
-		var photo_s2 := _photo_sentinel_credit_line()
-		if not photo_s2.is_empty():
-			lines[photo_s2] = true
-	if shadows != null:
-		var editions := shadows.editions.duplicate()
-		editions.sort()
-		var edition := editions[0]
-		if editions.size() > 1 and editions[editions.size() - 1] != edition:
-			edition += "-" + editions[editions.size() - 1]
-		lines[_dataset_line(shadows.dataset, edition, shadows.attribution)] = true
-	for ring: Variant in [far, alpine]:
-		if ring != null:
-			lines[_dataset_line(ring.dataset, ring.edition, ring.attribution)] = true
-			var colour := _dataset_line(
-				FAR_COLOUR_CREDIT, ring.colour_edition, ring.colour_attribution
-			)
-			lines[colour] = true
-			if ring is SurroundingsGrid:
-				var s2_line := MunicipalityHelpers.sentinel_credit_line(ring as SurroundingsGrid)
-				if not s2_line.is_empty():
-					lines[s2_line] = true
-	var sorted := PackedStringArray(lines.keys())
-	sorted.sort()
-	return sorted
+	return MunicipalityHelpers.credited(
+		manifest_path,
+		FAR_COLOUR_CREDIT,
+		SENTINEL_ATTRIBUTION,
+		grid,
+		buildings,
+		bridges,
+		infra,
+		photo,
+		surfaces,
+		roofs,
+		shadows,
+		far,
+		alpine
+	)
 
 
 static func _version() -> String:
 	return ProjectSettings.get_setting("application/config/version")
-
-
-## A dataset's line in the credits: "<dataset> <edition>, <attribution>".
-static func _dataset_line(dataset: Variant, edition: Variant, attribution: String) -> String:
-	return "%s %s, %s" % [dataset, edition, attribution]
 
 
 ## The local height of the ground under (x, z) the camera rests on, or NaN where there is none: the
@@ -787,16 +812,6 @@ func _start_view_at(at: Vector3) -> void:
 	_camera.set_view(at, yaw, -deg_to_rad(START_PITCH_DOWN_DEG))
 
 
-## The manifest's terrain.source block. TerrainGrid has just accepted this manifest, so it
-## parses and holds the block.
-func _terrain_source() -> Dictionary:
-	var data := MunicipalityHelpers.manifest_dict(manifest_path)
-	var terrain: Variant = data.get("terrain")
-	if typeof(terrain) != TYPE_DICTIONARY or typeof(terrain.get("source")) != TYPE_DICTIONARY:
-		return {}
-	return terrain["source"]
-
-
 ## True when manifest sets alpine to null in municipality mode (tiled terrain or cut_tiles).
 func _is_municipality_without_alpine(grid: TerrainGrid, far: SurroundingsGrid) -> bool:
 	var data := MunicipalityHelpers.manifest_dict(manifest_path)
@@ -808,29 +823,6 @@ func _is_municipality_without_alpine(grid: TerrainGrid, far: SurroundingsGrid) -
 	var sb: Variant = data.get("surroundings")
 	var tiled_t: bool = tb is Dictionary and (tb.has("tiers") or tb.has("tiles"))
 	return tiled_t or (sb is Dictionary and sb.has("cut_tiles"))
-
-
-## Copernicus Sentinel-2 credit line when PhotoGrid loaded Sentinel-2 tiles, or "" otherwise.
-func _photo_sentinel_credit_line() -> String:
-	var pb: Variant = MunicipalityHelpers.manifest_dict(manifest_path).get("photo")
-	if not pb is Dictionary:
-		return ""
-	var src: Variant = pb.get("source")
-	var s2: Variant = src.get("sentinel2_l2a") if src is Dictionary else null
-	if s2 is Dictionary and s2.get("attribution") is String and not s2["attribution"].is_empty():
-		var ds: Variant = s2.get("dataset")
-		var ed: Variant = s2.get("edition")
-		var s2_ds: String = (
-			ds if ds is String and not ds.is_empty() else SurroundingsGrid.SENTINEL_DATASET
-		)
-		if ed is String and not ed.is_empty():
-			return _dataset_line(s2_ds, ed, s2["attribution"])
-		return s2["attribution"]
-	if pb.get("tiles") is Array:
-		for tile: Variant in pb["tiles"]:
-			if tile is Dictionary and tile.get("source") == SurroundingsGrid.SENTINEL_DATASET:
-				return SENTINEL_ATTRIBUTION
-	return ""
 
 
 ## Opens the error panel with [method error_text]; an exported build (ReleaseBuild.is_exported())
@@ -954,8 +946,18 @@ func _credits_text(datasets: PackedStringArray, stars: bool) -> String:
 	else:
 		lines.append_array(datasets)
 	lines.append_array(["", "Textures", _licence(TEXTURES_LICENSE).strip_edges()])
-	lines.append_array(
-		["", "Placeholders", BuildingLoader.WALLS_NOTE, BridgeLoader.BRIDGES_NOTE, STREAMS_NOTE]
+	(
+		lines
+		. append_array(
+			[
+				"",
+				"Placeholders",
+				BuildingLoader.WALLS_NOTE,
+				BridgeLoader.BRIDGES_NOTE,
+				InfrastructureLoader.INFRASTRUCTURE_NOTE,
+				STREAMS_NOTE,
+			]
+		)
 	)
 	if not _far_colour_note.is_empty():
 		lines.append(_far_colour_note)

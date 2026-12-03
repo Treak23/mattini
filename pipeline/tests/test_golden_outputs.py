@@ -32,7 +32,8 @@ FIXTURE_WORLD = REPO / "tests" / "shared" / "terrain_fixture" / "world.json"
 # M3-13's was M2-04's bytes (ba8383ff…) with `  "photo": null,`, `  "roofs": null,`,
 # `  "surfaces": null,` and `  "trees": null,`.
 # 1.0.0 replaces `"trees": null` with `"bridges": null` (743 bytes).
-MANIFEST_SHA256 = "c7845c452d2980bef62d48c088a4b48e693a65c2965176f79ec63d7c1b0acbd0"
+# 1.1.0 adds `"infrastructure": null` (769 bytes).
+MANIFEST_SHA256 = "0a4f36b240cbe27c07ef121b611cbf21a3bcf0ab462c49c7a1064563d299720b"
 PROVENANCE_SHA256 = "2efd91929da1aa4aa7a987c39a1b66ad25af330ba51eabcde84da3809b77b73a"
 PROVENANCE_KEYS = {
     "attribution",
@@ -53,6 +54,7 @@ def test_manifest_bytes_for_a_fixed_world_config(tmp_path):
         "alpine",
         "bridges",
         "buildings",
+        "infrastructure",
         "photo",
         "roofs",
         "schema",

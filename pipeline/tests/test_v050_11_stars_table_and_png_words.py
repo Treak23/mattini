@@ -152,9 +152,10 @@ def test_png_l8_names_what_it_refuses(pixels, words):
 
 
 def test_png_l8_names_the_bound_of_what_it_encodes():
+    top = surfaces.MAX_CLASS
     with pytest.raises(SurfacesError) as classes:
-        png_l8(np.full((3, 3), 5, dtype=np.uint8))
-    assert str(classes.value) == "the classes are 0 to 4, found 5"
+        png_l8(np.full((3, 3), top + 1, dtype=np.uint8))
+    assert str(classes.value) == f"the classes are 0 to {top}, found {top + 1}"
     with pytest.raises(SurfacesError) as flow:
         png_l8(np.full((3, 3), FLOW_CODES + 1, dtype=np.uint8), FLOW_CODES, what="flow codes")
     assert str(flow.value) == f"the flow codes are 0 to {FLOW_CODES}, found {FLOW_CODES + 1}"
@@ -189,22 +190,24 @@ def test_write_surfaces_names_the_flow_codes_it_refuses(tmp_path):
 
 
 def test_write_surfaces_names_the_classes_it_refuses(tmp_path):
+    top = surfaces.MAX_CLASS
     block = json.loads((GENERATED / "surfaces" / "fixture.json").read_text(encoding="utf-8"))
     grid = read_png_l8((GENERATED / "surfaces" / "fixture.png").read_bytes())
     flow = read_png_l8((GENERATED / "surfaces" / "fixture-flow.png").read_bytes())
-    grid[0, 0] = 5
+    grid[0, 0] = top + 1
     with pytest.raises(SurfacesError) as refusal:
         write_surfaces(
             tmp_path, "fixture", grid, BOX, 0.2, block["world_sha256"], block["source"], flow, 2.0
         )
-    assert str(refusal.value) == "the classes are 0 to 4, found 5"
+    assert str(refusal.value) == f"the classes are 0 to {top}, found {top + 1}"
     assert not (tmp_path / "surfaces").exists(), "refused before anything is written"
 
 
 def test_the_step_names_the_classes_it_refuses(tmp_path, monkeypatch):
+    top = surfaces.MAX_CLASS
     designed = read_png_l8((GENERATED / "surfaces" / "fixture.png").read_bytes())
     too_high = designed.copy()
-    too_high[0, 0] = 5
+    too_high[0, 0] = top + 1
     monkeypatch.setattr(surfaces, "class_grid", lambda *args: too_high)
     case = _case(tmp_path)
     # the pixels' comparison passes at every cell size, so the step reaches the classes' encoder
@@ -214,7 +217,7 @@ def test_the_step_names_the_classes_it_refuses(tmp_path, monkeypatch):
         expected[cell] = sha
     with pytest.raises(SurfacesError) as refusal:
         _build(case)
-    assert "the classes are 0 to 4, found 5" in str(refusal.value)
+    assert f"the classes are 0 to {top}, found {top + 1}" in str(refusal.value)
     assert "flow" not in str(refusal.value)
     assert not case.out.exists(), "refused before anything is written"
 

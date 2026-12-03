@@ -47,6 +47,7 @@ _SHADOW_TILE_KEYS = (
     "source",
 )
 _BRIDGE_CHUNK_KEYS = ("bridges", "file", "sha256", "tile", "triangles", "vertices")
+_INFRASTRUCTURE_CHUNK_KEYS = ("file", "sha256", "tile", "triangles", "vertices")
 _SURROUNDINGS_COLOUR_KEYS = (
     "colour_cell_m",
     "colour_columns",
@@ -207,6 +208,26 @@ def _check_subsystem_stats(key: str, data: dict, spec: dict, where: Path) -> Non
             )
         ):
             raise MunicipalityManifestError(f"{where}: bridge totals mismatch")
+    elif key == "infrastructure":
+        chunks = data.get("chunks", [])
+        counts = data.get("counts", {})
+        if (
+            (spec.get("chunks") is not None and len(chunks) != spec["chunks"])
+            or (
+                spec.get("triangles") is not None
+                and sum(c["triangles"] for c in chunks) != spec["triangles"]
+            )
+            or (
+                spec.get("vertices") is not None
+                and sum(c["vertices"] for c in chunks) != spec["vertices"]
+            )
+            or (spec.get("counts") is not None and counts != spec["counts"])
+            or (
+                spec.get("landmarks") is not None
+                and len(data.get("landmarks", [])) != spec["landmarks"]
+            )
+        ):
+            raise MunicipalityManifestError(f"{where}: infrastructure totals mismatch")
     elif key == "roofs":
         chunks = data.get("chunks", [])
         if (
@@ -410,6 +431,13 @@ def _bridges_block(bridges_src: dict) -> dict:
     }
 
 
+def _infrastructure_block(infra_src: dict) -> dict:
+    return {
+        **infra_src,
+        "chunks": [{k: c[k] for k in _INFRASTRUCTURE_CHUNK_KEYS} for c in infra_src["chunks"]],
+    }
+
+
 def _sky_block(
     out_dir: Path, sky_config_path: Path | str, world: World, world_sha256: str
 ) -> dict | None:
@@ -452,6 +480,9 @@ def build_municipality_manifest(
         "alpine": None,
         "bridges": _bridges_block(subs["bridges"]),
         "buildings": subs["buildings"],
+        "infrastructure": _infrastructure_block(subs["infrastructure"])
+        if "infrastructure" in subs
+        else None,
         "photo": _photo_block(subs["photo"], world_sha256, datasets, lock_datasets),
         "roofs": subs["roofs"],
         "schema": SCHEMA,

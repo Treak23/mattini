@@ -2,6 +2,7 @@
   "alpine": null,
   "bridges": null,
   "buildings": null,
+  "infrastructure": null,
   "photo": {
     "area": "fixture",
     "cell_m": 0.2,

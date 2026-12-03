@@ -111,6 +111,13 @@ from mattini.download import (
     DownloadError,
 )
 from mattini.farcolour import FarColourError, built_farcolour_block
+from mattini.infrastructure import (
+    INFRASTRUCTURE_CONFIG_NAME,
+    INFRASTRUCTURE_CONFIG_PATH,
+    InfrastructureError,
+    built_infrastructure_block,
+    load_infrastructure_config,
+)
 from mattini.lock import LOCK_PATH, entries_sha256, fit_problem, load_lock
 from mattini.municipality_manifest import (
     DERIVED_SUMMARY_FILE,
@@ -189,6 +196,7 @@ _PHOTO = _Step("photo", PHOTO_CONFIG_NAME, (PHOTO,), PhotoError)
 _ROOFS = _Step("roofs", ROOFS_CONFIG_NAME, tuple(sorted((BUILDINGS, PHOTO))), RoofsError)
 _SURFACES = _Step("surfaces", SURFACES_CONFIG_NAME, (TLM,), SurfacesError)
 _BRIDGES = _Step("bridges", BRIDGES_CONFIG_NAME, (TLM,), BridgesError)
+_INFRASTRUCTURE = _Step("infrastructure", INFRASTRUCTURE_CONFIG_NAME, (TLM,), InfrastructureError)
 _SHADOWS = _Step("shadows", SHADOWS_CONFIG_NAME, (SURFACE,), ShadowsError)
 # the far terrain's two halves, one block (brief v0.6.0-07): the heights read swissALTIRegio, the
 # colour that and SWISSIMAGE's 2 m asset; the colour's expected values are the area's `colour`
@@ -212,6 +220,7 @@ def build_manifest(
     lock_path: Path | str = LOCK_PATH,
     buildings_config_path: Path | str = BUILDINGS_CONFIG_PATH,
     bridges_config_path: Path | str = BRIDGES_CONFIG_PATH,
+    infrastructure_config_path: Path | str = INFRASTRUCTURE_CONFIG_PATH,
     photo_config_path: Path | str = PHOTO_CONFIG_PATH,
     roofs_config_path: Path | str = ROOFS_CONFIG_PATH,
     surfaces_config_path: Path | str = SURFACES_CONFIG_PATH,
@@ -249,6 +258,7 @@ def build_manifest(
     datasets = load_datasets(datasets_path)
     buildings_config = load_buildings_config(buildings_config_path)
     bridges_config = load_bridges_config(bridges_config_path)
+    infrastructure_config = load_infrastructure_config(infrastructure_config_path)
     photo_config = load_photo_config(photo_config_path)
     roofs_config = load_roofs_config(roofs_config_path)
     surfaces_config = load_surfaces_config(surfaces_config_path)
@@ -291,6 +301,14 @@ def build_manifest(
     bridges = (
         built_bridges_block(out_dir, bridges_config, world, world_sha256, datasets, lock())
         if checked(_BRIDGES, area, bridges_config)
+        else None
+    )
+    area = configured_area(infrastructure_config)
+    infrastructure = (
+        built_infrastructure_block(
+            out_dir, infrastructure_config, world, world_sha256, datasets, lock()
+        )
+        if checked(_INFRASTRUCTURE, area, infrastructure_config)
         else None
     )
     area = configured_area(photo_config)
@@ -369,6 +387,7 @@ def build_manifest(
         "alpine": alpine_block,
         "bridges": bridges,
         "buildings": buildings,
+        "infrastructure": infrastructure,
         "photo": photo,
         "roofs": roofs,
         "schema": SCHEMA,
@@ -393,6 +412,7 @@ def write_manifest(
     lock_path: Path | str = LOCK_PATH,
     buildings_config_path: Path | str = BUILDINGS_CONFIG_PATH,
     bridges_config_path: Path | str = BRIDGES_CONFIG_PATH,
+    infrastructure_config_path: Path | str = INFRASTRUCTURE_CONFIG_PATH,
     photo_config_path: Path | str = PHOTO_CONFIG_PATH,
     roofs_config_path: Path | str = ROOFS_CONFIG_PATH,
     surfaces_config_path: Path | str = SURFACES_CONFIG_PATH,
@@ -418,6 +438,7 @@ def write_manifest(
         lock_path=lock_path,
         buildings_config_path=buildings_config_path,
         bridges_config_path=bridges_config_path,
+        infrastructure_config_path=infrastructure_config_path,
         photo_config_path=photo_config_path,
         roofs_config_path=roofs_config_path,
         surfaces_config_path=surfaces_config_path,

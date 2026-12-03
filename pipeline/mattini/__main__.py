@@ -70,6 +70,7 @@ from mattini import (
     derive,
     download,
     farcolour,
+    infrastructure,
     lock,
     municipality_manifest,
     photo,
@@ -79,6 +80,7 @@ from mattini import (
     sky,
     source_bridges,
     source_buildings,
+    source_infrastructure,
     source_photo,
     source_roofs,
     source_shadows,
@@ -114,6 +116,7 @@ STEPS = {
     "roofs": "measure each building's roof colour from the photo",
     "surfaces": "classify roads, paths, water and rock from swissTLM3D",
     "bridges": "extrude 3D bridge decks from swissTLM3D road and railway lines",
+    "infrastructure": "extrude 3D alpine infrastructure and landmarks from swissTLM3D",
     "surroundings": "build the far terrain's heights from the swissALTIRegio tiles",
     "farcolour": "build the far terrain's colour from the 2 m aerial photo",
     "alpine": "build the 10 m alpine ring heights, 2 m colour and 10 m far capture shadows",
@@ -122,6 +125,7 @@ STEPS = {
 SOURCE_STEPS = (
     "bridges",
     "buildings",
+    "infrastructure",
     "photo",
     "roofs",
     "shadows",
@@ -322,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         terrain.TerrainError,
         buildings.BuildingsError,
         bridges.BridgesError,
+        infrastructure.InfrastructureError,
         photo.PhotoError,
         roofs.RoofsError,
         surfaces.SurfacesError,
@@ -335,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
         source_roofs.SourceRoofsError,
         source_surfaces.SourceSurfacesError,
         source_bridges.SourceBridgesError,
+        source_infrastructure.SourceInfrastructureError,
         derive.DeriveError,
         municipality_manifest.MunicipalityManifestError,
         OSError,
@@ -614,6 +620,16 @@ def _build_step(step: str, raw_root: Path, out_dir: Path) -> Path:
             out_dir,
             progress=progress,
         )
+    elif step == "infrastructure":
+        infrastructure.build_infrastructure(
+            world,
+            datasets,
+            pinned,
+            infrastructure.load_infrastructure_config(),
+            raw_root,
+            out_dir,
+            progress=progress,
+        )
     else:
         shadows.build_shadows(
             world,
@@ -730,6 +746,17 @@ def _build_source(
             source_root,
             progress=progress,
         )
+    elif step == "infrastructure":
+        selected = _default_source_tiles(world, pinned, tiles, area)
+        source_infrastructure.build_source_infrastructure(
+            world,
+            datasets,
+            pinned,
+            selected,
+            raw_root,
+            source_root,
+            progress=progress,
+        )
     elif step == "photo":
         source_photo.build_source_photo(
             world,
@@ -753,13 +780,14 @@ def _build_source(
             progress=progress,
         )
     elif step == "surfaces":
+        selected = _default_source_tiles(world, pinned, tiles, area)
         source_surfaces.build_source_surfaces(
             world,
             datasets,
             pinned,
             raw_root,
             source_root,
-            tiles=tiles,
+            tiles=selected,
             area=area,
             workers=workers,
             progress=progress,

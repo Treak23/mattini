@@ -47,6 +47,7 @@ BLOCK_ORDER = [
     "terrain",
     "buildings",
     "bridges",
+    "infrastructure",
     "photo",
     "surfaces",
     "roofs",

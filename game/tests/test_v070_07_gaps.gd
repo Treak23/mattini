@@ -37,6 +37,7 @@ const OTHER_BLOCKS := {
 	"terrain": "TerrainGrid",
 	"buildings": "BuildingChunks",
 	"bridges": "BridgeChunks",
+	"infrastructure": "InfrastructureChunks",
 	"photo": "PhotoGrid",
 	"surfaces": "SurfaceGrid",
 	"roofs": "BuildingRoofs",
@@ -118,7 +119,12 @@ func _placeholders(credits: String) -> PackedStringArray:
 
 
 func _build_notes() -> Array:
-	return [BuildingLoader.WALLS_NOTE, BridgeLoader.BRIDGES_NOTE, STREAMS_NOTE]
+	return [
+		BuildingLoader.WALLS_NOTE,
+		BridgeLoader.BRIDGES_NOTE,
+		InfrastructureLoader.INFRASTRUCTURE_NOTE,
+		STREAMS_NOTE,
+	]
 
 
 func _far_note(share: String, edition: String) -> String:

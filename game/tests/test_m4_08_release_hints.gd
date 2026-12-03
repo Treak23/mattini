@@ -228,6 +228,13 @@ func test_bridge_chunk_missing() -> void:
 	_assert_hints(BridgeChunks.new, path, "is missing", "python -m mattini bridges")
 
 
+func test_infrastructure_chunk_missing() -> void:
+	_cases += 1
+	var path := CompleteWorld.write(SCRATCH_DIR.path_join("case_%d" % _cases))
+	DirAccess.remove_absolute(path.get_base_dir().path_join(CompleteWorld.INFRASTRUCTURE_FILE))
+	_assert_hints(InfrastructureChunks.new, path, "is missing", "python -m mattini infrastructure")
+
+
 func test_building_chunk_missing() -> void:
 	var path := _write_case("buildings_fixture", _keep)
 	_assert_hints(BuildingChunks.new, path, "is missing", "python -m mattini buildings")

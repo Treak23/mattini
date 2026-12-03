@@ -107,6 +107,7 @@ def test_write_buildings_and_manifest_write_the_fixture_files(tmp_path):
             "alpine",
             "bridges",
             "buildings",
+            "infrastructure",
             "photo",
             "roofs",
             "schema",

@@ -55,6 +55,7 @@ TOP_LEVEL = {
     "alpine",
     "bridges",
     "buildings",
+    "infrastructure",
     "photo",
     "roofs",
     "schema",
@@ -69,6 +70,7 @@ TOP_LEVEL = {
 BLOCKS = sorted(TOP_LEVEL - {"schema", "world", "world_sha256"})
 ALPINE_LINE = '  "alpine": null,'
 BRIDGES_LINE = '  "bridges": null,'
+INFRASTRUCTURE_LINE = '  "infrastructure": null,'
 TREES_LINE = '  "trees": null,'
 SHADOWS_LINE = '  "shadows": null,'
 SURROUNDINGS_LINE = '  "surroundings": null,'  # brief v0.6.0-07's line, before `terrain`
@@ -79,18 +81,18 @@ PREVIOUS = {
     "buildings_fixture": "3079fc6dee98248484d707d78c70b3f89732a94f9b7881ee960181878c63ea16",
     "photo_fixture": "e5da20895a8d0ea13e381d39606beb823392a8db143516960fe00fc93023c5c3",
     "roofs_fixture": "235f82267a6117321b53afd03503230170b06190515a2e9b4b899b9b62c8e3d8",
-    "surfaces_fixture": "5e4c63e28a0857fa22c9f39c184fd830fc32067e681655ab3c54b69d64cae278",
+    "surfaces_fixture": "103d2f058eaf8b0d6f9eeb49b71992e1530070bbfc6f473c22d8452739f23b89",
 }
-# A folder holding only the fixture's sky description: the manifest's SHA-256 and size (1.0.0).
+# A folder holding only the fixture's sky description: the manifest's SHA-256 and size (1.1.0).
 SKY_FIXTURES = {
-    "shadows_fixture": ("ca9f98071733271c8b7facfc1f8a5dc6f59391d4706e210b248979051a210965", 951),
+    "shadows_fixture": ("5fc0d4a7209135e33148555cc71dfedaefb8f586e67215eb93298f9e7ba2fb87", 977),
     "surroundings_fixture": (
-        "94f6243b7dc0e1851943ad40f7c2933ed5a932fe8909e6f93ff0edf34604790d",
-        952,
+        "8b1736aa3aba369cd0cdecb1a7fc0cca3d8b6cf5d3203cee19f0c4fda95aa339",
+        978,
     ),
 }
-# The shadows fixture's committed manifest (1.0.0 replaced trees with bridges): SHA-256 and size.
-SHADOWS_MANIFEST = ("fea64180b436a7fad05f27cfbc01625b83f207aa7091f053e38d9b2c58b7c59b", 2121)
+# The shadows fixture's committed manifest (1.1.0 adds infrastructure): SHA-256 and size.
+SHADOWS_MANIFEST = ("d9890d9cca38e3e204563034ddd7348d3d411f4f2e506b546ad77c11aa4b152a", 2147)
 
 
 def _sky_only(tmp_path, name: str) -> Path:
@@ -134,6 +136,8 @@ def test_an_m3_fixture_s_manifest_is_its_previous_text_with_two_null_lines(name)
     assert lines[lines.index(ALPINE_LINE) + 1] == BRIDGES_LINE, name
     lines.remove(ALPINE_LINE)
     lines.remove(BRIDGES_LINE)
+    assert lines.count(INFRASTRUCTURE_LINE) == 1, name
+    lines.remove(INFRASTRUCTURE_LINE)
     assert lines.count(SURROUNDINGS_LINE) == 1, name
     assert lines[lines.index(SURROUNDINGS_LINE) + 1].startswith('  "terrain": '), name
     lines.remove(SURROUNDINGS_LINE)

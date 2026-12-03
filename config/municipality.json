@@ -9,7 +9,7 @@
     "n_max": 1104000.0,
     "n_min": 1083000.0
   },
-  "municipality_derived_sha256": "81c5665d292e043719dba969394345800c45d9d1f84fddc8da1291ede1007f39",
+  "municipality_derived_sha256": "25357c9b5205bd2428b00b58c7f00d06538869181b5c68d10511a19ac4cc7dcc",
   "outer_tile_count": 441,
   "schema": 1,
   "subsystems": {
@@ -28,6 +28,26 @@
       "sha256": "bd5590cfb7f40da4a099695c6b313e997989d0e03ed102ad83d8774cef461966",
       "triangles": 302130,
       "vertices": 156420
+    },
+    "infrastructure": {
+      "chunks": 91,
+      "counts": {
+        "barriers": 1198,
+        "cableways": 34,
+        "crosses": 3,
+        "dams": 39,
+        "galleries": 11,
+        "heliports": 1,
+        "platforms": 20,
+        "power_lines": 10,
+        "railways": 150,
+        "stations": 49
+      },
+      "file": "infrastructure/municipality.json",
+      "landmarks": 232,
+      "sha256": "e413efe573d7bdd1f96c58a3814d20fd877f6eb18d513d64f331c5d9d8ed5866",
+      "triangles": 203852,
+      "vertices": 119258
     },
     "photo": {
       "file": "photo/municipality.json",
@@ -49,7 +69,7 @@
     },
     "surfaces": {
       "file": "surfaces/municipality.json",
-      "sha256": "91a966ac97f6255c5cd911d974f61fd8ce1cc00bd8c386bc6eed0311647ccf22",
+      "sha256": "7344c44159bcc9f7cbbe3225943b7a0f49aae1b0916201553a4681489c37a6d3",
       "tiles": 466
     },
     "surroundings_colour": {

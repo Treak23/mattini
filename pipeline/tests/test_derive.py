@@ -21,12 +21,14 @@ from mattini import (
     alpine,
     bridges,
     buildings,
+    infrastructure,
     photo,
     roofs,
     sentinel,
     shadows,
     source_bridges,
     source_buildings,
+    source_infrastructure,
     source_photo,
     source_roofs,
     source_shadows,
@@ -78,7 +80,50 @@ TLM_SCHEMAS = {
     ),
     "TLM_EISENBAHN": (
         "3D MultiLineString",
-        {"UUID": "str:38", "OBJEKTART": "int32", "KUNSTBAUTE": "int32"},
+        {
+            "UUID": "str:38",
+            "OBJEKTART": "int32",
+            "KUNSTBAUTE": "int32",
+            "ANZAHL_SPUREN": "int32",
+            "ZAHNRADBAHN": "int32",
+            "STANDSEILBAHN": "int32",
+            "NAME": "str:64",
+        },
+    ),
+    "TLM_VERKEHRSBAUTE_PLY": ("3D MultiPolygon", {"UUID": "str:38", "OBJEKTART": "int32"}),
+    "TLM_UEBRIGE_BAHN": (
+        "3D MultiLineString",
+        {
+            "UUID": "str:38",
+            "OBJEKTART": "int32",
+            "AUSSER_BETRIEB": "int32",
+            "STUFE": "int32",
+            "NAME": "str:64",
+        },
+    ),
+    "TLM_LEITUNG": ("3D MultiLineString", {"UUID": "str:38", "OBJEKTART": "int32"}),
+    "TLM_VERSORGUNGSBAUTE_PKT": (
+        "3D Point",
+        {"UUID": "str:38", "OBJEKTART": "int32", "NAME": "str:64"},
+    ),
+    "TLM_VERBAUUNG": ("3D MultiLineString", {"UUID": "str:38", "OBJEKTART": "int32"}),
+    "TLM_MAUER": ("3D MultiLineString", {"UUID": "str:38", "OBJEKTART": "int32"}),
+    "TLM_STAUBAUTE": (
+        "3D MultiPolygon",
+        {"UUID": "str:38", "OBJEKTART": "int32", "NAME": "str:64"},
+    ),
+    "TLM_EINZELOBJEKT": ("3D Point", {"UUID": "str:38", "OBJEKTART": "int32", "NAME": "str:64"}),
+    "TLM_VERKEHRSAREAL": (
+        "3D MultiPolygon",
+        {"UUID": "str:38", "OBJEKTART": "int32", "NAME": "str:64"},
+    ),
+    "TLM_HALTESTELLE": (
+        "3D Point",
+        {"UUID": "str:38", "OBJEKTART": "int32", "NAME": "str:64", "HOEHE": "float"},
+    ),
+    "TLM_NAME_PKT": (
+        "3D Point",
+        {"UUID": "str:38", "OBJEKTART": "int32", "NAME": "str:64", "HOEHE": "float"},
     ),
 }
 
@@ -391,6 +436,17 @@ def _setup_synthetic_village(tmp_path: Path) -> dict:
             },
         ],
         "TLM_EISENBAHN": [],
+        "TLM_VERKEHRSBAUTE_PLY": [],
+        "TLM_UEBRIGE_BAHN": [],
+        "TLM_LEITUNG": [],
+        "TLM_VERSORGUNGSBAUTE_PKT": [],
+        "TLM_VERBAUUNG": [],
+        "TLM_MAUER": [],
+        "TLM_STAUBAUTE": [],
+        "TLM_EINZELOBJEKT": [],
+        "TLM_VERKEHRSAREAL": [],
+        "TLM_HALTESTELLE": [],
+        "TLM_NAME_PKT": [],
         "TLM_FLIESSGEWAESSER": [
             {
                 "uuid": "{W1000000-0000-4000-8000-000000000001}",
@@ -493,6 +549,9 @@ def test_village_target_byte_for_byte_parity(tmp_path: Path, monkeypatch: pytest
         world, datasets, lock, raw_root, source_root, tiles=env["tiles"], area="village", workers=1
     )
     source_bridges.build_source_bridges(world, datasets, lock, env["tiles"], raw_root, source_root)
+    source_infrastructure.build_source_infrastructure(
+        world, datasets, lock, env["tiles"], raw_root, source_root
+    )
     source_shadows.build_source_shadows(
         datasets,
         lock,
@@ -624,6 +683,26 @@ def test_village_target_byte_for_byte_parity(tmp_path: Path, monkeypatch: pytest
         },
     }
     bridges.build_bridges(world, datasets, lock, bridges_cfg, raw_root, legacy_out)
+
+    inf_expected = {
+        c["tile"]: c["sha256"]
+        for c in json.loads((derived_out / "infrastructure" / "village.json").read_text("utf-8"))[
+            "chunks"
+        ]
+    }
+    infra_cfg = {
+        "schema": 1,
+        "areas": {
+            "village": {
+                "computed_for": {
+                    "inputs_sha256": entry_sha256(lock["datasets"]["swisstlm3d"]),
+                    "world_sha256": world_sha,
+                },
+                "expected_sha256": inf_expected,
+            }
+        },
+    }
+    infrastructure.build_infrastructure(world, datasets, lock, infra_cfg, raw_root, legacy_out)
 
     shd_block = json.loads((derived_out / "shadows" / "village.json").read_text("utf-8"))
     shadows_cfg = {
@@ -1270,6 +1349,60 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
             encoding="utf-8",
         )
 
+    # 6b. source_infrastructure (valley and outer_swiss have one chunk, outer_italian empty)
+    (source_root / "infrastructure").mkdir(parents=True, exist_ok=True)
+    for tile in all_tiles:
+        e_km, n_km = (int(p) for p in tile.split("-"))
+        box_dict = {
+            "e_max": float((e_km + 1) * 1000),
+            "e_min": float(e_km * 1000),
+            "n_max": float((n_km + 1) * 1000),
+            "n_min": float(n_km * 1000),
+        }
+        counts = infrastructure.empty_counts()
+        if tile == outer_italian:
+            inf_bytes = b""
+            inf_verts, inf_tris = 0, 0
+            inf_file = None
+            inf_sha = None
+        else:
+            box_mesh = infrastructure.make_box(
+                e_km * 1000.0 + 250.0,
+                n_km * 1000.0 + 350.0,
+                1500.0,
+                1502.0,
+                1.0,
+                1.0,
+                world,
+                (180, 180, 180, infrastructure.MAT_STEEL),
+            )
+            assert box_mesh is not None
+            inf_bytes, inf_verts, inf_tris = infrastructure.pack_chunk([box_mesh])
+            inf_file = f"{tile}.bin"
+            inf_sha = _sha(inf_bytes)
+            counts["railways"] = 1
+            (source_root / "infrastructure" / inf_file).write_bytes(inf_bytes)
+        (source_root / "infrastructure" / f"{tile}.json").write_text(
+            json.dumps(
+                {
+                    "counts": counts,
+                    "entry_sha256": tlm_entry_sha,
+                    "file": inf_file,
+                    "format": infrastructure.FORMAT,
+                    "landmarks": [],
+                    "lv95_box": box_dict,
+                    "sha256": inf_sha,
+                    "source": infrastructure._tlm_source(datasets, lock["datasets"]["swisstlm3d"]),
+                    "tile": tile,
+                    "triangles": inf_tris,
+                    "vertices": inf_verts,
+                    "world_sha256": world_sha,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
     # Sentinel-2 mosaic for sur_box (1800 x 1800 at 10 m) with a small nodata corner to test fallback
     s_pixels = np.full((1800, 1800, 3), (90, 110, 130), dtype=np.uint8)
     s_valid = np.ones((1800, 1800), dtype=bool)
@@ -1364,6 +1497,11 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
     assert [c["tile"] for c in br_block["chunks"]] == [outer_swiss, valley_tile]
     assert not (out_dir / "bridges" / f"{outer_italian}.bin").exists()
 
+    inf_block = json.loads((out_dir / "infrastructure" / "municipality.json").read_text("utf-8"))
+    assert [c["tile"] for c in inf_block["chunks"]] == [outer_swiss, valley_tile]
+    assert inf_block["counts"]["railways"] == 2
+    assert not (out_dir / "infrastructure" / f"{outer_italian}.bin").exists()
+
     # Surroundings heights NaN cutout, Sentinel-2 attribution + nodata-only band fallback, far shadows
     sur_h = json.loads((out_dir / "surroundings" / "municipality.json").read_text("utf-8"))
     assert sur_h["cut_tiles"] == all_tiles
@@ -1406,7 +1544,16 @@ def test_derive_municipality_end_to_end_mixed_tiers_and_surroundings(tmp_path: P
     assert sentinel.ATTRIBUTION not in sur_c_no_s2["colour_source"]["attribution"]
 
     # Stale sidecar entry_sha256 is refused across every source subsystem
-    for subdir in ("terrain", "photo", "surfaces", "shadows", "buildings", "roofs", "bridges"):
+    for subdir in (
+        "terrain",
+        "photo",
+        "surfaces",
+        "shadows",
+        "buildings",
+        "roofs",
+        "bridges",
+        "infrastructure",
+    ):
         sidecar_path = source_root / subdir / f"{valley_tile}.json"
         original = sidecar_path.read_text(encoding="utf-8")
         tampered = json.loads(original)

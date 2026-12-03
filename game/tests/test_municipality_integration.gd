@@ -71,6 +71,19 @@ func test_mini_municipality_loads_and_wires_scene_cleanly() -> void:
 	assert_not_null(bridge_mat.get_shader_parameter("tiled_photo_valley"))
 	assert_not_null(bridge_mat.get_shader_parameter("tiled_photo_index"))
 
+	var infra_node := scene.get_node_or_null(InfrastructureLoader.NODE_NAME) as Node3D
+	assert_not_null(infra_node, "Infrastructure node created")
+	assert_gt(infra_node.get_child_count(), 0, "Infrastructure has mesh chunks")
+	var labels_node := scene.get_node_or_null("UI/LandmarkLabels") as LandmarkLabels
+	assert_not_null(labels_node, "LandmarkLabels mounted inside UI")
+	if labels_node != null:
+		assert_false(labels_node.visible, "LandmarkLabels hidden by default")
+		assert_eq(labels_node.landmarks.size(), 1, "LandmarkLabels receives manifest landmarks")
+		labels_node.toggle()
+		assert_true(labels_node.visible, "LandmarkLabels toggles visible")
+		labels_node.toggle()
+		assert_false(labels_node.visible, "LandmarkLabels toggles hidden again")
+
 	# Ground priority: valley (125 m) -> outer (220 m) -> surroundings (350 m)
 	assert_almost_eq(scene._ground_height(500.0, -500.0), 125.0, 0.05, "valley tile height")
 	assert_almost_eq(scene._ground_height(1500.0, -500.0), 220.0, 0.05, "outer tile height")
@@ -336,6 +349,33 @@ static func _build_synthetic_municipality(root: String) -> String:
 	br_bytes.append_array(br_idx.to_byte_array())
 	var br_sha := _write_bytes(root.path_join("bridges/2623-1096.bin"), br_bytes)
 
+	var infra_bytes := PackedByteArray()
+	infra_bytes.resize(16 * 8 + 12 * 12)
+	var infra_at := 0
+	var infra_corners := [
+		Vector3(500, 126, -500),
+		Vector3(502, 126, -500),
+		Vector3(502, 126, -502),
+		Vector3(500, 126, -502),
+		Vector3(500, 128, -500),
+		Vector3(502, 128, -500),
+		Vector3(502, 128, -502),
+		Vector3(500, 128, -502),
+	]
+	for p: Vector3 in infra_corners:
+		for axis in 3:
+			infra_bytes.encode_float(infra_at, p[axis])
+			infra_at += 4
+		infra_bytes[infra_at] = 190
+		infra_bytes[infra_at + 1] = 190
+		infra_bytes[infra_at + 2] = 190
+		infra_bytes[infra_at + 3] = 1
+		infra_at += 4
+	for idx: int in br_idx:
+		infra_bytes.encode_u32(infra_at, idx)
+		infra_at += 4
+	var infra_sha := _write_bytes(root.path_join("infrastructure/2623-1096.bin"), infra_bytes)
+
 	# Surroundings: 2622000..2626000 x 1095000..1098000 (50m -> 81x61), cut_tiles for the 2 tiles.
 	var s_cols := 81
 	var s_rows := 61
@@ -525,7 +565,15 @@ static func _build_synthetic_municipality(root: String) -> String:
 		"surfaces":
 		{
 			"area": "municipality",
-			"classes": {"0": "none", "1": "rock", "2": "water", "3": "path", "4": "road"},
+			"classes":
+			{
+				"0": "none",
+				"1": "rock",
+				"2": "water",
+				"3": "path",
+				"4": "road",
+				"5": "glacier",
+			},
 			"flow_cell_m": 2.0,
 			"flow_encoding": "downstream-bearing-1.5deg",
 			"format": "tiled-png-l8",
@@ -706,6 +754,54 @@ static func _build_synthetic_municipality(root: String) -> String:
 				}
 			],
 			"format": "mesh-f32-u32-le",
+			"lv95_box": tile_box,
+			"source":
+			{
+				"attribution": "© swisstopo",
+				"collection": "ch.swisstopo.swisstlm3d",
+				"dataset": "swisstlm3d",
+				"edition": "2026-02",
+				"file": "swisstlm3d.zip",
+				"sha256": "b".repeat(64),
+			},
+			"world_sha256": world_sha,
+		},
+		"infrastructure":
+		{
+			"area": "municipality",
+			"chunks":
+			[
+				{
+					"file": "infrastructure/2623-1096.bin",
+					"sha256": infra_sha,
+					"tile": "2623-1096",
+					"triangles": 12,
+					"vertices": 8,
+				}
+			],
+			"counts":
+			{
+				"barriers": 1,
+				"cableways": 0,
+				"crosses": 0,
+				"dams": 0,
+				"galleries": 0,
+				"heliports": 0,
+				"platforms": 0,
+				"power_lines": 0,
+				"railways": 2,
+				"stations": 1,
+			},
+			"format": "mesh-rgba-f32-u32-le",
+			"landmarks":
+			[
+				{
+					"elevation_m": 1608,
+					"kind": "station",
+					"local": [500.0, 126.0, -500.0],
+					"name": "Zermatt",
+				}
+			],
 			"lv95_box": tile_box,
 			"source":
 			{

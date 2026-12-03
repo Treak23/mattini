@@ -286,7 +286,7 @@ def test_non_village_asymmetric_fractional_alpine_startup_line_passes(tmp_path):
     even with a non-village area, asymmetric sizes, and fractional metre spacings."""
     manifest = {**MANIFEST, "alpine": NON_VILLAGE_ALPINE}
     root = _tree(tmp_path, manifest)
-    lines = (*PACK_LINES, *LINES[:8], NON_VILLAGE_ALPINE_LINE)
+    lines = (*PACK_LINES, *LINES[:9], NON_VILLAGE_ALPINE_LINE)
     result = _run(tmp_path, root, lines)
     assert result.returncode == 0, result.stdout
     assert f"started: {NON_VILLAGE_ALPINE_LINE}" in result.stdout
@@ -321,7 +321,7 @@ def test_non_village_asymmetric_fractional_alpine_startup_line_passes(tmp_path):
 def test_non_village_alpine_wrong_or_missing_line_fails(tmp_path, twin):
     manifest = {**MANIFEST, "alpine": NON_VILLAGE_ALPINE}
     root = _tree(tmp_path, manifest)
-    expected = (*PACK_LINES, *LINES[:8], NON_VILLAGE_ALPINE_LINE)
+    expected = (*PACK_LINES, *LINES[:9], NON_VILLAGE_ALPINE_LINE)
     printed = [twin if line == NON_VILLAGE_ALPINE_LINE else line for line in expected]
     result = _run(tmp_path, root, [line for line in printed if line is not None])
     assert result.returncode != 0

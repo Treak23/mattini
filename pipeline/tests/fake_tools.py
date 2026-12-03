@@ -241,6 +241,12 @@ RENDER_PASSING = {
         )
     ],
     "render_bridges": ["RENDER bridges: PASS changed_samples=412 max_diff=0.3120"],
+    "render_infrastructure": [
+        (
+            "RENDER infrastructure: PASS day_concrete_lum=197.9 night_amber_lum=248.0 "
+            "night_green_lum=226.3 labels=2 label_px=426"
+        )
+    ],
     "render_distance": [
         "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px); shadow diff 24.5"
     ],
@@ -548,6 +554,11 @@ MANIFEST = {
             {"buildings": 486, "triangles": 78910},
         ],
     },
+    "infrastructure": {
+        "area": "village",
+        "chunks": [{"triangles": 1200}, {"triangles": 800}],
+        "counts": {"barriers": 8, "cableways": 5, "railways": 12},
+    },
     "photo": {"area": "village", "cell_m": 0.2, "columns": 10000, "rows": 15000},
     "roofs": {
         "area": "village",
@@ -586,6 +597,10 @@ STARTUP_LINES = (
     f"mattini {VERSION}: terrain village loaded, 4001 x 6001 vertices at 0.5 m",
     f"mattini {VERSION}: buildings village loaded, 1486 buildings in 2 chunks, 178910 triangles",
     f"mattini {VERSION}: bridges village loaded, 7 bridges in 2 chunks, 280 triangles",
+    (
+        f"mattini {VERSION}: infrastructure village loaded, 12 rail segments, 5 cableways, "
+        "8 barriers in 2 chunks, 2000 triangles"
+    ),
     f"mattini {VERSION}: photo village loaded, 10000 x 15000 texels at 0.2 m",
     f"mattini {VERSION}: surfaces village loaded, 4000 x 6000 cells at 0.5 m",
     f"mattini {VERSION}: roofs village loaded, 1485 of 1486 buildings coloured",

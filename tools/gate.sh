@@ -24,7 +24,7 @@
 # exist). Every output is read with the ANSI codes and a CR at the end of a line removed, so
 # a CR LF run (a Windows console) reads as an LF one (V1-G-07).
 #
-# The render step runs last (SPEC §12, §13 row 38; brief M3-R1-fix-3): six SceneTree scripts
+# The render step runs last (SPEC §12, §13 row 38; brief M3-R1-fix-3): seven SceneTree scripts
 # under game/tests/render/ render a synthetic world (Compatibility renderer on Mesa's llvmpipe,
 # under xvfb-run) and measure, by number, where the photo, the water class, the capture-shadow
 # lift and the crowns' colour land, whether the crowns are drawn, which way and how fast the
@@ -388,8 +388,8 @@ gut_run() {
 	return "$status"
 }
 
-# The render step's six scripts (the photo and the water class, the lift, the flow, the trees,
-# the distance, the surroundings) and
+# The render step's seven scripts (the photo and the water class, the lift, the flow, the bridges,
+# the distance, the surroundings, the infrastructure) and
 # the checks each prints; the timeout, in seconds, kills a script that hangs (a SceneTree script
 # that fails in _initialize can run on with no output, brain.md H25), 10 s later by force.
 # RENDER_FPS is the fixed frame rate every script runs at (--fixed-fps), so that shader TIME is
@@ -458,7 +458,8 @@ render_step() {
 	render_script res://tests/render/render_flow.gd flow || return 1
 	render_script res://tests/render/render_bridges.gd bridges || return 1
 	render_script res://tests/render/render_distance.gd distance || return 1
-	render_script res://tests/render/render_surroundings.gd surroundings
+	render_script res://tests/render/render_surroundings.gd surroundings || return 1
+	render_script res://tests/render/render_infrastructure.gd infrastructure
 }
 
 step "uv lock --check" uv lock --check --project pipeline

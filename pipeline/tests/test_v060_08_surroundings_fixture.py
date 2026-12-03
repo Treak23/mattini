@@ -48,8 +48,8 @@ FIXTURE = REPO / "tests" / "shared" / "surroundings_fixture"
 MANIFEST = FIXTURE / "generated" / "manifest.json"
 DESCRIPTION = FIXTURE / "generated" / "surroundings" / "fixture.json"
 COLOUR = FIXTURE / "generated" / "surroundings" / "fixture_colour.jpg"
-# Re-pinned in 1.0.0 when manifest replaced `"trees": null` with `"bridges": null`.
-MANIFEST_SHA256 = "d8a9aca8adcf274913fe315c614f5390674ea8119b58a9279f404c47fb95ea43"
+# Re-pinned in 1.1.0 when manifest added `"infrastructure": null`.
+MANIFEST_SHA256 = "4119b290ba769b34c0f559f1b9f027fd1e5fed3e8454c3df95d713f948b72632"
 COLOUR_SHA256 = "c1d7cf77c72e23a70f650dce87e9027020353ff2cca63cfacdcebdcc64797781"
 COLOUR_KEYS = {
     "colour_cell_m",

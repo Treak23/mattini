@@ -2,6 +2,7 @@
   "alpine": null,
   "bridges": null,
   "buildings": null,
+  "infrastructure": null,
   "photo": null,
   "roofs": null,
   "schema": 1,

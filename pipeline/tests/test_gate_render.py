@@ -56,6 +56,10 @@ CLASSES = "RENDER classes: PASS agreement 83091 of 83427"
 LIFT = "RENDER lift: PASS correlation 1.0000"
 FLOW = "RENDER flow: PASS the ripples' shift in 0.25 s"
 BRIDGES = "RENDER bridges: PASS changed_samples=412 max_diff=0.3120"
+INFRASTRUCTURE = (
+    "RENDER infrastructure: PASS day_concrete_lum=197.9 night_amber_lum=248.0 "
+    "night_green_lum=226.3 labels=2 label_px=426"
+)
 DISTANCE = "RENDER distance: PASS visible at 2 km (8420 px), 6 km (2140 px), 25 km (420 px)"
 SURROUNDINGS = "RENDER surroundings: PASS cut=0/45698px lift_corr=1.0000"
 SCRIPT = "--rendering-method gl_compatibility --resolution 1280x720 -s res://tests/render/"
@@ -93,9 +97,10 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
         "render_bridges.gd",
         "render_distance.gd",
         "render_surroundings.gd",
+        "render_infrastructure.gd",
     ]
-    photo, lift, flow, bridges, distance, surroundings = scripts
-    for script in (photo, lift, flow, bridges, distance, surroundings):
+    photo, lift, flow, bridges, distance, surroundings, infrastructure = scripts
+    for script in (photo, lift, flow, bridges, distance, surroundings, infrastructure):
         assert script.startswith("xvfb-run -d timeout --kill-after=10 180 "), script
         assert "--audio-driver Dummy" in script
     assert photo.endswith(SCRIPT + "render_photo.gd")
@@ -104,9 +109,10 @@ def test_five_passing_scripts_pass_and_each_runs_under_xvfb_run(tmp_path):
     assert bridges.endswith(SCRIPT + "render_bridges.gd")
     assert distance.endswith(SCRIPT + "render_distance.gd")
     assert surroundings.endswith(SCRIPT + "render_surroundings.gd")
+    assert infrastructure.endswith(SCRIPT + "render_infrastructure.gd")
     assert PHOTO in done.stdout and CLASSES in done.stdout and LIFT in done.stdout
     assert FLOW in done.stdout and BRIDGES in done.stdout and DISTANCE in done.stdout
-    assert SURROUNDINGS in done.stdout
+    assert SURROUNDINGS in done.stdout and INFRASTRUCTURE in done.stdout
 
 
 @pytest.mark.parametrize(("auto_display", "expected_flag"), [("1", "-d"), ("0", "-a")])
@@ -115,7 +121,7 @@ def test_gate_selects_xvfb_flag_by_auto_display_support(tmp_path, auto_display, 
     done = _gate(tmp_path, env={"FAKE_XVFB_AUTO_DISPLAY": auto_display})
     _passes(done)
     scripts = _scripts_run(tmp_path)
-    assert len(scripts) == 6
+    assert len(scripts) == 7
     for script in scripts:
         assert script.startswith(f"xvfb-run {expected_flag} timeout --kill-after=10 180 "), script
 
@@ -229,7 +235,7 @@ def test_only_the_value_1_skips(tmp_path, value):
 def test_where_xvfb_run_is_found_the_variable_changes_nothing(tmp_path):
     done = _gate(tmp_path / "passing", env={"MATTINI_SKIP_RENDER": "1"})
     _passes(done)
-    assert len(_scripts_run(tmp_path / "passing")) == 6
+    assert len(_scripts_run(tmp_path / "passing")) == 7
     assert "SKIPPED" not in done.stdout
     assert "MATTINI_SKIP_RENDER=1 is set but xvfb-run is here" in done.stdout
     failing = _gate(

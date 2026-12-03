@@ -55,6 +55,7 @@ const REFUSALS := {
 	"terrain": "TerrainGrid",
 	"buildings": "BuildingChunks",
 	"bridges": "BridgeChunks",
+	"infrastructure": "InfrastructureChunks",
 	"photo": "PhotoGrid",
 	"surfaces": "SurfaceGrid",
 	"roofs": "BuildingRoofs",
@@ -151,7 +152,12 @@ func _placeholders(credits: String) -> PackedStringArray:
 
 ## The three notes that describe the build, as the credits always list them.
 func _build_notes() -> Array:
-	return [BuildingLoader.WALLS_NOTE, BridgeLoader.BRIDGES_NOTE, STREAMS_NOTE]
+	return [
+		BuildingLoader.WALLS_NOTE,
+		BridgeLoader.BRIDGES_NOTE,
+		InfrastructureLoader.INFRASTRUCTURE_NOTE,
+		STREAMS_NOTE,
+	]
 
 
 ## The far colour's note as the credits write it, for a share's words and the colour's edition.
@@ -191,7 +197,7 @@ func _startup_line() -> String:
 ## The manifest change that refuses only [param block] (a block of REFUSALS).
 func _refusing(block: String) -> Callable:
 	match block:
-		"terrain", "buildings", "bridges", "photo", "roofs":
+		"terrain", "buildings", "bridges", "infrastructure", "photo", "roofs":
 			return func(m: Dictionary) -> void: m[block] = null
 		"surfaces", "shadows":
 			return func(m: Dictionary) -> void: m[block]["sha256"] = "0".repeat(64)
@@ -249,7 +255,7 @@ func test_the_note_gives_the_block_s_share_and_the_colour_s_edition() -> void:
 	)["credits"]
 	assert_string_contains(last, edition_s, "the heights' edition 2026-06 is not the colour's")
 	var notes := _placeholders(last)
-	assert_eq(notes.size(), 5, "the far and alpine colour notes are there")
+	assert_eq(notes.size(), 6, "the far and alpine colour notes are there")
 	assert_false(notes[notes.size() - 2].contains("2026"), "and never names the heights' edition")
 
 

@@ -41,6 +41,7 @@ TOP_LEVEL = {
     "alpine",
     "bridges",
     "buildings",
+    "infrastructure",
     "photo",
     "roofs",
     "schema",
@@ -62,13 +63,13 @@ FIXTURES = {
         "world": "world.json",
         "configs": {"terrain_config_path": "terrain.json"},
         "built": ["terrain"],
-        "sha256": "fd60bfd84e912f77eaf47f6ae4755b32db4df4a606b2f46c07227b7e9be3c11f",
+        "sha256": "9bf1e571a9071c1a4b0cd3a9097c2a5e41e1b7fde0daf5bab6942520f78068b3",
     },
     "terrain_fixture_nw": {
         "world": "world.json",
         "configs": {"terrain_config_path": "terrain.json"},
         "built": ["terrain"],
-        "sha256": "cf3ed17c9b6868b3c3e1661b67cb51f6f4ce89da5373d0c65f6e9dff62259cb9",
+        "sha256": "72c91232914e68011b1d8842c3cada9214ed749cb1fdcaa85c6571be37e64f9c",
     },
     "buildings_fixture": {
         "world": "world.json",
@@ -77,13 +78,13 @@ FIXTURES = {
             "buildings_config_path": "buildings.json",
         },
         "built": ["buildings"],
-        "sha256": "e54825909485944a8bb225a2ce4b83973ff9bda9f4b3e01d9f6de4baf01ab19c",
+        "sha256": "6bb4b3f2920172c020a80c42d32bd52d4cc2fad20c860c779053a12f4bfb3004",
     },
     "photo_fixture": {
         "world": "world.json",
         "configs": {"photo_config_path": "photo.json"},
         "built": ["photo"],
-        "sha256": "83b8349d17318043eb0daeb0b76d1dfd095209253dee62b32382e9b3ad2259c0",
+        "sha256": "cd520fe14155536001297adc650e71b19e275f0bbc5f54f120214c827b70057a",
     },
     "roofs_fixture": {
         # the buildings fixture's world and area (its photo.json describes the synthetic
@@ -95,13 +96,13 @@ FIXTURES = {
             "roofs_config_path": "roofs.json",
         },
         "built": ["buildings", "roofs"],
-        "sha256": "549d301a03508bf62bc152304760780611e31db1edb09ae778c5e351e1ce5b14",
+        "sha256": "62201e7eda67cd9f4fa85b86e2216fbbf8f8379ddf120d70183083d9e51c07ab",
     },
     "surfaces_fixture": {
         "world": "world.json",
         "configs": {"surfaces_config_path": "surfaces.json"},
         "built": ["surfaces"],
-        "sha256": "31304ff928acea2fb3965f06e4ff5161d2796f1e85bcb923496726aa0a243fe9",
+        "sha256": "798296f11d1c8cca598fc886c762a00a1b86c2d53f6ad6e20a976d911bd4b66d",
     },
 }
 

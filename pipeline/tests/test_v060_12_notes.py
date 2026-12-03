@@ -35,6 +35,7 @@ TEMPLATE = REPO / "tools" / "release_notes.md"
 MAIN_GD = REPO / "game" / "scripts" / "main.gd"
 WALLS_GD = REPO / "game" / "scripts" / "buildings" / "building_loader.gd"
 BRIDGES_GD = REPO / "game" / "scripts" / "bridges" / "bridge_loader.gd"
+INFRA_GD = REPO / "game" / "scripts" / "infrastructure" / "infrastructure_loader.gd"
 SURROUNDINGS_CONFIG = REPO / "config" / "surroundings.json"
 ALPINE_CONFIG = REPO / "config" / "alpine.json"
 DATASETS_CONFIG = REPO / "config" / "datasets.json"
@@ -50,6 +51,7 @@ START_SENTENCE = (
 FIXED_NOTES = {
     "WALLS_NOTE": WALLS_GD,
     "BRIDGES_NOTE": BRIDGES_GD,
+    "INFRASTRUCTURE_NOTE": INFRA_GD,
     "STREAMS_NOTE": MAIN_GD,
 }
 

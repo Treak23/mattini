@@ -251,6 +251,7 @@ def test_the_fixture_is_what_its_files_say():
         "alpine",
         "bridges",
         "buildings",
+        "infrastructure",
         "photo",
         "roofs",
         "schema",
@@ -265,6 +266,7 @@ def test_the_fixture_is_what_its_files_say():
     assert [key for key in sorted(manifest) if manifest[key] is None] == [
         "alpine",
         "bridges",
+        "infrastructure",
         "photo",
         "shadows",
         "sky",

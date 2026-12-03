@@ -61,6 +61,7 @@ const DEPRECATION := "instance_reset_physics_interpolation() is deprecated"
 const ABSENT_BLOCKS := [
 	"TerrainGrid: ",
 	"BridgeChunks: ",
+	"InfrastructureChunks: ",
 	"PhotoGrid: ",
 	"SurfaceGrid: ",
 	"BuildingRoofs: ",

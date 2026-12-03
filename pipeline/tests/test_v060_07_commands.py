@@ -99,6 +99,7 @@ PIPELINE_ORDER = [
     "roofs",
     "surfaces",
     "bridges",
+    "infrastructure",
     "surroundings",
     "farcolour",
     "alpine",

@@ -54,7 +54,7 @@ build on GitHub's machine, and its log is the delivery's proof.
       `download tlm`, `download regio` and `download farphoto` (from 0.6.0 the last two:
       swissALTIRegio and SWISSIMAGE at 2 m, the far terrain's and alpine ring's inputs), then the
       steps in this order: `terrain`, `buildings`, `photo`, `roofs`, `surfaces`, `bridges`,
-      `surroundings`, `farcolour`, `alpine`, `shadows`, `sky`, then `manifest` (the workflow's
+      `infrastructure`, `surroundings`, `farcolour`, `alpine`, `shadows`, `sky`, then `manifest` (the workflow's
       order, pinned by `pipeline/tests/test_release_workflow.py`).
 - [ ] Every built output has its designed value: the village heights at 0.5 m `b6334c1f…`
       (SPEC §8); the six building chunks (`config/buildings.json`); from M3, the photo's

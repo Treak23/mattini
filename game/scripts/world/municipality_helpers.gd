@@ -105,6 +105,7 @@ static func print_startup_lines(
 	grid: TerrainGrid,
 	buildings: BuildingChunks,
 	bridges: BridgeChunks,
+	infra: InfrastructureChunks,
 	photo: PhotoGrid,
 	surfaces: SurfaceGrid,
 	roofs: BuildingRoofs,
@@ -153,6 +154,18 @@ static func print_startup_lines(
 				% [v, bridges.area, count, bridges.chunks.size(), triangles]
 			)
 		)
+	if infra != null:
+		var triangles := 0
+		for chunk: Dictionary in infra.chunks:
+			triangles += chunk["indices"].size() / 3
+		var rail := int(infra.counts.get("railways", 0))
+		var cable := int(infra.counts.get("cableways", 0))
+		var barrier := int(infra.counts.get("barriers", 0))
+		var infra_fmt := (
+			"mattini %s: infrastructure %s loaded, %d rail segments, %d cableways,"
+			+ " %d barriers in %d chunks, %d triangles"
+		)
+		print(infra_fmt % [v, infra.area, rail, cable, barrier, infra.chunks.size(), triangles])
 	if photo != null:
 		if photo.is_tiled:
 			print(
@@ -255,3 +268,89 @@ static func print_startup_lines(
 					% ([v, entry[0]] + heights + colour)
 				)
 			)
+
+
+## Collects sorted, deduplicated dataset credit lines for every loaded block.
+static func credited(
+	manifest_path: String,
+	far_colour_credit: String,
+	sentinel_attribution: String,
+	grid: TerrainGrid,
+	buildings: BuildingChunks,
+	bridges: BridgeChunks,
+	infra: InfrastructureChunks,
+	photo: PhotoGrid,
+	surfaces: SurfaceGrid,
+	roofs: BuildingRoofs,
+	shadows: CaptureShadowGrid,
+	far: SurroundingsGrid,
+	alpine: AlpineGrid
+) -> PackedStringArray:
+	var lines := {}
+	if grid != null:
+		var source := _terrain_source(manifest_path)
+		lines[_dataset_line(source.get("dataset"), source.get("edition"), grid.attribution)] = true
+	for block: Variant in [buildings, bridges, infra, photo, surfaces, roofs]:
+		if block != null:
+			lines[_dataset_line(block.dataset, block.edition, block.attribution)] = true
+	if photo != null:
+		var photo_s2 := _photo_sentinel_credit_line(manifest_path, sentinel_attribution)
+		if not photo_s2.is_empty():
+			lines[photo_s2] = true
+	if shadows != null:
+		var editions := shadows.editions.duplicate()
+		editions.sort()
+		var edition := editions[0]
+		if editions.size() > 1 and editions[editions.size() - 1] != edition:
+			edition += "-" + editions[editions.size() - 1]
+		lines[_dataset_line(shadows.dataset, edition, shadows.attribution)] = true
+	for ring: Variant in [far, alpine]:
+		if ring != null:
+			lines[_dataset_line(ring.dataset, ring.edition, ring.attribution)] = true
+			var colour := _dataset_line(
+				far_colour_credit, ring.colour_edition, ring.colour_attribution
+			)
+			lines[colour] = true
+			if ring is SurroundingsGrid:
+				var s2_line := sentinel_credit_line(ring as SurroundingsGrid)
+				if not s2_line.is_empty():
+					lines[s2_line] = true
+	var sorted := PackedStringArray(lines.keys())
+	sorted.sort()
+	return sorted
+
+
+static func _dataset_line(dataset: Variant, edition: Variant, attribution: String) -> String:
+	return "%s %s, %s" % [dataset, edition, attribution]
+
+
+static func _terrain_source(manifest_path: String) -> Dictionary:
+	var data := manifest_dict(manifest_path)
+	var terrain: Variant = data.get("terrain")
+	if typeof(terrain) != TYPE_DICTIONARY or typeof(terrain.get("source")) != TYPE_DICTIONARY:
+		return {}
+	return terrain["source"]
+
+
+static func _photo_sentinel_credit_line(
+	manifest_path: String, sentinel_attribution: String
+) -> String:
+	var pb: Variant = manifest_dict(manifest_path).get("photo")
+	if not pb is Dictionary:
+		return ""
+	var src: Variant = pb.get("source")
+	var s2: Variant = src.get("sentinel2_l2a") if src is Dictionary else null
+	if s2 is Dictionary and s2.get("attribution") is String and not s2["attribution"].is_empty():
+		var ds: Variant = s2.get("dataset")
+		var ed: Variant = s2.get("edition")
+		var s2_ds: String = (
+			ds if ds is String and not ds.is_empty() else SurroundingsGrid.SENTINEL_DATASET
+		)
+		if ed is String and not ed.is_empty():
+			return _dataset_line(s2_ds, ed, s2["attribution"])
+		return s2["attribution"]
+	if pb.get("tiles") is Array:
+		for tile: Variant in pb["tiles"]:
+			if tile is Dictionary and tile.get("source") == SurroundingsGrid.SENTINEL_DATASET:
+				return sentinel_attribution
+	return ""

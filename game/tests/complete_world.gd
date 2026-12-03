@@ -60,6 +60,7 @@ const ALPINE_FIXTURE := "tests/shared/alpine_fixture/generated/manifest.json"
 const TILE := "2601-1199"
 const CHUNK_FILE := "buildings/2601-1199.bin"
 const BRIDGES_FILE := "bridges/2601-1199.bin"
+const INFRASTRUCTURE_FILE := "infrastructure/2601-1199.bin"
 ## The box's floor, local: at the fixture terrain's centre, 603 m (LN02 1603 m). The
 ## fixture's ground under the box lies from about 604.2 to 606.7 m (605.4 m at its middle),
 ## between the floor and the roof, as a building stands on its terrain (brief M2-08, M2 R1
@@ -71,6 +72,8 @@ const BOX_HEIGHT := 6.0
 ## away from the building box (local x 1018..1024, y 608.4..609.0, z 12.0..14.0).
 const BRIDGE_ORIGIN := Vector3(1018.0, 608.4, 12.0)
 const BRIDGE_SIZE := Vector3(6.0, 0.6, 2.0)
+const INFRA_ORIGIN := Vector3(1012.0, 608.0, 12.0)
+const INFRA_SIZE := Vector3(2.0, 1.5, 2.0)
 ## The photo's box in LV95: 16 m x 8 m (80 x 40 texels at 0.2 m), inside the terrain's area
 ## (E 2'601'015 - 2'601'035, N 1'199'978 - 1'199'989.5), 2 m east and 1 m south of its
 ## north-west corner.
@@ -130,6 +133,7 @@ static func write(dir: String, change := Callable(), heights := PackedByteArray(
 		"terrain",
 		"buildings",
 		"bridges",
+		"infrastructure",
 		"photo",
 		"surfaces",
 		"shadows",
@@ -175,6 +179,7 @@ static func write(dir: String, change := Callable(), heights := PackedByteArray(
 		"world_sha256": world_sha256,
 	}
 	manifest["bridges"] = _bridges(dir, box, world_sha256)
+	manifest["infrastructure"] = _infrastructure(dir, box, world_sha256)
 	manifest["photo"] = _moved(PHOTO_FIXTURE, "photo", dir, PHOTO_BOX, world_sha256)
 	manifest["surfaces"] = _moved(SURFACES_FIXTURE, "surfaces", dir, SURFACES_BOX, world_sha256)
 	manifest["shadows"] = _moved_description(SHADOWS_FIXTURE, dir, SHADOWS_BOX, world_sha256)
@@ -317,6 +322,103 @@ static func _bridges(dir: String, box: Dictionary, world_sha256: String) -> Dict
 		},
 		"world_sha256": world_sha256,
 	}
+
+
+## One synthetic infrastructure chunk in [param dir], format mesh-rgba-f32-u32-le.
+static func _infrastructure(dir: String, box: Dictionary, world_sha256: String) -> Dictionary:
+	var data := infra_prism_chunk(INFRA_ORIGIN, INFRA_SIZE, [200, 190, 175, 0])
+	_store(dir.path_join(INFRASTRUCTURE_FILE), data)
+	return {
+		"area": "fixture",
+		"chunks":
+		[
+			{
+				"file": INFRASTRUCTURE_FILE,
+				"sha256": sha256(data),
+				"tile": TILE,
+				"triangles": 12,
+				"vertices": 8,
+			}
+		],
+		"counts":
+		{
+			"barriers": 1,
+			"cableways": 0,
+			"crosses": 0,
+			"dams": 0,
+			"galleries": 0,
+			"heliports": 0,
+			"platforms": 0,
+			"power_lines": 0,
+			"railways": 2,
+			"stations": 0,
+		},
+		"format": "mesh-rgba-f32-u32-le",
+		"landmarks":
+		[
+			{
+				"elevation_m": 1608,
+				"kind": "station",
+				"local": [INFRA_ORIGIN.x, INFRA_ORIGIN.y, INFRA_ORIGIN.z],
+				"name": "Fixture",
+			}
+		],
+		"lv95_box": box.duplicate(),
+		"source":
+		{
+			"attribution": "© swisstopo",
+			"collection": "ch.swisstopo.swisstlm3d",
+			"dataset": "swisstlm3d",
+			"edition": "2026-02",
+			"file": "swisstlm3d_2026-02_2056_5728.gdb.zip",
+			"sha256": "0".repeat(64),
+		},
+		"world_sha256": world_sha256,
+	}
+
+
+## One closed box prism at [param o] with dimensions [param size] and uint8 [param rgba],
+## counter-clockwise from outside (16-byte <3f4B vertices + 12-byte <3I triangles).
+static func infra_prism_chunk(o: Vector3, size: Vector3, rgba: Array) -> PackedByteArray:
+	var corners := [
+		o,
+		o + Vector3(size.x, 0, 0),
+		o + Vector3(size.x, 0, size.z),
+		o + Vector3(0, 0, size.z),
+		o + Vector3(0, size.y, 0),
+		o + Vector3(size.x, size.y, 0),
+		o + Vector3(size.x, size.y, size.z),
+		o + Vector3(0, size.y, size.z),
+	]
+	var triangles := [
+		[0, 1, 2],
+		[0, 2, 3],
+		[4, 7, 6],
+		[4, 6, 5],
+		[0, 4, 5],
+		[0, 5, 1],
+		[3, 2, 6],
+		[3, 6, 7],
+		[0, 3, 7],
+		[0, 7, 4],
+		[1, 5, 6],
+		[1, 6, 2],
+	]
+	var data := PackedByteArray()
+	data.resize(16 * corners.size() + 12 * triangles.size())
+	var at := 0
+	for corner: Vector3 in corners:
+		for axis in 3:
+			data.encode_float(at, corner[axis])
+			at += 4
+		for ch in 4:
+			data[at + ch] = rgba[ch]
+		at += 4
+	for triangle: Array in triangles:
+		for index: int in triangle:
+			data.encode_u32(at, index)
+			at += 4
+	return data
 
 
 ## One closed box prism at [param o] with dimensions [param size], counter-clockwise from outside.

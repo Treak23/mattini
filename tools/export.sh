@@ -177,6 +177,7 @@ BLOCKS=(
 	"terrain|download terrain|terrain"
 	"buildings|download buildings|buildings"
 	"bridges|download tlm|bridges"
+	"infrastructure|download tlm|infrastructure"
 	"photo|download photo|photo"
 	"surfaces|download tlm|surfaces"
 	"roofs|download photo|roofs"
@@ -265,7 +266,7 @@ def tiled_tier_stats(tiles, step_key):
 
 
 terrain, buildings = manifest["terrain"], manifest["buildings"]
-bridges = manifest["bridges"]
+bridges, infra = manifest["bridges"], manifest["infrastructure"]
 photo, surfaces = manifest["photo"], manifest["surfaces"]
 roofs = manifest["roofs"]
 if "tiers" in terrain:
@@ -288,6 +289,22 @@ count = sum(chunk["bridges"] for chunk in chunks)
 triangles = sum(chunk["triangles"] for chunk in chunks)
 fields = (version, bridges["area"], count, len(chunks), triangles)
 print("mattini %s: bridges %s loaded, %d bridges in %d chunks, %d triangles" % fields)
+chunks = infra["chunks"]
+counts = infra["counts"]
+triangles = sum(chunk["triangles"] for chunk in chunks)
+fields = (
+    version,
+    infra["area"],
+    counts["railways"],
+    counts["cableways"],
+    counts["barriers"],
+    len(chunks),
+    triangles,
+)
+print(
+    "mattini %s: infrastructure %s loaded, %d rail segments, %d cableways, %d barriers in %d chunks, %d triangles"
+    % fields
+)
 if photo.get("format") == "tiled-jpeg":
     vc, vs, oc, os_ = tiled_tier_stats(photo["tiles"], "cell_m")
     print(tiled_line("photo", photo["area"], vc, vs, oc, os_))
@@ -502,13 +519,13 @@ system="$(uname -s)"
 step "1. the manifest, rewritten and re-checked against the config"
 "${UV_RUN[@]}" python -m mattini manifest || fail "python -m mattini manifest refused the generated data (see above)"
 
-step "2. the manifest step 1 wrote has all ten blocks"
+step "2. the manifest step 1 wrote has all required blocks"
 [ -f "$MANIFEST" ] || fail "$MANIFEST is missing after step 1 wrote it"
 require_blocks
 if has_alpine_object; then
-	echo "all ten blocks are there: terrain, buildings, bridges, photo, surfaces, roofs, shadows, surroundings, alpine and sky"
+	echo "all eleven blocks are there: terrain, buildings, bridges, infrastructure, photo, surfaces, roofs, shadows, surroundings, alpine and sky"
 else
-	echo "all required blocks are there: terrain, buildings, bridges, photo, surfaces, roofs, shadows, surroundings and sky (alpine is null)"
+	echo "all required blocks are there: terrain, buildings, bridges, infrastructure, photo, surfaces, roofs, shadows, surroundings and sky (alpine is null)"
 fi
 
 step "2b. the data packs the game expects are the ones this script writes"
@@ -645,8 +662,8 @@ fi
 step "6. the Linux build starts"
 expected="$(expected_startup_lines ${PACKS_WRITTEN[@]+"${PACKS_WRITTEN[@]}"})" || fail "no startup lines to expect (see above)"
 mapfile -t EXPECTED <<< "$expected"
-block_lines=9
-has_alpine_object || block_lines=8
+block_lines=10
+has_alpine_object || block_lines=9
 [ "${#EXPECTED[@]}" -eq $((block_lines + ${#PACKS_WRITTEN[@]})) ] \
 	|| fail "expected $((block_lines + ${#PACKS_WRITTEN[@]})) startup lines, found: $expected"
 for line in "${EXPECTED[@]}"; do

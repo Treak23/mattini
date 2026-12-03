@@ -79,6 +79,7 @@ const CompleteWorld := preload("res://tests/complete_world.gd")
 const MAIN_SCRIPT := "res://scripts/main.gd"
 const BUILDING_LOADER := "res://scripts/buildings/building_loader.gd"
 const BRIDGE_LOADER := "res://scripts/bridges/bridge_loader.gd"
+const INFRA_LOADER := "res://scripts/infrastructure/infrastructure_loader.gd"
 const SCRATCH_DIR := "user://test_main_scene_data"
 const DEPRECATION := "instance_reset_physics_interpolation() is deprecated"
 const PHOTO_SHADER := "res://shaders/terrain_photo.gdshader"
@@ -220,13 +221,16 @@ func test_every_loader_receives_its_block() -> void:
 	assert_false(main.get_node("UI/ErrorPanel").visible, "the complete world opens no panel")
 	var terrain: Terrain3D = main.get_node_or_null("Terrain")
 	var bridges: Node3D = main.get_node_or_null("Bridges")
+	var infra: Node3D = main.get_node_or_null("Infrastructure")
 	var buildings: Node3D = main.get_node_or_null("Buildings")
 	assert_not_null(terrain, "Terrain")
 	assert_not_null(bridges, "Bridges, beside Terrain and Buildings")
+	assert_not_null(infra, "Infrastructure, beside Terrain, Buildings and Bridges")
 	assert_not_null(buildings, "Buildings")
-	if terrain == null or bridges == null or buildings == null:
+	if terrain == null or bridges == null or infra == null or buildings == null:
 		return
 	assert_eq(bridges.get_parent(), main, "Bridges is a child of the main scene")
+	assert_eq(infra.get_parent(), main, "Infrastructure is a child of the main scene")
 	var shader: Shader = terrain.material.shader_override
 	assert_eq(shader.resource_path if shader != null else "", PHOTO_SHADER, "the photo look")
 	var params := _params(terrain)
@@ -261,12 +265,32 @@ func test_the_startup_lines_name_every_block_in_order() -> void:
 	for chunk: Dictionary in bridges:
 		bridge_count += int(chunk["bridges"])
 		bridge_tris += int(chunk["triangles"])
+	var infra_chunks: Array = manifest["infrastructure"]["chunks"]
+	var infra_counts: Dictionary = manifest["infrastructure"]["counts"]
+	var infra_tris := 0
+	for chunk: Dictionary in infra_chunks:
+		infra_tris += int(chunk["triangles"])
+	var infra_fmt := (
+		"mattini %s: infrastructure fixture loaded, %d rail segments, %d cableways,"
+		+ " %d barriers in %d chunks, %d triangles"
+	)
 	var expected := [
 		"mattini %s: terrain fixture loaded, 41 x 24 vertices at 0.5 m" % version,
 		"mattini %s: buildings fixture loaded, 1 buildings in 1 chunks, 12 triangles" % version,
 		(
 			"mattini %s: bridges fixture loaded, %d bridges in %d chunks, %d triangles"
 			% [version, bridge_count, bridges.size(), bridge_tris]
+		),
+		(
+			infra_fmt
+			% [
+				version,
+				int(infra_counts["railways"]),
+				int(infra_counts["cableways"]),
+				int(infra_counts["barriers"]),
+				infra_chunks.size(),
+				infra_tris,
+			]
 		),
 		"mattini %s: photo fixture loaded, 80 x 40 texels at 0.2 m" % version,
 		"mattini %s: surfaces fixture loaded, 200 x 150 cells at 0.2 m" % version,
@@ -307,7 +331,7 @@ func test_the_startup_lines_name_every_block_in_order() -> void:
 	for line in complete_lines:
 		if line.begins_with("mattini %s: " % version):
 			startup.append(line)
-	assert_eq(startup, PackedStringArray(expected), "the nine lines, exactly, in this order")
+	assert_eq(startup, PackedStringArray(expected), "the ten lines, exactly, in this order")
 	var roofs_line := "mattini %s: roofs fixture loaded, 0 of 1 buildings coloured" % version
 	assert_has(plain_lines, roofs_line, "a building without a colour is not counted")
 
@@ -343,8 +367,9 @@ func test_the_credits_name_every_dataset_texture_and_placeholder() -> void:
 			assert_gt(credits.find(part, at), at, "Textures: %s" % part)
 	var walls := _constant(BUILDING_LOADER, "WALLS_NOTE")
 	var bridges_note := _constant(BRIDGE_LOADER, "BRIDGES_NOTE")
-	var notes := "\n".join(["Placeholders", walls, bridges_note, STREAMS_NOTE, ""])
-	assert_string_contains(credits, "\n\n" + notes, "the three placeholder notes")
+	var infra_note := _constant(INFRA_LOADER, "INFRASTRUCTURE_NOTE")
+	var notes := "\n".join(["Placeholders", walls, bridges_note, infra_note, STREAMS_NOTE, ""])
+	assert_string_contains(credits, "\n\n" + notes, "the four placeholder notes")
 	assert_eq(_constant(MAIN_SCRIPT, "STREAMS_NOTE"), STREAMS_NOTE, "the streams' note, as written")
 	assert_string_contains(walls, "placeholder", "the walls' note says so")
 	assert_string_contains(bridges_note, "assumed", "the bridges' note says what is assumed")

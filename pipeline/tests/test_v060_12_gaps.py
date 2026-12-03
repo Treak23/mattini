@@ -93,7 +93,7 @@ def _pieces():
     s_e = (sbox["e_max"] - sbox["e_min"]) / 1000
     s_n = (sbox["n_max"] - sbox["n_min"]) / 1000
     intro = (
-        "What the picture holds that is not measured data. The game lists the first four on its"
+        "What the picture holds that is not measured data. The game lists the first five on its"
         " pause screen (Escape), under Placeholders, in these words:"
     )
     meaning = (
@@ -119,9 +119,10 @@ def _pieces():
         "at 0.5 m height spacing (0.2 m photo and surface classes, 0.5 m capture shadows) and "
         f"{mcfg['outer_tile_count']} outer tiles at 2 m height spacing (1 m photo and surface "
         f"classes, 2 m capture shadows), with {subs['buildings']['buildings']:,} buildings across "
-        f"{subs['buildings']['chunks']} chunks and 3D road and railway bridge decks from swissTLM3D "
-        f"(no placeholder 3D trees); directional shadows reach {shadow_km:g} km across "
-        "the scene."
+        f"{subs['buildings']['chunks']} chunks, 3D road and railway bridge decks, alpine "
+        "infrastructure (railways, cableways, snow barriers, summit crosses, heliport beacons), "
+        f"and glacier surface shading from swissTLM3D (no placeholder 3D trees); directional "
+        f"shadows reach {shadow_km:g} km across the scene."
     )
     surface = (
         f"The far terrain (`Surroundings`, {s_e:g} km x {s_n:g} km outside the "
@@ -169,18 +170,20 @@ def test_the_intro_s_claims_are_the_games():
     source = MAIN_GD.read_text(encoding="utf-8")
     # "under Placeholders": the credits' heading, then the three fixed notes, in the template's order.
     listed = re.search(
-        r'"Placeholders",\s*BuildingLoader\.WALLS_NOTE,\s*BridgeLoader\.BRIDGES_NOTE,\s*STREAMS_NOTE\s*\]',
+        r'"Placeholders",\s*BuildingLoader\.WALLS_NOTE,\s*BridgeLoader\.BRIDGES_NOTE,\s*'
+        r"InfrastructureLoader\.INFRASTRUCTURE_NOTE,\s*STREAMS_NOTE,\s*\]\s*\)",
         source,
     )
     assert listed, (
-        "main.gd lists the walls', the bridges' and the streams' notes under Placeholders"
+        "main.gd lists the walls', the bridges', the infrastructure and the streams' notes "
+        "under Placeholders"
     )
     after = source[listed.end() :]
     assert re.match(
         r"\s*\)\s*if not _far_colour_note\.is_empty\(\):\s*lines\.append\(_far_colour_note\)", after
     ), "main.gd lists the far colour's note after them, when it is not empty"
-    # "the first four": the three fixed notes and the far colour's.
-    assert len(FIXED_NOTES) + 1 == 4
+    # "the first five": the four fixed notes and the far colour's.
+    assert len(FIXED_NOTES) + 1 == 5
     # "(Escape)": the pause action's key.
     project = PROJECT_GODOT.read_text(encoding="utf-8")
     pause = re.search(r"^pause=\{.*?\n\}", project, re.MULTILINE | re.DOTALL)

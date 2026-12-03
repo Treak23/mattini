@@ -80,7 +80,9 @@ def test_real_config_is_valid_and_fiona_not_imported_at_top_level() -> None:
     cfg = infrastructure.load_infrastructure_config()
     assert cfg["schema"] == 1
     assert "village" in cfg["areas"]
-    assert cfg["areas"]["village"]["expected_sha256"] is None
+    expected = cfg["areas"]["village"]["expected_sha256"]
+    assert isinstance(expected, dict) and len(expected) == 6
+    assert all(len(v) == 64 and all(c in "0123456789abcdef" for c in v) for v in expected.values())
     # Verify fiona is not imported just by importing mattini.infrastructure
     if "fiona" in sys.modules:
         # Only fail if no test imported fiona; check module source directly as static guarantee

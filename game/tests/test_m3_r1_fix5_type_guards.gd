@@ -35,6 +35,7 @@ const READERS := [
 	"TerrainGrid",
 	"BuildingChunks",
 	"BridgeChunks",
+	"InfrastructureChunks",
 	"PhotoGrid",
 	"SurfaceGrid",
 	"BuildingRoofs",
@@ -45,6 +46,7 @@ const BLOCKS := {
 	"TerrainGrid": "terrain",
 	"BuildingChunks": "buildings",
 	"BridgeChunks": "bridges",
+	"InfrastructureChunks": "infrastructure",
 	"PhotoGrid": "photo",
 	"SurfaceGrid": "surfaces",
 	"BuildingRoofs": "roofs",
@@ -108,6 +110,8 @@ func _read(reader: String, path: String, world_from := "") -> RefCounted:
 			result = BuildingChunks.from_manifest(path, world)
 		"BridgeChunks":
 			result = BridgeChunks.from_manifest(path, world)
+		"InfrastructureChunks":
+			result = InfrastructureChunks.from_manifest(path, world)
 		"PhotoGrid":
 			result = PhotoGrid.from_manifest(path, world)
 		"SurfaceGrid":

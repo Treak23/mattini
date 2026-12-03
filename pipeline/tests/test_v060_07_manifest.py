@@ -65,6 +65,7 @@ TOP_LEVEL = {
     "alpine",
     "bridges",
     "buildings",
+    "infrastructure",
     "photo",
     "roofs",
     "schema",
@@ -103,45 +104,46 @@ COLOUR_KEYS = {
 }
 ALPINE_LINE = '  "alpine": null,'
 BRIDGES_LINE = '  "bridges": null,'
+INFRASTRUCTURE_LINE = '  "infrastructure": null,'
 TREES_LINE = '  "trees": null,'
 LINE = '  "surroundings": null,'
-# Each earlier fixture's committed manifest: v0.5.0-02's SHA-256 (before), 1.0.0's (after).
+# Each earlier fixture's committed manifest: v0.5.0-02's SHA-256 (before), 1.1.0's (after).
 FIXTURES = {
     "terrain_fixture": (
         "3d5d9e353dec37c32a0e0f3aaef90871e5eebcad6f4ee6ffcc03594e44e24fab",
-        "fd60bfd84e912f77eaf47f6ae4755b32db4df4a606b2f46c07227b7e9be3c11f",
+        "9bf1e571a9071c1a4b0cd3a9097c2a5e41e1b7fde0daf5bab6942520f78068b3",
     ),
     "terrain_fixture_nw": (
         "fd2481dffa88ebbc7be198fabc8758a7d7fb6c6a1502fb88c7d6aae91597ca84",
-        "cf3ed17c9b6868b3c3e1661b67cb51f6f4ce89da5373d0c65f6e9dff62259cb9",
+        "72c91232914e68011b1d8842c3cada9214ed749cb1fdcaa85c6571be37e64f9c",
     ),
     "buildings_fixture": (
         "5814d95c2af053eb1955b2762599fbacbe9aabe61859c03e7ebcf925ed67770d",
-        "e54825909485944a8bb225a2ce4b83973ff9bda9f4b3e01d9f6de4baf01ab19c",
+        "6bb4b3f2920172c020a80c42d32bd52d4cc2fad20c860c779053a12f4bfb3004",
     ),
     "photo_fixture": (
         "252c92a7bc858aa0169cb6eaccc199719f86a46b36c54f6dd4c04cda92ac611f",
-        "83b8349d17318043eb0daeb0b76d1dfd095209253dee62b32382e9b3ad2259c0",
+        "cd520fe14155536001297adc650e71b19e275f0bbc5f54f120214c827b70057a",
     ),
     "roofs_fixture": (
         "f65abc0b7fc685fa53005bd1e37cc92fb57d24e2ab30a04ba209a18bcb47bea7",
-        "549d301a03508bf62bc152304760780611e31db1edb09ae778c5e351e1ce5b14",
+        "62201e7eda67cd9f4fa85b86e2216fbbf8f8379ddf120d70183083d9e51c07ab",
     ),
     "surfaces_fixture": (
-        "1df51af7602407115ddba5c990c6e02ca8aaabae902fe8f8de40fe12fb8843e5",
-        "31304ff928acea2fb3965f06e4ff5161d2796f1e85bcb923496726aa0a243fe9",
+        "e2653033faa287ed5c077fa934a6c20fdc6ce8455c4c50211289b498b37e1a80",
+        "798296f11d1c8cca598fc886c762a00a1b86c2d53f6ad6e20a976d911bd4b66d",
     ),
     "shadows_fixture": (
         "0ffcf8984de34e783aa301d270de6af004dfbb2d0ba74bfd493f6cc90c2b90ea",
-        "fea64180b436a7fad05f27cfbc01625b83f207aa7091f053e38d9b2c58b7c59b",
+        "d9890d9cca38e3e204563034ddd7348d3d411f4f2e506b546ad77c11aa4b152a",
     ),
 }
-# The far colour fixture built by both steps: the manifest's SHA-256 and size (1.0.0).
-FARCOLOUR_MANIFEST = ("8bead3a679bd19f8bfb77e92ebfd1c8b9a3c8e84fcbf6607f4efefd14095a9f2", 2239)
-# brief v0.6.0-08's committed manifest of the surroundings fixture (updated in 1.0.0)
+# The far colour fixture built by both steps: the manifest's SHA-256 and size (1.1.0).
+FARCOLOUR_MANIFEST = ("c7130eec081099dc207172dfa746cc4f510a3354a5d5d4af1166a9126e5119d4", 2265)
+# brief v0.6.0-08's committed manifest of the surroundings fixture (updated in 1.1.0)
 SURROUNDINGS_FIXTURE_MANIFEST = (
-    "d8a9aca8adcf274913fe315c614f5390674ea8119b58a9279f404c47fb95ea43",
-    2226,
+    "4119b290ba769b34c0f559f1b9f027fd1e5fed3e8454c3df95d713f948b72632",
+    2252,
 )
 
 
@@ -201,6 +203,8 @@ def test_an_earlier_fixture_s_manifest_is_its_previous_text_with_one_null_line(n
     lines.remove(ALPINE_LINE)
     assert lines.count(BRIDGES_LINE) == 1, name
     lines.remove(BRIDGES_LINE)
+    assert lines.count(INFRASTRUCTURE_LINE) == 1, name
+    lines.remove(INFRASTRUCTURE_LINE)
     assert lines.count(LINE) == 1, name
     at = lines.index(LINE)
     assert lines[at + 1].startswith('  "terrain": '), name

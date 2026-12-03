@@ -65,12 +65,14 @@ from mattini import (
     bridges,
     buildings,
     farcolour,
+    infrastructure,
     photo,
     roofs,
     sentinel,
     shadows,
     source_bridges,
     source_buildings,
+    source_infrastructure,
     source_shadows,
     source_surfaces,
     source_terrain,
@@ -330,6 +332,10 @@ def _bridges_entry_sha(lock: dict) -> str:
     return _dataset_entry_sha(lock, TLM)
 
 
+def _infrastructure_entry_sha(lock: dict) -> str:
+    return _dataset_entry_sha(lock, TLM)
+
+
 def _check_sidecar_entry_sha256(
     where: object,
     sidecar: dict,
@@ -532,6 +538,64 @@ def _read_source_bridges_tile(
     return data, sidecar
 
 
+def _read_source_infrastructure_tile(
+    source_root: Path,
+    tile: str,
+    *,
+    expected_world_sha256: str | None = None,
+    expected_entry_sha256: str | None = None,
+) -> tuple[bytes | None, dict]:
+    _parse_tile(tile)
+    infra_dir = source_root / "infrastructure"
+    json_path = infra_dir / f"{tile}.json"
+    sidecar = _read_json(json_path, f"source infrastructure sidecar for {tile}")
+    if set(sidecar) != source_infrastructure.SIDECAR_KEYS:
+        raise DeriveError(
+            f"{json_path}: expected keys {sorted(source_infrastructure.SIDECAR_KEYS)}, "
+            f"found {sorted(sidecar)}"
+        )
+    if sidecar["tile"] != tile or sidecar["format"] != source_infrastructure.FORMAT:
+        raise DeriveError(f"{json_path}: unexpected tile or format")
+    if expected_world_sha256 is not None and sidecar["world_sha256"] != expected_world_sha256:
+        raise DeriveError(
+            f"{json_path}: built for world {sidecar['world_sha256']}, "
+            f"expected {expected_world_sha256}"
+        )
+    _check_sidecar_entry_sha256(json_path, sidecar, expected_entry_sha256)
+    verts = sidecar["vertices"]
+    tris = sidecar["triangles"]
+    if type(verts) is not int or verts < 0 or type(tris) is not int or tris < 0:
+        raise DeriveError(
+            f"{json_path}: vertices and triangles must be non-negative integers, "
+            f"found {verts!r}/{tris!r}"
+        )
+    counts = sidecar["counts"]
+    if (
+        not isinstance(counts, dict)
+        or set(counts) != set(infrastructure.COUNT_KEYS)
+        or not all(type(counts[k]) is int and counts[k] >= 0 for k in infrastructure.COUNT_KEYS)
+    ):
+        raise DeriveError(f"{json_path}: invalid counts {counts!r}")
+    if not isinstance(sidecar["landmarks"], list):
+        raise DeriveError(f"{json_path}: landmarks must be a list")
+    if verts == 0:
+        return None, sidecar
+    bin_path = infra_dir / f"{tile}.bin"
+    try:
+        data = bin_path.read_bytes()
+    except OSError as exc:
+        raise DeriveError(f"{bin_path}: cannot read source infrastructure bin: {exc}") from exc
+    expected_bytes = verts * infrastructure.VERTEX_BYTES + tris * infrastructure.TRIANGLE_BYTES
+    if len(data) != expected_bytes:
+        raise DeriveError(f"{bin_path}: byte length {len(data)} != {expected_bytes}")
+    actual = _sha256_bytes(data)
+    if actual != sidecar["sha256"]:
+        raise DeriveError(
+            f"{bin_path}: SHA-256 {actual} does not match sidecar {sidecar['sha256']}"
+        )
+    return data, sidecar
+
+
 def _surface_tile_source(datasets: dict, lock: dict) -> dict:
     tlm = dataset_of(datasets, TLM)
     entry = lock["datasets"][TLM]
@@ -585,6 +649,12 @@ def derive_area(
     say(f"deriving bridges for {area} from {len(tiles)} source tiles")
     bridges_block = _derive_area_bridges(datasets, lock, src, out, area, box, tiles, world_sha256)
 
+    # Infrastructure
+    say(f"deriving infrastructure for {area} from {len(tiles)} source tiles")
+    infrastructure_block = _derive_area_infrastructure(
+        datasets, lock, src, out, area, box, tiles, world_sha256
+    )
+
     # Photo
     say(f"deriving photo for {area} from {len(tiles)} source tiles")
     photo_block = _derive_area_photo(datasets, lock, src, out, area, box, tiles, world_sha256)
@@ -614,6 +684,7 @@ def derive_area(
         "area": area,
         "bridges": bridges_block,
         "buildings": buildings_block,
+        "infrastructure": infrastructure_block,
         "lv95_box": _box_dict(box),
         "photo": photo_block,
         "roofs": roofs_block,
@@ -989,6 +1060,46 @@ def _derive_area_bridges(
             )
     source = bridges._tlm_source(datasets, lock["datasets"][TLM])
     return bridges.write_bridges(out, area, chunks, box, world_sha256, source)
+
+
+def _derive_area_infrastructure(
+    datasets: dict,
+    lock: dict,
+    src: Path,
+    out: Path,
+    area: str,
+    box: tuple[float, float, float, float],
+    tiles: list[str],
+    world_sha256: str,
+) -> dict:
+    infra_entry_sha = _infrastructure_entry_sha(lock)
+    chunks: list[dict] = []
+    totals = infrastructure.empty_counts()
+    all_landmarks: list[dict] = []
+    for tile in sorted(tiles):
+        data, sidecar = _read_source_infrastructure_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=infra_entry_sha,
+        )
+        for key in infrastructure.COUNT_KEYS:
+            totals[key] += sidecar["counts"][key]
+        all_landmarks.extend(sidecar["landmarks"])
+        if data is not None and sidecar["vertices"] > 0:
+            chunks.append(
+                {
+                    "tile": tile,
+                    "vertices": sidecar["vertices"],
+                    "triangles": sidecar["triangles"],
+                    "data": data,
+                    "sha256": sidecar["sha256"],
+                }
+            )
+    source = infrastructure._tlm_source(datasets, lock["datasets"][TLM])
+    return infrastructure.write_infrastructure(
+        out, area, chunks, totals, all_landmarks, box, world_sha256, source
+    )
 
 
 def _derive_area_shadows(
@@ -1407,7 +1518,7 @@ def _derive_surfaces_tier_task(task: tuple) -> dict:
         classes_pixels_sha = src_sidecar["classes_pixels_sha256"]
     else:
         classes = downsample_surfaces_1m(classes_02)
-        classes_png = surfaces.png_l8(classes, surfaces.ROAD, what="classes")
+        classes_png = surfaces.png_l8(classes, surfaces.MAX_CLASS, what="classes")
         cell = OUTER_SURFACE_CELL_M
         classes_pixels_sha = _sha256_bytes(np.ascontiguousarray(classes).tobytes())
     flow_png = _read_verified_bytes(
@@ -2064,6 +2175,12 @@ def derive_municipality(
         datasets, lock, src, out, full_box, all_tiles, world_sha256
     )
 
+    # Infrastructure (skip empty chunks cleanly, keep all counts & landmarks)
+    say("deriving municipality infrastructure")
+    infrastructure_block = _derive_municipality_infrastructure(
+        datasets, lock, src, out, full_box, all_tiles, world_sha256
+    )
+
     # 60 x 50 km Surroundings (50 m heights with tile cutout, 10 m Sentinel colour, 10 m far shadows)
     sur_blocks = _derive_municipality_surroundings(
         world,
@@ -2087,6 +2204,7 @@ def derive_municipality(
         shadow_entries=shadow_entries,
         buildings_block=buildings_block,
         bridges_block=bridges_block,
+        infrastructure_block=infrastructure_block,
         sur_blocks=sur_blocks,
         out=out,
     )
@@ -2100,6 +2218,7 @@ def derive_municipality(
         "subsystems": {
             "bridges": "bridges/municipality.json",
             "buildings": "buildings/municipality.json",
+            "infrastructure": "infrastructure/municipality.json",
             "photo": "photo/municipality.json",
             "roofs": "roofs/municipality.json",
             "shadows": "shadows/municipality.json",
@@ -2267,6 +2386,67 @@ def _derive_municipality_bridges(
     return block
 
 
+def _derive_municipality_infrastructure(
+    datasets: dict,
+    lock: dict,
+    src: Path,
+    out: Path,
+    full_box: tuple[float, float, float, float],
+    all_tiles: list[str],
+    world_sha256: str,
+) -> dict:
+    infra_dir = out / "infrastructure"
+    infra_dir.mkdir(parents=True, exist_ok=True)
+    chunks: list[dict] = []
+    totals = infrastructure.empty_counts()
+    all_landmarks: list[dict] = []
+    written: set[str] = set()
+    infra_entry_sha = _infrastructure_entry_sha(lock)
+    for tile in sorted(all_tiles):
+        data, sidecar = _read_source_infrastructure_tile(
+            src,
+            tile,
+            expected_world_sha256=world_sha256,
+            expected_entry_sha256=infra_entry_sha,
+        )
+        for key in infrastructure.COUNT_KEYS:
+            totals[key] += sidecar["counts"][key]
+        all_landmarks.extend(sidecar["landmarks"])
+        if data is None or sidecar["vertices"] == 0:
+            continue
+        _replace(infra_dir / f"{tile}.bin", data)
+        written.add(f"{tile}.bin")
+        chunks.append(
+            {
+                "file": f"infrastructure/{tile}.bin",
+                "sha256": sidecar["sha256"],
+                "tile": tile,
+                "triangles": sidecar["triangles"],
+                "vertices": sidecar["vertices"],
+            }
+        )
+    ordered_landmarks = sorted(
+        all_landmarks, key=lambda x: (x["kind"], x["name"], x["elevation_m"], x["local"])
+    )
+    source = infrastructure._tlm_source(datasets, lock["datasets"][TLM])
+    block = {
+        "area": "municipality",
+        "chunks": chunks,
+        "counts": {k: int(totals.get(k, 0)) for k in infrastructure.COUNT_KEYS},
+        "format": infrastructure.FORMAT,
+        "landmarks": ordered_landmarks,
+        "lv95_box": _box_dict(full_box),
+        "source": source,
+        "world_sha256": world_sha256,
+    }
+    _replace(infra_dir / "municipality.json", _json_bytes(block))
+    for stale in infra_dir.iterdir():
+        if stale.suffix == ".bin" and stale.name not in written:
+            stale.unlink()
+    _cleanup_parts(infra_dir)
+    return block
+
+
 def _collect_file_sha256s(
     *,
     terrain_entries: list[dict],
@@ -2275,6 +2455,7 @@ def _collect_file_sha256s(
     shadow_entries: list[dict],
     buildings_block: dict,
     bridges_block: dict,
+    infrastructure_block: dict,
     sur_blocks: dict,
     out: Path,
 ) -> dict[str, str]:
@@ -2292,6 +2473,8 @@ def _collect_file_sha256s(
         files[chunk["file"]] = chunk["sha256"]
     for chunk in bridges_block["chunks"]:
         files[chunk["file"]] = chunk["sha256"]
+    for chunk in infrastructure_block["chunks"]:
+        files[chunk["file"]] = chunk["sha256"]
 
     files[sur_blocks["heights"]["file"]] = sur_blocks["heights"]["sha256"]
     files[sur_blocks["colour"]["colour_file"]] = sur_blocks["colour"]["colour_sha256"]
@@ -2304,6 +2487,7 @@ def _collect_file_sha256s(
         "shadows/municipality.json",
         "buildings/municipality.json",
         "bridges/municipality.json",
+        "infrastructure/municipality.json",
         "roofs/municipality.json",
         "surroundings/municipality.json",
         "surroundings/municipality_colour.json",

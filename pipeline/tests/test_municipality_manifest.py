@@ -66,6 +66,7 @@ def test_committed_municipality_configs_are_consistent_and_under_size_limit():
     assert set(cfg["subsystems"]) == {
         "bridges",
         "buildings",
+        "infrastructure",
         "photo",
         "roofs",
         "shadows",
@@ -676,6 +677,11 @@ def test_export_sh_supports_municipality_startup_lines_and_32_mib_unpacked(tmp_p
         "tiles": [{"tier": "valley", "cell_m": 0.5}, {"tier": "outer", "cell_m": 2.0}],
     }
     m["surroundings"]["cut_tiles"] = ["2623-1096"]
+    m["infrastructure"] = {
+        "area": "municipality",
+        "chunks": [{"triangles": 12}],
+        "counts": {"barriers": 1, "cableways": 2, "railways": 3},
+    }
     (gen / "manifest.json").write_text(json.dumps(m) + "\n", encoding="utf-8")
     # Write a 12 MiB unpacked surroundings colour file (must pass 32 MiB limit)
     (gen / "surroundings").mkdir(parents=True, exist_ok=True)
@@ -689,6 +695,7 @@ def test_export_sh_supports_municipality_startup_lines_and_32_mib_unpacked(tmp_p
         f"mattini {v}: terrain municipality loaded, 3 tiles (1 valley at 0.5 m, 2 outer at 2 m)",
         f"mattini {v}: buildings village loaded, 1486 buildings in 2 chunks, 178910 triangles",
         f"mattini {v}: bridges village loaded, 7 bridges in 2 chunks, 280 triangles",
+        f"mattini {v}: infrastructure municipality loaded, 3 rail segments, 2 cableways, 1 barriers in 1 chunks, 12 triangles",
         f"mattini {v}: photo municipality loaded, 2 tiles (1 valley at 0.2 m, 1 outer at 1 m)",
         f"mattini {v}: surfaces municipality loaded, 2 tiles (1 valley at 0.2 m, 1 outer at 1 m)",
         f"mattini {v}: roofs village loaded, 1485 of 1486 buildings coloured",
@@ -698,7 +705,7 @@ def test_export_sh_supports_municipality_startup_lines_and_32_mib_unpacked(tmp_p
     done = fake_tools.run_export(tmp_path, root, fake_tools.start_output(muni_lines))
     assert done.returncode == 0, done.stdout[-3000:]
     assert "all required blocks are there" in done.stdout
-    assert "all ten blocks are there:" not in done.stdout
+    assert "all eleven blocks are there:" not in done.stdout
     assert "== export: done in" in done.stdout
 
 

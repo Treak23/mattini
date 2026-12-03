@@ -212,6 +212,19 @@ func test_without_the_bridges_the_rest_stays() -> void:
 	assert_not_null(main.get_node_or_null("Buildings"), "the buildings stay")
 
 
+func test_without_the_infrastructure_the_rest_stays() -> void:
+	var path := _write(func(m: Dictionary) -> void: m["infrastructure"] = null)
+	var main := _main_with(path)
+	var commands := ["download tlm", "infrastructure"]
+	_assert_one_refusal(_message(main), "the infrastructure", commands)
+	assert_push_error("InfrastructureChunks: " + path, "InfrastructureChunks logs its refusal")
+	assert_push_error_count(1, "once, and nothing else is refused")
+	assert_null(main.get_node_or_null("Infrastructure"), "no infrastructure")
+	assert_not_null(main.get_node_or_null("Terrain"), "the terrain stays")
+	assert_not_null(main.get_node_or_null("Buildings"), "the buildings stay")
+	assert_not_null(main.get_node_or_null("Bridges"), "the bridges stay")
+
+
 func test_without_the_roof_colours_the_buildings_keep_m2_s_roofs() -> void:
 	var path := _write(func(m: Dictionary) -> void: m["roofs"] = null)
 	var main := _main_with(path)
@@ -492,9 +505,10 @@ func test_a_refused_manifest_names_all_ten() -> void:
 	file.close()
 	var main := _main_with(path)
 	var first := (
-		"mattini cannot show the terrain, the buildings, the bridges, the aerial photo, the"
-		+ " surfaces (roads, paths, water and rock), the roof colours, the photo's softened"
-		+ " shadows, the far terrain, the alpine terrain and the sun's and the moon's course.\n"
+		"mattini cannot show the terrain, the buildings, the bridges, the infrastructure, the"
+		+ " aerial photo, the surfaces (roads, paths, water and rock), the roof colours, the"
+		+ " photo's softened shadows, the far terrain, the alpine terrain and the sun's and the"
+		+ " moon's course.\n"
 	)
 	assert_true(_message(main).begins_with(first), "nothing is shown: all ten are named")
 	assert_push_error("not valid JSON", "WorldConfig logs its refusal")
