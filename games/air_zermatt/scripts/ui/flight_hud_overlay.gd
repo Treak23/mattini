@@ -13,6 +13,7 @@ var target_heli: HeliBody
 var camera_rig: CameraRig
 var camera_mode: int = CameraRig.Mode.DIORAMA
 var follow_cam_altimeter_enabled: bool = true
+var terrain_height_query: Callable = Callable()
 
 var _pill: PanelContainer
 var _alt_label: Label
@@ -53,11 +54,19 @@ func set_follow_cam_altimeter_enabled(enabled: bool) -> void:
 	_update_visibility()
 
 
+func set_terrain_height_query(query: Callable) -> void:
+	terrain_height_query = query
+
+
 func _process(_delta: float) -> void:
 	if camera_rig != null and camera_rig.current_mode != camera_mode:
 		set_camera_mode(camera_rig.current_mode)
 	if visible and target_heli != null:
-		update_telemetry(target_heli.get_telemetry())
+		var tel := target_heli.get_telemetry()
+		if float(tel.get("agl_m", 0.0)) >= 299.5 and terrain_height_query.is_valid():
+			var ground_y := float(terrain_height_query.call(target_heli.global_position))
+			tel["agl_m"] = maxf(target_heli.global_position.y - ground_y, 0.0)
+		update_telemetry(tel)
 
 
 func update_telemetry(telemetry: Dictionary) -> void:

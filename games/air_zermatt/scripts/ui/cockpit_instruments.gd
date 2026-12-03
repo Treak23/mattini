@@ -128,6 +128,15 @@ func _process(delta: float) -> void:
 	_update_belly_mirror_camera()
 
 
+func handle_cockpit_raycast_hit(hit: Dictionary) -> String:
+	var col_obj := hit.get("collider") as Node
+	if col_obj != null and col_obj.has_meta("switch_id"):
+		var sid := str(col_obj.get_meta("switch_id"))
+		if toggle_switch_by_name(sid):
+			return sid
+	return ""
+
+
 func try_raycast_toggle(camera: Camera3D, screen_pos: Vector2) -> String:
 	if camera == null or not is_inside_tree():
 		return ""

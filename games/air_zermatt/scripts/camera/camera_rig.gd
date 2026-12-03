@@ -154,6 +154,8 @@ func raycast_cockpit_at(screen_pos: Vector2, max_dist_m: float = 3.5) -> Diction
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_dist_m)
 	query.collide_with_areas = true
 	query.collide_with_bodies = true
+	if target_heli != null and is_instance_valid(target_heli):
+		query.exclude = [target_heli.get_rid()]
 	return world.direct_space_state.intersect_ray(query)
 
 

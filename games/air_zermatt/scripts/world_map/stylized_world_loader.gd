@@ -122,12 +122,22 @@ func sample_height_at(x: float, z: float) -> float:
 	if is_inside_tree() and get_world_3d() != null:
 		var space := get_world_3d().direct_space_state
 		if space != null:
-			var params := PhysicsRayQueryParameters3D.create(
-				Vector3(x, 5000.0, z),
-				Vector3(x, -100.0, z)
-			)
-			var res := space.intersect_ray(params)
-			if not res.is_empty():
+			var exclude: Array[RID] = []
+			if focus_target is CollisionObject3D:
+				exclude.append((focus_target as CollisionObject3D).get_rid())
+			for _attempt in range(4):
+				var params := PhysicsRayQueryParameters3D.create(
+					Vector3(x, 5000.0, z),
+					Vector3(x, -100.0, z)
+				)
+				params.exclude = exclude
+				var res := space.intersect_ray(params)
+				if res.is_empty():
+					break
+				var col: Object = res.get("collider", null)
+				if col is RigidBody3D:
+					exclude.append((col as CollisionObject3D).get_rid())
+					continue
 				return float((res["position"] as Vector3).y)
 	return heliport_position.y
 

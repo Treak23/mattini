@@ -546,9 +546,11 @@ static func _normalize_quality(quality: String) -> String:
 
 
 static func _matches_action_or_key(event: InputEvent, action: String, keycode: Key) -> bool:
-	if InputMap.has_action(action):
-		return event.is_action_pressed(action) and not event.is_echo()
+	if InputMap.has_action(action) and event.is_action_pressed(action) and not event.is_echo():
+		return true
 	if event is InputEventKey:
 		var kev := event as InputEventKey
-		return kev.pressed and not kev.echo and kev.keycode == keycode
+		return kev.pressed and not kev.echo and (
+			kev.keycode == keycode or kev.physical_keycode == keycode
+		)
 	return false

@@ -220,13 +220,13 @@ func test_main_wires_pause_menu_and_alpine_environment() -> void:
 	sas_btn.pressed.emit()
 	assert_eq(main.heli.sas_enabled, sas_before)
 
-	# Stylized world uses bright AgX alpine environment (zero grey ground horizon)
+	# Stylized world uses AgX RTX alpine environment with physical sky or procedural sky
 	if main.stylized_world != null:
-		var we := main.stylized_world.get_node_or_null("AlpineEnvironment") as WorldEnvironment
+		var we := main.stylized_world.find_child("AlpineEnvironment", true, false) as WorldEnvironment
 		assert_not_null(we)
 		assert_eq(we.environment.tonemap_mode, Environment.TONE_MAPPER_AGX)
-		var sky_mat := we.environment.sky.sky_material as ProceduralSkyMaterial
-		assert_gt(sky_mat.ground_bottom_color.b, 0.70)
+		assert_not_null(we.environment.sky)
+		assert_not_null(we.environment.sky.sky_material)
 
 
 func _joy_buttons_for(action_name: String) -> Array[int]:

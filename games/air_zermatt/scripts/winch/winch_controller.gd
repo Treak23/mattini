@@ -246,6 +246,8 @@ func _handle_winch_inputs(delta: float) -> void:
 	if absf(_wheel_reel_pulse) > 0.01:
 		reel_axis += signf(_wheel_reel_pulse)
 		_wheel_reel_pulse = move_toward(_wheel_reel_pulse, 0.0, delta)
+	if heli != null and active_rig == hoist_rig and not heli.hoist_enabled:
+		reel_axis = 0.0
 	active_rig.set_reel_input(reel_axis)
 
 	var jettison_held := Input.is_action_pressed("jettison_action")

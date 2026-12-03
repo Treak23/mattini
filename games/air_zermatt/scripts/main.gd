@@ -87,6 +87,11 @@ func _ready() -> void:
 	winch_controller.setup(heli, camera_rig, kneeboard, WindField.new(), Callable())
 
 	heli.sas_changed.connect(_on_sas_changed)
+	heli.searchlight_changed.connect(_on_searchlight_changed)
+	heli.strobes_changed.connect(_on_strobes_changed)
+	heli.hoist_power_changed.connect(_on_hoist_power_changed)
+	heli.nvg_changed.connect(_on_nvg_changed)
+	heli.jettison_triggered.connect(_on_jettison_triggered)
 	heli.heli_reset.connect(_on_heli_reset)
 
 	pause_menu = get_node_or_null("PauseMenu") as PauseMenu
@@ -115,7 +120,32 @@ func _exit_tree() -> void:
 
 func _process(_delta: float) -> void:
 	if instruments != null and heli != null:
-		instruments.update_telemetry(heli.get_telemetry())
+		var tel := heli.get_telemetry()
+		if active_world_name == WORLD_STYLIZED and stylized_world != null:
+			if stylized_world.day_night_controller != null:
+				tel["local_time_hours"] = stylized_world.day_night_controller.time_of_day_hours
+			if float(tel.get("agl_m", 0.0)) >= 299.5:
+				var ground_y := stylized_world.sample_height_at_pos(heli.global_position)
+				tel["agl_m"] = maxf(heli.global_position.y - ground_y, 0.0)
+		elif active_world_name == WORLD_PROVING_GROUND and float(tel.get("agl_m", 0.0)) >= 299.5:
+			var pg_y := ProvingGroundBuilder.sample_height_at(
+				heli.global_position.x, heli.global_position.z
+			)
+			tel["agl_m"] = maxf(heli.global_position.y - pg_y, 0.0)
+		_sync_instruments_target()
+		instruments.update_telemetry(tel)
+	if (
+		pause_menu != null
+		and not pause_menu.is_open()
+		and active_world_name == WORLD_STYLIZED
+		and stylized_world != null
+		and stylized_world.day_night_controller != null
+	):
+		var dnc := stylized_world.day_night_controller
+		if not is_equal_approx(pause_menu.time_scale_value, dnc.time_scale):
+			pause_menu.set_time_scale(dnc.time_scale)
+		if pause_menu.time_passing_enabled != dnc.time_passing:
+			pause_menu.set_time_passing(dnc.time_passing)
 	_update_cursor_capture()
 
 
@@ -165,8 +195,13 @@ func switch_to_world(target_world: String) -> bool:
 			stylized_world.get_landmarks(), stylized_world.heliport_position
 		)
 
-		kneeboard.landmarks = _format_stylized_landmarks(stylized_world.get_landmarks())
+		var formatted_landmarks := _format_stylized_landmarks(stylized_world.get_landmarks())
+		kneeboard.landmarks = formatted_landmarks
 		kneeboard.set_world_switch_state(WORLD_STYLIZED, has_stylized_manifest)
+		if instruments != null:
+			instruments.set_landmarks(formatted_landmarks)
+		if flight_hud != null:
+			flight_hud.set_terrain_height_query(Callable(stylized_world, "sample_height_at_pos"))
 		if pause_menu != null:
 			pause_menu.set_world_name(WORLD_STYLIZED)
 		_sync_pause_menu_world_nodes()
@@ -202,8 +237,15 @@ func switch_to_world(target_world: String) -> bool:
 	)
 	winch_controller.mission_spawner.configure_proving_ground_defaults()
 
-	kneeboard.landmarks = proving_ground.get_landmarks()
+	var pg_landmarks := proving_ground.get_landmarks()
+	kneeboard.landmarks = pg_landmarks
 	kneeboard.set_world_switch_state(WORLD_PROVING_GROUND, has_stylized_manifest)
+	if instruments != null:
+		instruments.set_landmarks(pg_landmarks)
+	if flight_hud != null:
+		flight_hud.set_terrain_height_query(
+			func(pos: Vector3) -> float: return ProvingGroundBuilder.sample_height_at(pos.x, pos.z)
+		)
 	if pause_menu != null:
 		pause_menu.set_world_name(WORLD_PROVING_GROUND)
 	_sync_pause_menu_world_nodes()
@@ -251,6 +293,25 @@ func _sync_pause_menu_world_nodes() -> void:
 	if dn_node == null and active_world != null:
 		dn_node = active_world.find_child("DayNightController", true, false)
 	pause_menu.set_world_nodes(dn_node, active_world)
+	if dn_node is DayNightController:
+		var dnc := dn_node as DayNightController
+		pause_menu.set_time_passing(dnc.time_passing)
+		pause_menu.set_time_scale(dnc.time_scale)
+		pause_menu.set_graphics_quality(dnc.get_graphics_quality())
+		if instruments != null:
+			instruments.set_local_time_hours(dnc.time_of_day_hours)
+
+
+func _sync_instruments_target() -> void:
+	if instruments == null or winch_controller == null or winch_controller.mission_spawner == null:
+		return
+	var jobs := winch_controller.mission_spawner.jobs
+	if jobs != null and jobs.status == ProvingJobs.JobStatus.ACTIVE:
+		instruments.set_active_target(
+			jobs.get_active_target_position(), jobs.get_job_title(jobs.active_job)
+		)
+	else:
+		instruments.clear_active_target()
 
 
 func _on_cockpit_interact_hit(hit: Dictionary) -> void:
@@ -282,20 +343,12 @@ func _ensure_proving_ground() -> void:
 
 
 func _attach_stylized_sky_and_sun(loader: StylizedWorldLoader) -> void:
-	var we := WorldEnvironment.new()
-	we.name = "AlpineEnvironment"
-	we.environment = StylizedWorldLoader.create_alpine_environment()
-	loader.add_child(we)
-
-	var sun := DirectionalLight3D.new()
-	sun.name = "AlpineSun"
-	sun.light_color = Color(1.0, 0.97, 0.91)
-	sun.light_energy = 1.28
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 4200.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.rotation = Vector3(deg_to_rad(-42.0), deg_to_rad(32.0), 0.0)
-	loader.add_child(sun)
+	var dnc := loader.setup_rtx_day_night()
+	if dnc != null:
+		if not dnc.time_changed.is_connected(_on_day_night_time_changed):
+			dnc.time_changed.connect(_on_day_night_time_changed)
+		if not dnc.graphics_quality_changed.is_connected(_on_day_night_quality_changed):
+			dnc.graphics_quality_changed.connect(_on_day_night_quality_changed)
 
 
 func _format_stylized_landmarks(raw_landmarks: Array) -> Array[Dictionary]:
@@ -322,6 +375,52 @@ func _on_sas_changed(enabled: bool) -> void:
 	if kneeboard != null:
 		var msg := "SAS Assisted Mode ON" if enabled else "SAS OFF — Pro Mode"
 		kneeboard.show_radio_callout(msg, 2.5)
+
+
+func _on_searchlight_changed(enabled: bool) -> void:
+	if kneeboard != null:
+		kneeboard.show_radio_callout(
+			"Searchlight ON" if enabled else "Searchlight OFF", 1.8
+		)
+
+
+func _on_strobes_changed(enabled: bool) -> void:
+	if kneeboard != null:
+		kneeboard.show_radio_callout(
+			"Strobes & Nav Lights ON" if enabled else "Strobes & Nav Lights OFF", 1.8
+		)
+
+
+func _on_hoist_power_changed(enabled: bool) -> void:
+	if kneeboard != null:
+		kneeboard.show_radio_callout(
+			"Rescue Hoist Armed" if enabled else "Rescue Hoist Disarmed", 1.8
+		)
+
+
+func _on_nvg_changed(enabled: bool) -> void:
+	if kneeboard != null:
+		kneeboard.show_radio_callout(
+			"NVG Cockpits & HUD ON" if enabled else "NVG Mode OFF", 1.8
+		)
+
+
+func _on_jettison_triggered() -> void:
+	if winch_controller != null and winch_controller.active_rig != null:
+		if winch_controller.active_rig.has_load():
+			winch_controller.active_rig.jettison_load()
+	if kneeboard != null:
+		kneeboard.show_radio_callout("EMERGENCY JETTISON ACTIVATED", 2.5)
+
+
+func _on_day_night_time_changed(hours: float, _night_factor: float) -> void:
+	if instruments != null:
+		instruments.set_local_time_hours(hours)
+
+
+func _on_day_night_quality_changed(quality_name: String) -> void:
+	if pause_menu != null:
+		pause_menu.set_graphics_quality(quality_name)
 
 
 func _on_heli_reset() -> void:
