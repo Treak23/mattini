@@ -20,6 +20,7 @@ var heli: HeliBody
 var camera_rig: CameraRig
 var instruments: CockpitInstruments
 var kneeboard: KneeboardTablet
+var pause_menu: PauseMenu
 var audio_synth: HeliAudioSynth
 var winch_controller: WinchController
 var active_world_name: String = WORLD_PROVING_GROUND
@@ -74,11 +75,31 @@ func _ready() -> void:
 	heli.sas_changed.connect(_on_sas_changed)
 	heli.heli_reset.connect(_on_heli_reset)
 
+	pause_menu = get_node_or_null("PauseMenu") as PauseMenu
+	if pause_menu == null:
+		pause_menu = PauseMenu.new()
+		pause_menu.name = "PauseMenu"
+		add_child(pause_menu)
+	pause_menu.set_sas_enabled(heli.sas_enabled)
+	if not pause_menu.resume_requested.is_connected(_update_cursor_capture):
+		pause_menu.resume_requested.connect(_update_cursor_capture)
+	if not pause_menu.reset_requested.is_connected(heli.reset_to_pad):
+		pause_menu.reset_requested.connect(heli.reset_to_pad)
+	if not pause_menu.world_switch_requested.is_connected(toggle_world):
+		pause_menu.world_switch_requested.connect(toggle_world)
+	if not pause_menu.sas_toggle_requested.is_connected(heli.toggle_sas):
+		pause_menu.sas_toggle_requested.connect(heli.toggle_sas)
+	if not pause_menu.audio_muted_changed.is_connected(_on_pause_audio_muted_changed):
+		pause_menu.audio_muted_changed.connect(_on_pause_audio_muted_changed)
+	if not pause_menu.quit_requested.is_connected(_on_quit_requested):
+		pause_menu.quit_requested.connect(_on_quit_requested)
+
 	has_stylized_manifest = _try_init_stylized_world()
 	if has_stylized_manifest:
 		switch_to_world(WORLD_STYLIZED)
 	else:
 		switch_to_world(WORLD_PROVING_GROUND)
+	_update_cursor_capture()
 
 
 func _exit_tree() -> void:
@@ -93,13 +114,12 @@ func _exit_tree() -> void:
 func _process(_delta: float) -> void:
 	if instruments != null and heli != null:
 		instruments.update_telemetry(heli.get_telemetry())
+	_update_cursor_capture()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("world_switch"):
 		toggle_world()
-	elif event.is_action_pressed("pause"):
-		get_tree().paused = not get_tree().paused
 
 
 func toggle_world() -> void:
@@ -145,6 +165,8 @@ func switch_to_world(target_world: String) -> bool:
 
 		kneeboard.landmarks = _format_stylized_landmarks(stylized_world.get_landmarks())
 		kneeboard.set_world_switch_state(WORLD_STYLIZED, has_stylized_manifest)
+		if pause_menu != null:
+			pause_menu.set_world_name(WORLD_STYLIZED)
 		var reg := brand.get_registration(heli.spec.id)
 		kneeboard.show_radio_callout(
 			"%s Dispatch: %s cleared at %s (1,620 m)."
@@ -179,6 +201,8 @@ func switch_to_world(target_world: String) -> bool:
 
 	kneeboard.landmarks = proving_ground.get_landmarks()
 	kneeboard.set_world_switch_state(WORLD_PROVING_GROUND, has_stylized_manifest)
+	if pause_menu != null:
+		pause_menu.set_world_name(WORLD_PROVING_GROUND)
 	var reg_pg := brand.get_registration(heli.spec.id)
 	kneeboard.show_radio_callout(
 		"%s Dispatch: %s cleared at Alpine Proving Ground (1,620 m)."
@@ -213,30 +237,9 @@ func _ensure_proving_ground() -> void:
 
 
 func _attach_stylized_sky_and_sun(loader: StylizedWorldLoader) -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.16, 0.40, 0.78)
-	sky_mat.sky_horizon_color = Color(0.62, 0.76, 0.90)
-	sky_mat.ground_bottom_color = Color(0.28, 0.30, 0.34)
-	sky_mat.ground_horizon_color = Color(0.48, 0.52, 0.58)
-	sky_mat.sun_angle_max = 1.2
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.44
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.88
-	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_density = 0.000035
-	env.fog_light_color = Color(0.72, 0.82, 0.93)
-	env.fog_sky_affect = 0.0
-
 	var we := WorldEnvironment.new()
 	we.name = "AlpineEnvironment"
-	we.environment = env
+	we.environment = StylizedWorldLoader.create_alpine_environment()
 	loader.add_child(we)
 
 	var sun := DirectionalLight3D.new()
@@ -269,6 +272,8 @@ func _format_stylized_landmarks(raw_landmarks: Array) -> Array[Dictionary]:
 
 
 func _on_sas_changed(enabled: bool) -> void:
+	if pause_menu != null:
+		pause_menu.set_sas_enabled(enabled)
 	if kneeboard != null:
 		var msg := "SAS Assisted Mode ON" if enabled else "SAS OFF — Pro Mode"
 		kneeboard.show_radio_callout(msg, 2.5)
@@ -279,3 +284,39 @@ func _on_heli_reset() -> void:
 		camera_rig.recenter_look()
 	if kneeboard != null:
 		kneeboard.show_radio_callout("Aircraft reset to active helipad.", 2.5)
+
+
+func _on_pause_audio_muted_changed(is_muted: bool) -> void:
+	if audio_synth != null:
+		audio_synth.muted = is_muted
+
+
+func _on_quit_requested() -> void:
+	if _is_headless_or_gut():
+		return
+	if get_tree() != null:
+		get_tree().quit()
+
+
+func _update_cursor_capture() -> void:
+	if _is_headless_or_gut():
+		return
+	var pause_open := pause_menu != null and pause_menu.is_open()
+	var kb_open := kneeboard != null and kneeboard.is_open()
+	var desired := (
+		Input.MOUSE_MODE_VISIBLE if (pause_open or kb_open) else Input.MOUSE_MODE_CAPTURED
+	)
+	if Input.mouse_mode != desired:
+		Input.mouse_mode = desired
+
+
+func _is_headless_or_gut() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return true
+	var tree := get_tree()
+	if tree != null and tree.root != null and tree.root.get_node_or_null("GutRunner") != null:
+		return true
+	for arg in OS.get_cmdline_args():
+		if "gut" in arg.to_lower():
+			return true
+	return false

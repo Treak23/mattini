@@ -71,6 +71,10 @@ func show_radio_callout(text: String, duration_s: float = 4.5) -> void:
 		_avatar_rect.visible = show and tex != null
 
 
+func is_open() -> bool:
+	return _tablet_panel != null and _tablet_panel.visible
+
+
 func set_forced_open(open_state: bool) -> void:
 	_forced_open = open_state
 	_set_tablet_visible(open_state)

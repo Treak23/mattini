@@ -63,6 +63,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			vp.set_input_as_handled()
 
 
+func is_open() -> bool:
+	return is_paused
+
+
 func set_paused(paused: bool) -> void:
 	is_paused = paused
 	if get_tree() != null:

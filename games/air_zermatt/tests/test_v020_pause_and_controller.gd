@@ -178,6 +178,57 @@ func test_kneeboard_focus_on_open_and_controls_text() -> void:
 	assert_true("Esc/Start Pause" in controls_lbl.text)
 
 
+func test_main_wires_pause_menu_and_alpine_environment() -> void:
+	var main_scene := ResourceLoader.load("res://scenes/main.tscn") as PackedScene
+	var main := main_scene.instantiate() as AirZermattMain
+	add_child_autofree(main)
+	await get_tree().process_frame
+
+	assert_not_null(main.pause_menu)
+	assert_eq(main.pause_menu.get_parent(), main)
+	assert_false(main.pause_menu.is_open())
+	assert_false(main.kneeboard.is_open())
+
+	# Toggle pause via viewport pause action without locking input
+	var ev_pause := InputEventAction.new()
+	ev_pause.action = "pause"
+	ev_pause.pressed = true
+	main.get_viewport().push_input(ev_pause)
+	await get_tree().process_frame
+	assert_true(main.pause_menu.is_open())
+	assert_true(get_tree().paused)
+
+	var ev_unpause := InputEventAction.new()
+	ev_unpause.action = "pause"
+	ev_unpause.pressed = true
+	main.get_viewport().push_input(ev_unpause)
+	await get_tree().process_frame
+	assert_false(main.pause_menu.is_open())
+	assert_false(get_tree().paused)
+
+	# Mute and SAS signals from PauseMenu reach audio_synth and heli
+	var mute_btn := main.pause_menu.find_child("MuteAudioButton", true, false) as Button
+	mute_btn.pressed.emit()
+	assert_true(main.audio_synth.muted)
+	mute_btn.pressed.emit()
+	assert_false(main.audio_synth.muted)
+
+	var sas_before := main.heli.sas_enabled
+	var sas_btn := main.pause_menu.find_child("SasToggleButton", true, false) as Button
+	sas_btn.pressed.emit()
+	assert_ne(main.heli.sas_enabled, sas_before)
+	sas_btn.pressed.emit()
+	assert_eq(main.heli.sas_enabled, sas_before)
+
+	# Stylized world uses bright AgX alpine environment (zero grey ground horizon)
+	if main.stylized_world != null:
+		var we := main.stylized_world.get_node_or_null("AlpineEnvironment") as WorldEnvironment
+		assert_not_null(we)
+		assert_eq(we.environment.tonemap_mode, Environment.TONE_MAPPER_AGX)
+		var sky_mat := we.environment.sky.sky_material as ProceduralSkyMaterial
+		assert_gt(sky_mat.ground_bottom_color.b, 0.70)
+
+
 func _joy_buttons_for(action_name: String) -> Array[int]:
 	var out: Array[int] = []
 	for ev in InputMap.action_get_events(action_name):

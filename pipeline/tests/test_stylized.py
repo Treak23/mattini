@@ -369,6 +369,7 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
         surroundings_dir=sur_dir,
         out_dir=out,
         workers=1,
+        tlm_zip=None,
     )
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     t_chunks = manifest["terrain"]["chunks"]
@@ -438,6 +439,7 @@ def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
         surroundings_dir=sur_dir,
         out_dir=out,
         workers=1,
+        tlm_zip=None,
     )
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
