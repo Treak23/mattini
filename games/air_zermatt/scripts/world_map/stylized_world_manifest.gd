@@ -26,6 +26,7 @@ var world_sha256 := ""
 var world: WorldFrame = null
 var terrain_chunks: Array = []
 var surroundings: Dictionary = {}
+var roads_rivers_chunks: Array = []
 var building_chunks: Array = []
 var bridge_chunks: Array = []
 var infrastructure_chunks: Array = []
@@ -248,9 +249,13 @@ func _load(path: String, verify_hashes: bool) -> String:
 	world_sha256 = String(root["world_sha256"])
 	world = wf
 
+	roads_rivers_chunks.clear()
 	var steps := [
 		_load_terrain(root.get("terrain"), verify_hashes),
 		_load_surroundings(root.get("surroundings"), verify_hashes),
+		_load_optional_mesh_group(
+			"roads_rivers", root.get("roads_rivers"), roads_rivers_chunks, verify_hashes
+		),
 		_load_mesh_group("buildings", root.get("buildings"), building_chunks, verify_hashes),
 		_load_mesh_group("bridges", root.get("bridges"), bridge_chunks, verify_hashes),
 		_load_infrastructure(root.get("infrastructure"), verify_hashes),
@@ -301,6 +306,15 @@ func _load_surroundings(block: Variant, verify_hashes: bool) -> String:
 		return err
 	surroundings = b.duplicate(true)
 	return ""
+
+
+func _load_optional_mesh_group(
+	label: String, block: Variant, target: Array, verify_hashes: bool
+) -> String:
+	if block == null:
+		target.clear()
+		return ""
+	return _load_mesh_group(label, block, target, verify_hashes)
 
 
 func _load_mesh_group(

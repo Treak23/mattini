@@ -238,15 +238,25 @@ def _make_synthetic_source(
         encoding="utf-8",
     )
 
-    # 6. Trees on valley_tile: 4 trees (2 inside same 24 m cell -> thinned to tallest)
+    # 6. Trees on valley_tile: 3 valid trees (2 inside same 24 m cell -> thinned to tallest)
+    # plus rejected trees on glacier, 3x3 water neighbor, rock, road, and < 38 m from hut
     t_loc1 = world.to_local(2621210.0, 1095510.0, 1750.0)
     t_loc2 = world.to_local(2621215.0, 1095515.0, 1750.0)  # same 24 m cell
-    t_loc3 = world.to_local(2621410.0, 1095510.0, 1950.0)  # timberline larch zone
+    t_loc3 = world.to_local(2621350.0, 1095510.0, 1750.0)  # clean meadow (outside rock)
+    t_glacier = world.to_local(2621250.0, 1095750.0, 1750.0)  # inside grid[100:150, 100:150] = 5
+    t_water_adj = world.to_local(2621350.0, 1095872.0, 1750.0)  # within 3x3 of water grid[50:60]
+    t_rock = world.to_local(2621450.0, 1095550.0, 1750.0)  # inside grid[200:250, 200:250] = 1
+    t_road = world.to_local(2621350.0, 1095970.0, 1750.0)  # inside grid[10:20] = 4
     trees_arr = np.asarray(
         [
             [t_loc1[0], t_loc1[1], t_loc1[2], 12.0, 2.5],
             [t_loc2[0], t_loc2[1], t_loc2[2], 24.0, 3.0],
             [t_loc3[0], t_loc3[1], t_loc3[2], 16.0, 2.0],
+            [t_glacier[0], t_glacier[1], t_glacier[2], 20.0, 2.0],
+            [t_water_adj[0], t_water_adj[1], t_water_adj[2], 18.0, 2.0],
+            [t_rock[0], t_rock[1], t_rock[2], 19.0, 2.0],
+            [t_road[0], t_road[1], t_road[2], 15.0, 2.0],
+            [-1485.0, 1700.0, 505.0, 22.0, 2.0],  # < 38 m from Test Alpine Hut (-1500, 500)
         ],
         dtype="<f4",
     )
@@ -393,12 +403,28 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
     for z_key, ys in z_to_ys.items():
         assert len(ys) == 1, f"boundary mismatch at z={z_key}: {ys}"
 
-    # Verify curated colors exist: road/glacier/water/meadow
+    # Verify terrain biomes: matte & glacier & flat valley water, NO coarse road painting
     mats = set(verts["a"].tolist())
     assert stylized.MAT_TERRAIN_MATTE in mats
     assert stylized.MAT_TERRAIN_GLACIER in mats
     assert stylized.MAT_TERRAIN_WATER in mats
-    assert stylized.MAT_TERRAIN_ROAD in mats
+    assert stylized.MAT_TERRAIN_ROAD not in mats
+
+    # Verify fallback roads_rivers overlay chunks exist with valid hashes and upward CCW normals
+    rr_chunks = manifest["roads_rivers"]["chunks"]
+    assert len(rr_chunks) == 1
+    rr_meta = rr_chunks[0]
+    rr_raw = (out / rr_meta["file"]).read_bytes()
+    assert _sha(rr_raw) == rr_meta["sha256"]
+    rr_vc = rr_meta["vertices"]
+    rr_tc = rr_meta["triangles"]
+    rr_verts = np.frombuffer(rr_raw[: rr_vc * 16], dtype=stylized.VERTEX_DTYPE)
+    rr_tris = np.frombuffer(rr_raw[rr_vc * 16 :], dtype="<u4").reshape(rr_tc, 3)
+    ra = np.column_stack([rr_verts["x"][rr_tris[:, 0]], rr_verts["y"][rr_tris[:, 0]], rr_verts["z"][rr_tris[:, 0]]])
+    rb = np.column_stack([rr_verts["x"][rr_tris[:, 1]], rr_verts["y"][rr_tris[:, 1]], rr_verts["z"][rr_tris[:, 1]]])
+    rc = np.column_stack([rr_verts["x"][rr_tris[:, 2]], rr_verts["y"][rr_tris[:, 2]], rr_verts["z"][rr_tris[:, 2]]])
+    assert np.all(np.cross(rb - ra, rc - ra)[:, 1] > 0.0)
+    assert set(rr_verts["a"].tolist()) == {stylized.MAT_TERRAIN_ROAD, stylized.MAT_TERRAIN_WATER}
     _ = world
 
 
@@ -438,7 +464,7 @@ def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
         "Test Alpine Hut",
     ]
 
-    # Trees: 2 trees in same 24 m cell thinned to tallest (24 m) + 1 timberline tree = 2 trees
+    # Trees: 2 valid meadow trees (16 m & 24 m); glacier/water/rock/road/hut trees all rejected
     t_meta = manifest["trees"]
     assert t_meta["format"] == "stylized-trees-f32x4-le"
     assert t_meta["count"] == 2
@@ -448,6 +474,76 @@ def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
     assert heights_encoded == [16, 24]
     # Tree y snapped to terrain (~1700 - 100 height_offset - 0.35 embed = ~1600)
     assert np.all((t_arr[:, 1] > 1580.0) & (t_arr[:, 1] < 1660.0))
+    # Zero autumn tints (>= 0.5) and all tints within summer range [0.05, 0.45]
+    tints = t_arr[:, 3] - np.floor(t_arr[:, 3])
+    assert np.all(tints < 0.5)
+    assert np.all((tints >= 0.049) & (tints <= 0.451))
+
+
+def test_high_elevation_and_cliff_trees_rejected_and_ribbon_draping(tmp_path: Path):
+    """Trees > 2280 m or on cliffs (ny < 0.78) are rejected; 3D ribbons drape cleanly."""
+    w_path, src, sur_dir, world, w_sha = _make_synthetic_source(tmp_path)
+    # Place trees on outer_tile (2620-1095): west half rises > 3000 m and has ny < 0.78
+    outer_tile = "2620-1095"
+    p_high = world.to_local(2620100.0, 1095500.0, 2900.0)  # steep cliff & > 2280 m
+    p_ok = world.to_local(2620800.0, 1095500.0, 1700.0)  # gentle east half < 1800 m
+    t_arr = np.asarray(
+        [
+            [p_high[0], p_high[1], p_high[2], 14.0, 1.0],
+            [p_ok[0], p_ok[1], p_ok[2], 18.0, 1.0],
+        ],
+        dtype="<f4",
+    )
+    t_bytes = t_arr.tobytes()
+    (src / "trees" / f"{outer_tile}.bin").write_bytes(t_bytes)
+    (src / "trees" / f"{outer_tile}.json").write_text(
+        json.dumps(
+            {
+                "sha256": _sha(t_bytes),
+                "tile": outer_tile,
+                "tree_count": 2,
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out_outer"
+    stylized.build_stylized(
+        world_path=w_path,
+        source_root=src,
+        surroundings_dir=sur_dir,
+        out_dir=out,
+        workers=1,
+        tlm_zip=None,
+    )
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    out_trees = np.frombuffer((out / manifest["trees"]["file"]).read_bytes(), dtype="<f4").reshape(
+        -1, 4
+    )
+    assert np.all(out_trees[:, 1] <= 2280.0)
+    assert np.all((out_trees[:, 3] - np.floor(out_trees[:, 3])) < 0.5)
+    # p_high at x = -2900 must be rejected; only p_ok (x = -2200) + 2 valley trees remain
+    assert len(out_trees) == 3
+    assert np.all(out_trees[:, 0] > -2500.0)
+
+    # Verify _extrude_draped_ribbon resampling & height lift (+0.16)
+    sampled = {
+        t: stylized._sample_single_tile((t, src, w_path, t in boundaries.VALLEY_FLOOR_TILES, w_sha))
+        for t in ("2620-1095", "2621-1095")
+    }
+    resamp = stylized._resample_polyline_en([(2621100.0, 1095500.0), (2621150.0, 1095500.0)], 5.0)
+    assert len(resamp) == 11
+    built = stylized._extrude_draped_ribbon(
+        resamp, 4.0, stylized.ROAD_RIBBON_LIFT_M, (84, 88, 96, stylized.MAT_TERRAIN_ROAD), sampled, world
+    )
+    assert built is not None
+    rv, rt, region = built
+    assert region == "r_2620_1095"
+    assert len(rv) == 33 and len(rt) == 40
+    # Centerline vertex y == terrain_y + 0.16
+    yt = stylized._barycentric_terrain_y_at_lv95(sampled, world, 2621100.0, 1095500.0)
+    assert yt is not None
+    assert abs(float(rv[1]["y"]) - (yt + stylized.ROAD_RIBBON_LIFT_M)) < 1e-4
 
 
 def test_stylized_refusals(tmp_path: Path):

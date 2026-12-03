@@ -7,6 +7,9 @@ extends RefCounted
 ## and alpine `hut` landing pads using clockwise front-face winding.
 
 
+const HELIPORT_HQ_GLB_PATH := "res://assets/models/world/heliport_zermatt_hq.glb"
+
+
 ## Builds a flat-shaded low-poly conifer (2 stacked 6-sided cones + trunk) tinted
 ## at runtime via `INSTANCE_COLOR` (white foliage vertices so instance tint drives colour).
 static func build_tree_mesh() -> ArrayMesh:
@@ -55,6 +58,7 @@ static func build_marker_sphere_mesh(radius_m: float = 0.75) -> ArrayMesh:
 
 
 ## Spawns the level `Heliport Zermatt` HQ pad + hangar + animated windsock at [param pos].
+## Uses `HELIPORT_HQ_GLB_PATH` when present, falling back to procedural geometry.
 ## Returns `{ "root": Node3D, "windsock": Node3D }`.
 static func spawn_heliport_hq(
 	parent: Node, pos: Vector3, mat: Material
@@ -69,12 +73,6 @@ static func spawn_heliport_hq(
 	pad_body.name = "ApronBody"
 	hq.add_child(pad_body)
 
-	var pad_mesh_inst := MeshInstance3D.new()
-	pad_mesh_inst.name = "ApronMesh"
-	pad_mesh_inst.mesh = _build_heliport_pad_mesh(28.0, 28.0, 8.0)
-	pad_mesh_inst.material_override = mat
-	pad_body.add_child(pad_mesh_inst)
-
 	var pad_col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(28.0, 8.0, 28.0)
@@ -82,24 +80,41 @@ static func spawn_heliport_hq(
 	pad_col.position = Vector3(0.0, -3.95, 0.0)
 	pad_body.add_child(pad_col)
 
-	# Air Zermatt Hangar beside the apron
-	var hangar_body := StaticBody3D.new()
-	hangar_body.name = "HangarBody"
-	hangar_body.position = Vector3(20.0, 0.0, -10.0)
-	hq.add_child(hangar_body)
+	var used_glb := false
+	if ResourceLoader.exists(HELIPORT_HQ_GLB_PATH):
+		var packed := ResourceLoader.load(HELIPORT_HQ_GLB_PATH) as PackedScene
+		if packed != null:
+			var glb_inst := packed.instantiate()
+			if glb_inst != null:
+				glb_inst.name = "HeliportHQModel"
+				hq.add_child(glb_inst)
+				used_glb = true
 
-	var hangar_mesh := MeshInstance3D.new()
-	hangar_mesh.name = "HangarMesh"
-	hangar_mesh.mesh = _build_hangar_mesh(16.0, 7.0, 14.0)
-	hangar_mesh.material_override = mat
-	hangar_body.add_child(hangar_mesh)
+	if not used_glb:
+		var pad_mesh_inst := MeshInstance3D.new()
+		pad_mesh_inst.name = "ApronMesh"
+		pad_mesh_inst.mesh = _build_heliport_pad_mesh(28.0, 28.0, 8.0)
+		pad_mesh_inst.material_override = mat
+		pad_body.add_child(pad_mesh_inst)
 
-	var hangar_col := CollisionShape3D.new()
-	var h_box := BoxShape3D.new()
-	h_box.size = Vector3(16.0, 7.0, 14.0)
-	hangar_col.shape = h_box
-	hangar_col.position = Vector3(0.0, 3.5, 0.0)
-	hangar_body.add_child(hangar_col)
+		# Air Zermatt Hangar beside the apron
+		var hangar_body := StaticBody3D.new()
+		hangar_body.name = "HangarBody"
+		hangar_body.position = Vector3(20.0, 0.0, -10.0)
+		hq.add_child(hangar_body)
+
+		var hangar_mesh := MeshInstance3D.new()
+		hangar_mesh.name = "HangarMesh"
+		hangar_mesh.mesh = _build_hangar_mesh(16.0, 7.0, 14.0)
+		hangar_mesh.material_override = mat
+		hangar_body.add_child(hangar_mesh)
+
+		var hangar_col := CollisionShape3D.new()
+		var h_box := BoxShape3D.new()
+		h_box.size = Vector3(16.0, 7.0, 14.0)
+		hangar_col.shape = h_box
+		hangar_col.position = Vector3(0.0, 3.5, 0.0)
+		hangar_body.add_child(hangar_col)
 
 	# Windsock mast & animated cone
 	var sock_root := Node3D.new()
