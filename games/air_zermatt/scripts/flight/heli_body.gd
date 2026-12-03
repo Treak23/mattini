@@ -157,6 +157,8 @@ func _physics_process(delta: float) -> void:
 		_pending_cable_down_n = 0.0
 		if _rotor_wash != null:
 			_rotor_wash.emitting = false
+		if read_player_input and Input.is_action_just_pressed("reset_heli"):
+			reset_to_pad()
 		return
 
 	if _intro_spool_active:

@@ -23,6 +23,8 @@ var instruments: CockpitInstruments
 var kneeboard: KneeboardTablet
 var pause_menu: PauseMenu
 var audio_synth: HeliAudioSynth
+var music_player: MusicPlayer
+var intro_sequence: IntroSequence
 var winch_controller: WinchController
 var active_world_name: String = WORLD_PROVING_GROUND
 var has_stylized_manifest: bool = false
@@ -72,12 +74,19 @@ func _ready() -> void:
 	if not kneeboard.world_switch_requested.is_connected(toggle_world):
 		kneeboard.world_switch_requested.connect(toggle_world)
 
+	HeliAudioSynth.ensure_audio_buses()
 	audio_synth = get_node_or_null("HeliAudioSynth") as HeliAudioSynth
 	if audio_synth == null:
 		audio_synth = HeliAudioSynth.new()
 		audio_synth.name = "HeliAudioSynth"
 		add_child(audio_synth)
 	audio_synth.target_heli = heli
+
+	music_player = get_node_or_null("MusicPlayer") as MusicPlayer
+	if music_player == null:
+		music_player = MusicPlayer.new()
+		music_player.name = "MusicPlayer"
+		add_child(music_player)
 
 	winch_controller = get_node_or_null("WinchController") as WinchController
 	if winch_controller == null:
@@ -92,6 +101,7 @@ func _ready() -> void:
 	heli.hoist_power_changed.connect(_on_hoist_power_changed)
 	heli.nvg_changed.connect(_on_nvg_changed)
 	heli.jettison_triggered.connect(_on_jettison_triggered)
+	heli.heli_crashed.connect(_on_heli_crashed)
 	heli.heli_reset.connect(_on_heli_reset)
 
 	pause_menu = get_node_or_null("PauseMenu") as PauseMenu
@@ -106,10 +116,32 @@ func _ready() -> void:
 		switch_to_world(WORLD_STYLIZED)
 	else:
 		switch_to_world(WORLD_PROVING_GROUND)
+
+	var steam_mapper := SteamControllerMapper.get_instance()
+	if steam_mapper != null and not steam_mapper.lizard_mode_hint_changed.is_connected(
+		_on_lizard_mode_hint_changed
+	):
+		steam_mapper.lizard_mode_hint_changed.connect(_on_lizard_mode_hint_changed)
+	_sync_lizard_mode_callout()
+
+	intro_sequence = get_node_or_null("IntroSequence") as IntroSequence
+	if intro_sequence == null:
+		intro_sequence = IntroSequence.new()
+		intro_sequence.name = "IntroSequence"
+		add_child(intro_sequence)
+	if not intro_sequence.intro_finished.is_connected(_on_intro_finished):
+		intro_sequence.intro_finished.connect(_on_intro_finished)
+	intro_sequence.start_intro(heli, camera_rig)
+
 	_update_cursor_capture()
 
 
 func _exit_tree() -> void:
+	var steam_mapper := SteamControllerMapper.get_instance()
+	if steam_mapper != null and steam_mapper.lizard_mode_hint_changed.is_connected(
+		_on_lizard_mode_hint_changed
+	):
+		steam_mapper.lizard_mode_hint_changed.disconnect(_on_lizard_mode_hint_changed)
 	if stylized_world != null and is_instance_valid(stylized_world):
 		if stylized_world.get_parent() == null:
 			stylized_world.free()
@@ -271,6 +303,23 @@ func _wire_pause_menu() -> void:
 		pause_menu.sas_toggle_requested.connect(heli.toggle_sas)
 	if not pause_menu.audio_muted_changed.is_connected(_on_pause_audio_muted_changed):
 		pause_menu.audio_muted_changed.connect(_on_pause_audio_muted_changed)
+	if not pause_menu.music_enabled_changed.is_connected(_on_pause_music_enabled_changed):
+		pause_menu.music_enabled_changed.connect(_on_pause_music_enabled_changed)
+	if not pause_menu.music_volume_changed.is_connected(_on_pause_music_volume_changed):
+		pause_menu.music_volume_changed.connect(_on_pause_music_volume_changed)
+	if not pause_menu.sfx_enabled_changed.is_connected(_on_pause_sfx_enabled_changed):
+		pause_menu.sfx_enabled_changed.connect(_on_pause_sfx_enabled_changed)
+	if not pause_menu.sfx_volume_changed.is_connected(_on_pause_sfx_volume_changed):
+		pause_menu.sfx_volume_changed.connect(_on_pause_sfx_volume_changed)
+	if music_player != null:
+		pause_menu.sync_audio_settings(
+			music_player.music_enabled,
+			music_player.music_volume,
+			music_player.sfx_enabled,
+			music_player.sfx_volume,
+		)
+		if audio_synth != null:
+			audio_synth.muted = not music_player.sfx_enabled
 	if not pause_menu.quit_requested.is_connected(_on_quit_requested):
 		pause_menu.quit_requested.connect(_on_quit_requested)
 	if not pause_menu.external_fov_changed.is_connected(camera_rig.set_external_fov):
@@ -423,8 +472,20 @@ func _on_day_night_quality_changed(quality_name: String) -> void:
 		pause_menu.set_graphics_quality(quality_name)
 
 
+func _on_heli_crashed(_world_pos: Vector3, _reason: String) -> void:
+	if audio_synth != null:
+		audio_synth.play_crash_explosion()
+	if camera_rig != null:
+		camera_rig.set_crash_focus(true)
+	if kneeboard != null:
+		kneeboard.show_radio_callout(
+			"HELICOPTER DESTROYED — Press R / Reset to Respawn at Helipad", 10.0
+		)
+
+
 func _on_heli_reset() -> void:
 	if camera_rig != null:
+		camera_rig.set_crash_focus(false)
 		camera_rig.recenter_look()
 	if kneeboard != null:
 		kneeboard.show_radio_callout("Aircraft reset to active helipad.", 2.5)
@@ -433,6 +494,48 @@ func _on_heli_reset() -> void:
 func _on_pause_audio_muted_changed(is_muted: bool) -> void:
 	if audio_synth != null:
 		audio_synth.muted = is_muted
+
+
+func _on_pause_music_enabled_changed(enabled: bool) -> void:
+	if music_player != null:
+		music_player.set_music_enabled(enabled)
+
+
+func _on_pause_music_volume_changed(linear: float) -> void:
+	if music_player != null:
+		music_player.set_music_volume(linear)
+
+
+func _on_pause_sfx_enabled_changed(enabled: bool) -> void:
+	if music_player != null:
+		music_player.set_sfx_enabled(enabled)
+	if audio_synth != null:
+		audio_synth.muted = not enabled
+
+
+func _on_pause_sfx_volume_changed(linear: float) -> void:
+	if music_player != null:
+		music_player.set_sfx_volume(linear)
+
+
+func _on_intro_finished() -> void:
+	_sync_lizard_mode_callout()
+
+
+func _sync_lizard_mode_callout() -> void:
+	if SteamControllerMapper.needs_lizard_mode_switch_hint():
+		_on_lizard_mode_hint_changed(true, SteamControllerMapper.get_lizard_mode_hint_text())
+
+
+func _on_lizard_mode_hint_changed(needs_hint: bool, hint_text: String) -> void:
+	if kneeboard == null:
+		return
+	if needs_hint and not hint_text.is_empty():
+		kneeboard.show_radio_callout(hint_text, 10.0)
+	else:
+		var lbl: Variant = kneeboard.get("_subtitle_label")
+		if lbl is Label and (lbl as Label).text == SteamControllerMapper.LIZARD_MODE_HINT_TEXT:
+			kneeboard.show_radio_callout("", 0.0)
 
 
 func _on_quit_requested() -> void:
