@@ -6,7 +6,7 @@ Open items only. Shipped and answered items live in `docs/history/` and
 
 ## Open now
 
-**Release 1.0.0 ("Zermatt Base Map v1") — implemented and cloud-gated on `main`, awaiting desktop clean-clone derive/pin/export (`docs/RELEASE.md §C2`) and owner RTX 4090 sign-off.** Scope approved by owner 2026-12-02 (`SPEC §13 rows 62–65`):
+**Release 1.0.0 ("Zermatt Base Map v1") — desktop-built, gated, packed in `build/release-1.0.0/`, RTX 4090 Forward+ verified (`0c75bc0`), and uploaded as Draft GitHub Release `v1.0.0` (`docs/releases/v1.0.0.md`), awaiting owner visual sign-off and publish click.** Scope approved by owner 2026-12-02 (`SPEC §13 rows 62–65`):
 - `FB-012` Option A: generic procedural 3D trees removed cleanly across game, pipeline, manifest, export, and CI (`swissSURFACE3D` retained solely for capture-shadow masks and credits).
 - `FB-013`: clear alpine blue daytime sky (`SkyRig` Rayleigh/Mie/turbidity/exposure tuning) and elimination of olive-yellow valley horizon band and aerial-perspective tint (`sky_physical.gdshader` ground blend lowered below the geometric horizon).
 - `FB-004` bridges: real 3D bridge deck geometry from `swissTLM3D` 3D road (`TLM_STRASSE`) and railway (`TLM_EISENBAHN`) polylines (`KUNSTBAUTE` in `{200, 300, 400}`), closed `mesh-f32-u32-le` solids with aerial-photo tops and neutral matte concrete sides/undersides (`BridgeChunks` / `BridgeLoader` / `bridge_deck.gdshader`, plus `bridges --inspect` elevation audit).
@@ -28,7 +28,7 @@ Open items only. Shipped and answered items live in `docs/history/` and
 40 % against 0.3.0's 94 % (68 °C against 87 °C), the log fills while running; "everything else is good"; the
 river "flows but side to side, we will need to give it a direction" (FB-008, fixed in 0.4.0).
 
-**Waiting on the owner:** Desktop clean-clone `1.0.0` build (`bridges --inspect`, `source bridges`, `derive --target municipality`, pinning `config/bridges.json` & `config/municipality.json`, `tools/export.sh`, `tools/release_checks.sh`, `tools/release_pack.sh`) and RTX 4090 visual sign-off on alpine sky (`FB-013`), glacier/forest appearance without placeholder trees (`FB-012`), and 3D bridge decks (`FB-004`). A second developer may join later: how a person works beside the release sessions and the licence of mattini's own code are a `design` conversation when they do. The Windows build's first start stays deferred by the owner ("not a priority" until sharing). Done 2026-10-26: the repository is public, and ruleset 25920774 blocks deletion and non-fast-forward pushes on `main` and `dist` with no bypass actors.
+**Waiting on the owner:** Interactive RTX 4090 visual sign-off on `build/release-1.0.0/mattini-1.0.0-linux/mattini.x86_64` (alpine sky `FB-013`, glacier/forest appearance without placeholder trees `FB-012`, and 3D bridge decks `FB-004`) and publishing Draft GitHub Release `v1.0.0`. A second developer may join later: how a person works beside the release sessions and the licence of mattini's own code are a `design` conversation when they do. The Windows build's first start stays deferred by the owner ("not a priority" until sharing). Done 2026-10-26: the repository is public, and ruleset 25920774 blocks deletion and non-fast-forward pushes on `main` and `dist` with no bypass actors.
 
 **The stars' licence (SPEC §13 row 51, settled 2026-10-27):** the Hipparcos Catalogue under CC BY-NC 3.0 IGO,
 "Credit: ESA"; the open condition is a sale, which needs ESA's permission (data.licences@esa.int) or section S's

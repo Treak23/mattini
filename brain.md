@@ -1,6 +1,6 @@
 # brain.md — mattini, the whole picture in one file
 
-Orientation for any session. Current as of **2026-12-02 — version 1.0.0 ("Zermatt Base Map v1": `FB-012` Option A removal of generic procedural 3D trees across game/pipeline/manifest/export/CI while keeping `swissSURFACE3D` for capture shadows; `FB-013` clear alpine blue daytime sky and elimination of valley horizon olive-yellow bleed; `FB-004` real 3D road & railway bridge decks from `swissTLM3D` `KUNSTBAUTE` in `{200, 300, 400}` with `bridges --inspect`, `source bridges`, `BridgeChunks` / `BridgeLoader` / `bridge_deck.gdshader`; P2/P3 code & test residue closed; version bumped to `1.0.0` in `game/project.godot`; cloud-gated on `main`, awaiting desktop PC `bridges --inspect`, `source bridges`, `derive --target municipality`, pinning `config/bridges.json` & `config/municipality.json`, `tools/export.sh`, and RTX 4090 sign-off per `docs/RELEASE.md §C2`)** (`0.8.0` published 2026-12-02 as `v0.8.0`; `0.7.0` published 2026-12-02 as `v0.7.0`; `0.6.0` published 2026-11-30 as `v0.6.0`; `0.5.0` published 2026-10-31 as `v0.5.0`; `dist` holds `0.1.0` to `0.3.1`) (update this header when a phase closes). `CLAUDE.md` (rules) and
+Orientation for any session. Current as of **2026-12-03 — version 1.0.0 ("Zermatt Base Map v1": `FB-012` Option A removal of generic procedural 3D trees across game/pipeline/manifest/export/CI while keeping `swissSURFACE3D` for capture shadows; `FB-013` clear alpine blue daytime sky and elimination of valley horizon olive-yellow bleed; `FB-004` real 3D road & railway bridge decks from `swissTLM3D` with desktop FileGDB backslash/per-layer `KUNSTBAUTE`/absent-tile fixes (`0c75bc0`), `155` bridges in `52` chunks / `2,484` triangles; P2/P3 code & test residue closed; built, gated, exported, packed in `build/release-1.0.0/`, RTX 4090 verified, and uploaded as Draft GitHub Release `v1.0.0` awaiting owner visual sign-off & publish click)** (`0.8.0` published 2026-12-02 as `v0.8.0`; `0.7.0` published 2026-12-02 as `v0.7.0`; `0.6.0` published 2026-11-30 as `v0.6.0`; `0.5.0` published 2026-10-31 as `v0.5.0`; `dist` holds `0.1.0` to `0.3.1`) (update this header when a phase closes). `CLAUDE.md` (rules) and
 `docs/SPEC.md` (design) outrank this file.
 
 ## 1. WHAT
@@ -28,8 +28,8 @@ copies it into the generated manifest, and the game learns the origin only from 
 ## 4. STACK
 Godot 4.6.3 (standard build, Forward+), GDScript, Terrain3D 1.0.2, GUT 9.6.1, gdtoolkit
 4.5.0; Python 3.13 via uv with a committed lockfile; pytest and ruff; rasterio and numpy
-from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the `1.0.0` cloud gate
-(2026-12-02): pytest `4541` passed (`8` network tests deselected); GUT `85` scripts, `602/602` tests,
+from M1-03, fiona from M2-04. Why each: SPEC §4 and §13. Test counts at the `1.0.0` desktop gate
+(2026-12-03): pytest `4544` passed (`8` network tests deselected); GUT `85` scripts, `602/602` tests,
 `29189` asserts; the gate's render step passes all 6 render scripts / 8 RENDER checks (`photo`, `classes`, `tiled_seam`, `lift`, `flow`, `bridges`, `distance`/`ridge_seam`, `surroundings`).
 
 ## 5. HISTORY
@@ -37,11 +37,11 @@ Per-arc record: `docs/history/ARCS.md`. Releases: `docs/releases/` (0.1.0, 2026-
 0.2.0, 2026-09-26; 0.3.0, 2026-10-16, `dist` `5f08379`; 0.3.1, 2026-10-26, `dist` `5b51347`; 0.4.0, 2026-10-29,
 recorded, never delivered on its own; 0.5.0, 2026-10-31, GitHub Release `v0.5.0`; 0.6.0, 2026-11-05, published
 2026-11-30 as GitHub Release `v0.6.0`; 0.7.0, 2026-12-01, published 2026-12-02 as GitHub Release `v0.7.0`; 0.8.0,
-2026-12-02, published 2026-12-02 as GitHub Release `v0.8.0` from `main` `b5908b6`; 1.0.0, 2026-12-02, cloud-gated on `main` awaiting desktop build & RTX 4090 sign-off).
+2026-12-02, published 2026-12-02 as GitHub Release `v0.8.0` from `main` `b5908b6`; 1.0.0, 2026-12-03, desktop-built & gated from `main` `0c75bc0`, Draft GitHub Release `v1.0.0` awaiting owner visual sign-off & publish).
 Lessons: `docs/LESSONS.md`. Ledger: `docs/history/LEDGER.md`.
 
 ## 6. NEXT
-`1.0.0` ("Zermatt Base Map v1") is cloud-gated on `main`; desktop follow-up per `docs/RELEASE.md §C2` runs `bridges --inspect`, `source bridges`, `derive --target municipality`, pins `config/bridges.json` & `config/municipality.json`, runs `tools/gate.sh`, `tools/export.sh`, `tools/release_checks.sh`, `tools/release_pack.sh`, and performs RTX 4090 visual sign-off before drafting `v1.0.0`. Post-v1: game branches/forks for walking, weather (M6), 3D trees if desired, and close-range detail; Godot 4.8 migration once Godot 4.8, Terrain3D, and GUT all support it. The board (`docs/ROADMAP.md`) is the live version.
+`1.0.0` ("Zermatt Base Map v1") is desktop-built (`build/release-1.0.0/`), gated (`tools/gate.sh`, `tools/export.sh`, `tools/release_checks.sh`, `tools/release_pack.sh`), RTX 4090 Forward+ verified (`37.133 s` startup, `13,075 MiB` peak VRAM, 0 errors), and uploaded as Draft GitHub Release `v1.0.0` awaiting owner visual sign-off, archiving `FB-012`/`FB-013`, and the owner's publish click. Post-v1: game branches/forks for walking, weather (M6), 3D trees if desired, and close-range detail; Godot 4.8 migration once Godot 4.8, Terrain3D, and GUT all support it. The board (`docs/ROADMAP.md`) is the live version.
 
 ## 7. HAZARDS
 All measured in a cloud container on 2026-09-24 (Godot 4.6.3): on day one, by M0's
