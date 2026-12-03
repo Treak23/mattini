@@ -18,8 +18,8 @@ uniform float matte_roughness = 0.90;
 uniform float snow_roughness = 0.34;
 uniform float water_roughness = 0.16;
 
-varying vec3 v_col;
-varying float v_mat_kind;
+varying flat vec3 v_col;
+varying flat float v_mat_kind;
 
 vec3 srgb_to_linear(vec3 c) {
 	return mix(
@@ -69,8 +69,8 @@ const _INFRA_SHADER_CODE := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-varying vec3 v_col;
-varying float v_kind;
+varying flat vec3 v_col;
+varying flat float v_kind;
 
 vec3 srgb_to_linear(vec3 c) {
 	return mix(
@@ -120,7 +120,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform float emission_strength = 0.0;
-varying vec3 v_col;
+varying flat vec3 v_col;
 
 vec3 srgb_to_linear(vec3 c) {
 	return mix(
@@ -225,7 +225,10 @@ func load_world(manifest_path: String, verify_hashes: bool = true) -> bool:
 
 	_ensure_materials()
 	_spawn_surroundings()
-	_spawn_mesh_group("Terrain", manifest.terrain_chunks, _terrain_material, false, true)
+	_spawn_mesh_group("Terrain", manifest.terrain_chunks, _terrain_material, true, true)
+	_spawn_mesh_group(
+		"RoadsRivers", manifest.roads_rivers_chunks, _terrain_material, true, false
+	)
 	_spawn_mesh_group("Buildings", manifest.building_chunks, _terrain_material, true, true)
 	_spawn_mesh_group("Bridges", manifest.bridge_chunks, _terrain_material, true, true)
 	_spawn_mesh_group(
@@ -327,7 +330,7 @@ func _spawn_surroundings() -> void:
 	var parsed := StylizedWorldManifest.read_mesh_bin(manifest.base_dir, manifest.surroundings)
 	if parsed.is_empty():
 		return
-	var mesh := _build_indexed_mesh(
+	var mesh := _build_unrolled_mesh(
 		parsed["positions"],
 		parsed["colors"],
 		parsed["kinds"],
@@ -363,7 +366,7 @@ func _spawn_mesh_group(
 		var indices: PackedInt32Array = parsed["indices"]
 		var tri_count := indices.size() / 3
 		var mesh: ArrayMesh
-		if unroll_small and tri_count <= 40000:
+		if unroll_small and tri_count <= 2000000:
 			mesh = _build_unrolled_mesh(
 				positions, colors, kinds, indices, mat, group_name.to_lower()
 			)
@@ -375,6 +378,8 @@ func _spawn_mesh_group(
 		inst.name = String(entry.get("region", "chunk"))
 		inst.mesh = mesh
 		inst.material_override = mat
+		if group_name == "RoadsRivers":
+			inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		group.add_child(inst)
 
 		if collidable:
@@ -643,6 +648,26 @@ static func _build_unrolled_mesh(
 		var c := positions[ic]
 		var n := (b - a).cross(c - a)
 		var normal := n.normalized() if n.length_squared() > 1e-12 else Vector3.UP
+
+		var ka := kinds[ia]
+		var kb := kinds[ib]
+		var kc := kinds[ic]
+		var ca := chunk_colors[ia]
+		var cb := chunk_colors[ib]
+		var cc := chunk_colors[ic]
+		var tri_kind := ka
+		var tri_col := ca
+		if ka == kb and kb == kc:
+			tri_col = (ca + cb + cc) / 3.0
+		elif ka == kb:
+			tri_col = (ca + cb) * 0.5
+		elif ka == kc:
+			tri_col = (ca + cc) * 0.5
+		elif kb == kc:
+			tri_kind = kb
+			tri_col = (cb + cc) * 0.5
+		var tri_uv := Vector2(float(tri_kind), 0.0)
+
 		var base := 3 * t
 		vertices[base] = a
 		vertices[base + 1] = c
@@ -650,12 +675,12 @@ static func _build_unrolled_mesh(
 		normals[base] = normal
 		normals[base + 1] = normal
 		normals[base + 2] = normal
-		colors[base] = chunk_colors[ia]
-		colors[base + 1] = chunk_colors[ic]
-		colors[base + 2] = chunk_colors[ib]
-		uvs[base] = Vector2(float(kinds[ia]), 0.0)
-		uvs[base + 1] = Vector2(float(kinds[ic]), 0.0)
-		uvs[base + 2] = Vector2(float(kinds[ib]), 0.0)
+		colors[base] = tri_col
+		colors[base + 1] = tri_col
+		colors[base + 2] = tri_col
+		uvs[base] = tri_uv
+		uvs[base + 1] = tri_uv
+		uvs[base + 2] = tri_uv
 
 	var mesh := ArrayMesh.new()
 	if out_count > 0:
@@ -689,18 +714,58 @@ static func _aabb_dist_sq(aabb: AABB, p: Vector3) -> float:
 	return p.distance_squared_to(c)
 
 
+## Creates the bright, horizon-matched summer alpine Environment (AgX + SSAO + aerial fog).
+static func create_alpine_environment() -> Environment:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.15, 0.41, 0.82)
+	sky_mat.sky_horizon_color = Color(0.66, 0.80, 0.93)
+	sky_mat.ground_horizon_color = Color(0.66, 0.80, 0.93)
+	sky_mat.ground_bottom_color = Color(0.56, 0.71, 0.86)
+	sky_mat.ground_curve = 0.08
+	sky_mat.sun_angle_max = 1.2
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.46
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 0.96
+	env.tonemap_white = 6.0
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		env.ssao_enabled = true
+		env.ssao_radius = 2.5
+		env.ssao_intensity = 1.4
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_density = 0.000018
+	env.fog_light_color = Color(0.72, 0.83, 0.94)
+	env.fog_aerial_perspective = 0.58
+	env.fog_sky_affect = 0.0
+	return env
+
+
 static func _tree_color_from_tint(tint: float, tx: float, tz: float) -> Color:
-	var jitter := fmod(absf(sin(tx * 0.13 + tz * 0.29)), 1.0) * 0.08 - 0.04
-	if tint >= 0.5:
-		# Warm golden autumn larch
-		var w := clampf((tint - 0.5) * 2.5, 0.0, 1.0)
-		var r := clampf(lerpf(0.76, 0.90, w) + jitter, 0.0, 1.0)
-		var g := clampf(lerpf(0.58, 0.68, w) + jitter * 0.5, 0.0, 1.0)
-		var b := clampf(lerpf(0.14, 0.18, w), 0.0, 1.0)
-		return Color(r, g, b, 1.0)
-	# Deep alpine spruce / pine
-	var s := clampf(tint * 2.5, 0.0, 1.0)
-	var sr := clampf(lerpf(0.12, 0.22, s) + jitter * 0.5, 0.0, 1.0)
-	var sg := clampf(lerpf(0.32, 0.44, s) + jitter, 0.0, 1.0)
-	var sb := clampf(lerpf(0.14, 0.20, s), 0.0, 1.0)
-	return Color(sr, sg, sb, 1.0)
+	var jitter := fmod(absf(sin(tx * 0.13 + tz * 0.29)), 1.0) * 0.06 - 0.03
+	# 100% rich alpine summer greens: deep spruce, Swiss stone pine, fresh summer larch
+	var s := clampf(tint * 2.0, 0.0, 1.0)
+	var sr: float
+	var sg: float
+	var sb: float
+	if s < 0.5:
+		var u := s * 2.0
+		sr = lerpf(0.09, 0.14, u)
+		sg = lerpf(0.28, 0.36, u)
+		sb = lerpf(0.11, 0.15, u)
+	else:
+		var u := (s - 0.5) * 2.0
+		sr = lerpf(0.14, 0.22, u)
+		sg = lerpf(0.36, 0.48, u)
+		sb = lerpf(0.15, 0.18, u)
+	return Color(
+		clampf(sr + jitter * 0.5, 0.04, 0.36),
+		clampf(sg + jitter, 0.18, 0.62),
+		clampf(sb + jitter * 0.4, 0.06, 0.30),
+		1.0,
+	)

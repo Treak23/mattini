@@ -105,26 +105,7 @@ func build_proving_ground() -> void:
 
 
 func _build_sky_and_lighting() -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.16, 0.40, 0.78)
-	sky_mat.sky_horizon_color = Color(0.62, 0.76, 0.90)
-	sky_mat.ground_bottom_color = Color(0.28, 0.30, 0.34)
-	sky_mat.ground_horizon_color = Color(0.48, 0.52, 0.58)
-	sky_mat.sun_angle_max = 1.2
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.42
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.85
-	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_density = 0.00010
-	env.fog_light_color = Color(0.72, 0.82, 0.93)
-	env.fog_sky_affect = 0.0
+	var env := StylizedWorldLoader.create_alpine_environment()
 
 	var we := WorldEnvironment.new()
 	we.name = "AlpineEnvironment"
@@ -443,7 +424,7 @@ func _build_trees_and_boulders() -> void:
 		tree_positions.append(Transform3D(basis, p))
 		var is_larch := rng.randf() < 0.42
 		tree_colors.append(
-			Color(0.84, 0.62, 0.16) if is_larch else Color(0.16, 0.36, 0.18)
+			Color(0.23, 0.48, 0.19) if is_larch else Color(0.13, 0.34, 0.15)
 		)
 
 	_spawn_multimesh("AlpineTrees", _build_conifer_mesh(), tree_positions, tree_colors)
