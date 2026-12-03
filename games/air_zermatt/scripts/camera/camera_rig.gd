@@ -23,6 +23,14 @@ const COCKPIT_FOV := 74.0
 const EXTERNAL_FOV_MIN := 55.0
 const EXTERNAL_FOV_MAX := 95.0
 
+const FOLLOW_SMOOTH_K := 10.5
+const LEAD_SMOOTH_K := 5.0
+const FOV_SMOOTH_K := 6.0
+const WINCH_BLEND_K := 3.0
+const IDLE_PITCH_K := 1.2
+const CRASH_FOCUS_DISTANCE_M := 16.0
+const CRASH_ORBIT_SPEED_RAD := 0.32
+
 @export var target_heli: HeliBody
 @export var current_mode: int = Mode.DIORAMA
 
@@ -42,6 +50,13 @@ var _winch_cable_len: float = 0.0
 var _winch_load_pos: Vector3 = Vector3.ZERO
 var _winch_blend: float = 0.0
 
+# Crash orbit & intro sequence camera overrides (v0.4.0).
+var _crash_focus_active: bool = false
+var _crash_orbit_yaw: float = 0.45
+var _intro_override_active: bool = false
+var _intro_cam_xf: Transform3D = Transform3D.IDENTITY
+var _intro_fov_deg: float = DIORAMA_BASE_FOV
+
 
 func _ready() -> void:
 	camera = get_node_or_null("Camera3D") as Camera3D
@@ -58,6 +73,9 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _intro_override_active:
+		return
+
 	if event.is_action_pressed("cam_cycle"):
 		cycle_mode()
 		return
@@ -84,7 +102,23 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if _intro_override_active:
+		if camera != null:
+			camera.global_transform = _intro_cam_xf
+			camera.fov = clampf(_intro_fov_deg, 30.0, 120.0)
+		return
+
 	if target_heli == null:
+		return
+
+	var heli_xf := (
+		target_heli.get_global_transform_interpolated()
+		if target_heli.is_inside_tree()
+		else target_heli.global_transform
+	)
+
+	if _crash_focus_active:
+		_update_crash_focus(delta, heli_xf)
 		return
 
 	var rstick := Input.get_vector(
@@ -95,17 +129,19 @@ func _process(delta: float) -> void:
 	else:
 		_orbit_idle_timer += delta
 		if current_mode == Mode.DIORAMA and _orbit_idle_timer > 4.0:
-			_orbit_pitch = lerpf(_orbit_pitch, 0.0, clampf(delta * 1.2, 0.0, 1.0))
+			_orbit_pitch = lerpf(_orbit_pitch, 0.0, exp_smooth(IDLE_PITCH_K, delta))
 
-	_winch_blend = lerpf(_winch_blend, 1.0 if _winch_active else 0.0, clampf(delta * 3.0, 0.0, 1.0))
+	_winch_blend = lerpf(
+		_winch_blend, 1.0 if _winch_active else 0.0, exp_smooth(WINCH_BLEND_K, delta)
+	)
 
 	match current_mode:
 		Mode.DIORAMA:
-			_update_diorama(delta)
+			_update_diorama(delta, heli_xf)
 		Mode.TAIL_CHASE:
-			_update_tail_chase(delta)
+			_update_tail_chase(delta, heli_xf)
 		Mode.COCKPIT:
-			_update_cockpit()
+			_update_cockpit(heli_xf)
 
 
 func cycle_mode() -> int:
@@ -196,6 +232,41 @@ func set_diorama_orbit(yaw_rad: float, pitch_rad: float = 0.0) -> void:
 	_orbit_pitch = clampf(pitch_rad, -0.35, 0.55)
 
 
+func set_crash_focus(crashed: bool) -> void:
+	if crashed and not _crash_focus_active:
+		_crash_orbit_yaw = _orbit_yaw
+	_crash_focus_active = crashed
+	if not crashed:
+		_apply_mode_fov()
+
+
+func is_crash_focus_active() -> bool:
+	return _crash_focus_active
+
+
+func set_intro_override(
+	active: bool,
+	cam_xf: Transform3D = Transform3D.IDENTITY,
+	fov_deg: float = DIORAMA_BASE_FOV,
+) -> void:
+	_intro_override_active = active
+	_intro_cam_xf = cam_xf
+	_intro_fov_deg = clampf(fov_deg, 30.0, 120.0)
+	if active and camera != null:
+		camera.global_transform = _intro_cam_xf
+		camera.fov = _intro_fov_deg
+	elif not active:
+		_apply_mode_fov()
+
+
+func is_intro_override_active() -> bool:
+	return _intro_override_active
+
+
+static func exp_smooth(rate: float, delta: float) -> float:
+	return 1.0 - exp(-rate * minf(maxf(delta, 0.0), 0.05))
+
+
 func _is_cockpit_interact_held() -> bool:
 	if InputMap.has_action("cockpit_interact") and Input.is_action_pressed("cockpit_interact"):
 		return true
@@ -225,17 +296,38 @@ func _apply_mode_fov() -> void:
 			camera.fov = COCKPIT_FOV
 
 
-func _update_diorama(delta: float) -> void:
+func _update_crash_focus(delta: float, heli_xf: Transform3D) -> void:
+	_crash_orbit_yaw += delta * CRASH_ORBIT_SPEED_RAD
+	var anchor := heli_xf.origin + Vector3(0.0, 1.2, 0.0)
+	var pitch_rad := deg_to_rad(18.0)
+	var offset := Vector3(
+		sin(_crash_orbit_yaw) * cos(pitch_rad),
+		sin(pitch_rad),
+		cos(_crash_orbit_yaw) * cos(pitch_rad)
+	) * CRASH_FOCUS_DISTANCE_M
+	var desired_pos := anchor + offset
+	if camera.global_position.distance_to(desired_pos) > 120.0:
+		camera.global_position = desired_pos
+	else:
+		camera.global_position = camera.global_position.lerp(
+			desired_pos, exp_smooth(FOLLOW_SMOOTH_K, delta)
+		)
+	camera.look_at(anchor, Vector3.UP)
+	camera.fov = lerpf(camera.fov, DIORAMA_BASE_FOV, exp_smooth(FOV_SMOOTH_K, delta))
+
+
+func _update_diorama(delta: float, heli_xf: Transform3D) -> void:
+	var heli_pos := heli_xf.origin
 	var vel := target_heli.linear_velocity
 	var horiz_vel := Vector3(vel.x, 0.0, vel.z)
 	var desired_lead := horiz_vel.limit_length(24.0) * 0.35
-	_velocity_lead = _velocity_lead.lerp(desired_lead, clampf(delta * 3.5, 0.0, 1.0))
+	_velocity_lead = _velocity_lead.lerp(desired_lead, exp_smooth(LEAD_SMOOTH_K, delta))
 
-	var anchor := target_heli.global_position + Vector3(0.0, 1.2, 0.0) + _velocity_lead
+	var anchor := heli_pos + Vector3(0.0, 1.2, 0.0) + _velocity_lead
 	var extra_dist := 0.0
 	var extra_pitch := 0.0
 	if _winch_blend > 0.01:
-		var mid := target_heli.global_position.lerp(_winch_load_pos, 0.45 * _winch_blend)
+		var mid := heli_pos.lerp(_winch_load_pos, 0.45 * _winch_blend)
 		anchor = anchor.lerp(mid + _velocity_lead * 0.5, _winch_blend)
 		extra_dist = clampf(_winch_cable_len * 0.75, 0.0, 28.0) * _winch_blend
 		extra_pitch = 0.16 * _winch_blend
@@ -252,40 +344,51 @@ func _update_diorama(delta: float) -> void:
 	if camera.global_position.distance_to(desired_pos) > 120.0:
 		camera.global_position = desired_pos
 	else:
-		camera.global_position = camera.global_position.lerp(desired_pos, clampf(delta * 7.5, 0.0, 1.0))
+		camera.global_position = camera.global_position.lerp(
+			desired_pos, exp_smooth(FOLLOW_SMOOTH_K, delta)
+		)
 	camera.look_at(anchor, Vector3.UP)
 
 	var desired_fov := _external_fov_override if _has_external_fov_override else DIORAMA_BASE_FOV
-	camera.fov = lerpf(camera.fov, desired_fov, clampf(delta * 6.0, 0.0, 1.0))
+	camera.fov = lerpf(camera.fov, desired_fov, exp_smooth(FOV_SMOOTH_K, delta))
 
 
-func _update_tail_chase(delta: float) -> void:
-	var heli_basis := target_heli.global_basis
+func _update_tail_chase(delta: float, heli_xf: Transform3D) -> void:
+	var heli_pos := heli_xf.origin
+	var heli_basis := heli_xf.basis
 	var back_dir := heli_basis.z
 	var flat_back := Vector3(back_dir.x, 0.0, back_dir.z).normalized()
 	if flat_back.length_squared() < 0.01:
 		flat_back = Vector3.BACK
 	var desired_pos := (
-		target_heli.global_position
+		heli_pos
 		+ flat_back * TAIL_CHASE_DISTANCE_M
 		+ Vector3(0.0, TAIL_CHASE_HEIGHT_M, 0.0)
 	)
 	if camera.global_position.distance_to(desired_pos) > 100.0:
 		camera.global_position = desired_pos
 	else:
-		camera.global_position = camera.global_position.lerp(desired_pos, clampf(delta * 8.5, 0.0, 1.0))
-	var look_pt := target_heli.global_position + heli_basis * Vector3(0.0, 1.3, -4.0)
+		camera.global_position = camera.global_position.lerp(
+			desired_pos, exp_smooth(FOLLOW_SMOOTH_K, delta)
+		)
+	var look_pt := heli_pos + heli_basis * Vector3(0.0, 1.3, -4.0)
 	var up_vec := Vector3.UP.lerp(heli_basis.y, 0.25).normalized()
 	camera.look_at(look_pt, up_vec)
 
 	var speed_kmh := target_heli.linear_velocity.length() * 3.6
 	var target_fov := compute_tail_chase_fov(speed_kmh)
-	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 5.0, 0.0, 1.0))
+	camera.fov = lerpf(camera.fov, target_fov, exp_smooth(LEAD_SMOOTH_K, delta))
 
 
-func _update_cockpit() -> void:
+func _update_cockpit(heli_xf: Transform3D) -> void:
 	var seat := target_heli.get_node_or_null("CockpitCameraSocket") as Node3D
-	var eye_xf := seat.global_transform if seat != null else target_heli.global_transform
+	var eye_xf := heli_xf
+	if seat != null:
+		eye_xf = (
+			seat.get_global_transform_interpolated()
+			if seat.is_inside_tree()
+			else seat.global_transform
+		)
 	camera.global_position = eye_xf.origin
 	var look_basis := (
 		Basis(Vector3.UP, _cockpit_look_yaw) * Basis(Vector3.RIGHT, _cockpit_look_pitch)
