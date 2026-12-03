@@ -13,9 +13,11 @@ const PROFILE_NAME := "stylized_lowpoly"
 const MESH_FORMAT := "mesh-rgba-f32-u32-le"
 const MESH_LEGACY_FORMAT := "mesh-f32-u32-le"
 const CHALET_MESH_FORMAT := "mesh-chalet-f32-u32-le"
+const WATER_MESH_FORMAT := "mesh-water-f32-u32-le"
 const TREES_FORMAT := "stylized-trees-f32x4-le"
 const MESH_VERTEX_BYTES := 16
 const CHALET_VERTEX_BYTES := 24
+const WATER_VERTEX_BYTES := 24
 const MESH_TRIANGLE_BYTES := 12
 const TREE_RECORD_BYTES := 16
 const DEFAULT_COL_SIDE := 501
@@ -33,6 +35,7 @@ var world: WorldFrame = null
 var terrain_chunks: Array = []
 var surroundings: Dictionary = {}
 var roads_rivers_chunks: Array = []
+var roads_rivers_format: String = MESH_FORMAT
 var building_chunks: Array = []
 var buildings_format: String = MESH_FORMAT
 var bridge_chunks: Array = []
@@ -177,7 +180,8 @@ static func from_manifest(path: String, verify_hashes: bool = true) -> StylizedW
 	return res["manifest"] as StylizedWorldManifest
 
 
-## Reads a `mesh-rgba-f32-u32-le`, `mesh-f32-u32-le`, or `mesh-chalet-f32-u32-le` chunk.
+## Reads a `mesh-rgba-f32-u32-le`, `mesh-f32-u32-le`, `mesh-chalet-f32-u32-le`,
+## or `mesh-water-f32-u32-le` chunk.
 static func read_mesh_bin(
 	folder: String, entry: Dictionary, format_hint: String = ""
 ) -> Dictionary:
@@ -188,10 +192,10 @@ static func read_mesh_bin(
 	var fmt := String(entry.get("format", format_hint))
 	var data := FileAccess.get_file_as_bytes(full_path)
 
-	var is_chalet := fmt == CHALET_MESH_FORMAT
-	if not is_chalet and fmt.is_empty():
-		is_chalet = data.size() == vertices * CHALET_VERTEX_BYTES + triangles * MESH_TRIANGLE_BYTES
-	var vert_bytes := CHALET_VERTEX_BYTES if is_chalet else MESH_VERTEX_BYTES
+	var is_24 := fmt == CHALET_MESH_FORMAT or fmt == WATER_MESH_FORMAT
+	if not is_24 and fmt.is_empty():
+		is_24 = data.size() == vertices * WATER_VERTEX_BYTES + triangles * MESH_TRIANGLE_BYTES
+	var vert_bytes := WATER_VERTEX_BYTES if is_24 else MESH_VERTEX_BYTES
 	var expected_size := vertices * vert_bytes + triangles * MESH_TRIANGLE_BYTES
 	if data.size() != expected_size:
 		push_error("StylizedWorldManifest: %s byte size %d != %d" % [
@@ -208,15 +212,15 @@ static func read_mesh_bin(
 	var kinds := PackedByteArray()
 	kinds.resize(vertices)
 	var uvs := PackedVector2Array()
-	if is_chalet:
+	if is_24:
 		uvs.resize(vertices)
 
 	for v in vertices:
-		if is_chalet:
+		if is_24:
 			var fbase := v * 6
 			positions[v] = Vector3(floats[fbase], floats[fbase + 1], floats[fbase + 2])
 			uvs[v] = Vector2(floats[fbase + 3], floats[fbase + 4])
-			var bbase := v * CHALET_VERTEX_BYTES + 20
+			var bbase := v * WATER_VERTEX_BYTES + 20
 			colors[v] = Color(
 				data[bbase] / 255.0,
 				data[bbase + 1] / 255.0,
@@ -237,8 +241,11 @@ static func read_mesh_bin(
 			kinds[v] = data[bbase + 3]
 
 	var indices := data.slice(v_bytes).to_int32_array()
+	var resolved_fmt := fmt
+	if resolved_fmt.is_empty():
+		resolved_fmt = WATER_MESH_FORMAT if is_24 else MESH_FORMAT
 	return {
-		"format": CHALET_MESH_FORMAT if is_chalet else fmt,
+		"format": resolved_fmt,
 		"positions": positions,
 		"colors": colors,
 		"kinds": kinds,
@@ -315,14 +322,13 @@ func _load(path: String, verify_hashes: bool) -> String:
 	world = wf
 
 	roads_rivers_chunks.clear()
+	roads_rivers_format = MESH_FORMAT
 	transit.clear()
 	buildings_format = MESH_FORMAT
 	var steps := [
 		_load_terrain(root.get("terrain"), verify_hashes),
 		_load_surroundings(root.get("surroundings"), verify_hashes),
-		_load_optional_mesh_group(
-			"roads_rivers", root.get("roads_rivers"), roads_rivers_chunks, verify_hashes
-		),
+		_load_roads_rivers(root.get("roads_rivers"), verify_hashes),
 		_load_buildings(root.get("buildings"), verify_hashes),
 		_load_mesh_group("bridges", root.get("bridges"), bridge_chunks, verify_hashes),
 		_load_infrastructure(root.get("infrastructure"), verify_hashes),
@@ -364,7 +370,29 @@ func _load_terrain(block: Variant, verify_hashes: bool) -> String:
 			var col_err := _verify_col_entry("terrain.chunks[%d]" % i, item, verify_hashes)
 			if not col_err.is_empty():
 				return col_err
+		if item.has("albedo_file") and item["albedo_file"] != null:
+			var alb_err := _verify_albedo_entry("terrain.chunks[%d]" % i, item, verify_hashes)
+			if not alb_err.is_empty():
+				return alb_err
 	return ""
+
+
+func _load_roads_rivers(block: Variant, verify_hashes: bool) -> String:
+	if block == null:
+		roads_rivers_chunks.clear()
+		roads_rivers_format = MESH_FORMAT
+		return ""
+	if typeof(block) != TYPE_DICTIONARY:
+		return "roads_rivers must be an object"
+	var b: Dictionary = block
+	var fmt := String(b.get("format", ""))
+	if not _is_supported_mesh_format(fmt, false, true):
+		return "roads_rivers.format unsupported: %s" % fmt
+	roads_rivers_format = fmt
+	var vert_bytes := WATER_VERTEX_BYTES if fmt == WATER_MESH_FORMAT else MESH_VERTEX_BYTES
+	return _load_mesh_group_with_stride(
+		"roads_rivers", b, roads_rivers_chunks, verify_hashes, vert_bytes
+	)
 
 
 func _load_buildings(block: Variant, verify_hashes: bool) -> String:
@@ -597,6 +625,52 @@ func _verify_col_entry(where: String, entry: Dictionary, verify_hashes: bool) ->
 	)
 
 
+func _verify_albedo_entry(where: String, entry: Dictionary, verify_hashes: bool) -> String:
+	var err := ""
+	if not _is_plain_rel_path(entry.get("albedo_file")):
+		err = "%s.albedo_file invalid" % where
+	elif entry.has("albedo_width") and entry["albedo_width"] != null and (
+		not _is_nonneg_int(entry["albedo_width"]) or int(entry["albedo_width"]) < 1
+	):
+		err = "%s.albedo_width must be >= 1" % where
+	elif entry.has("albedo_rect_local") and entry["albedo_rect_local"] != null:
+		err = _validate_albedo_rect(where, entry["albedo_rect_local"])
+
+	if not err.is_empty():
+		return err
+
+	var full_path := base_dir.path_join(String(entry["albedo_file"]))
+	if not FileAccess.file_exists(full_path):
+		return "%s: missing file %s" % [where, full_path]
+	var f := FileAccess.open(full_path, FileAccess.READ)
+	if f == null:
+		return "%s: cannot open %s" % [where, full_path]
+	var size := f.get_length()
+	f.close()
+	if size <= 0:
+		return "%s: empty albedo file %s" % [where, full_path]
+	var sha := String(entry.get("albedo_sha256", ""))
+	if not sha.is_empty() and not _is_sha256_hex(sha):
+		err = "%s.albedo_sha256 invalid" % where
+	elif verify_hashes and not sha.is_empty():
+		var actual := FileAccess.get_sha256(full_path)
+		if actual != sha.to_lower():
+			err = "%s: %s SHA-256 %s != %s" % [where, full_path, actual, sha]
+	return err
+
+
+static func _validate_albedo_rect(where: String, rect_v: Variant) -> String:
+	if typeof(rect_v) != TYPE_ARRAY or (rect_v as Array).size() != 4:
+		return "%s.albedo_rect_local must be [x, z, w, h]" % where
+	var arr: Array = rect_v
+	for idx in 4:
+		if not _is_finite_num(arr[idx]):
+			return "%s.albedo_rect_local[%d] must be finite" % [where, idx]
+	if float(arr[2]) <= 0.0 or float(arr[3]) <= 0.0:
+		return "%s.albedo_rect_local width/height must be > 0" % where
+	return ""
+
+
 func _verify_file_bytes_and_hash(
 	where: String,
 	rel: String,
@@ -623,10 +697,14 @@ func _verify_file_bytes_and_hash(
 	return ""
 
 
-static func _is_supported_mesh_format(fmt: String, allow_chalet: bool) -> bool:
+static func _is_supported_mesh_format(
+	fmt: String, allow_chalet: bool, allow_water: bool = false
+) -> bool:
 	if fmt == MESH_FORMAT or fmt == MESH_LEGACY_FORMAT:
 		return true
-	return allow_chalet and fmt == CHALET_MESH_FORMAT
+	if allow_chalet and fmt == CHALET_MESH_FORMAT:
+		return true
+	return allow_water and fmt == WATER_MESH_FORMAT
 
 
 static func _is_finite_num(value: Variant) -> bool:

@@ -9,7 +9,7 @@ const TREE_REGION_KM := 5000.0
 const TREE_VISIBILITY_END_M := 7000.0
 const DEFAULT_HELIPORT_POS := Vector3(1371.77, 1620.55, -1574.69)
 
-const CHALET_SHADER_PATH := "res://shaders/zermatt_chalet.gdshader"
+const TERRAIN_SHADER_PATH := "res://shaders/zermatt_terrain.gdshader"
 const WATER_SHADER_PATH := "res://shaders/alpine_water.gdshader"
 
 const _FLAT_SHADER_HEADER := """
@@ -34,25 +34,27 @@ const _FLAT_NORMAL_SNIPPET := """
 	}
 """
 
-const _TERRAIN_BODY := """
-uniform vec4 albedo_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
-uniform float matte_roughness = 0.90;
-uniform float snow_roughness = 0.34;
-uniform float water_roughness = 0.16;
-varying flat float v_mat_kind;
+const _BUILDING_BODY := """
+uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
+varying vec3 v_world_pos;
 void vertex() {
-	vec3 c = COLOR.rgb * albedo_tint.rgb;
+	vec3 c = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) { c = srgb_to_linear(c); }
 	v_col = c;
-	v_mat_kind = UV.x;
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 void fragment() {
 %s
-	ALBEDO = v_col; SPECULAR = 0.25; METALLIC = 0.0;
-	if (v_mat_kind > 0.5 && v_mat_kind < 1.5) { ROUGHNESS = snow_roughness; SPECULAR = 0.45; }
-	else if (v_mat_kind >= 1.5 && v_mat_kind < 2.5) { ROUGHNESS = water_roughness; SPECULAR = 0.65; }
-	else if (v_mat_kind >= 2.5) { ROUGHNESS = 0.72; }
-	else { ROUGHNESS = matte_roughness; }
+	vec3 world_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 world_pos = v_world_pos;
+	ALBEDO = v_col; ROUGHNESS = 0.88; SPECULAR = 0.25; METALLIC = 0.0;
+	if (UV.x < 0.5 && abs(world_n.y) < 0.55) {
+		float b_hash = fract(sin(dot(floor(world_pos.xz / 12.0), vec2(127.1, 311.7))) * 43758.5453);
+		float dim_level = (b_hash < 0.22) ? 0.025 : mix(0.075, 0.145, b_hash);
+		EMISSION = mix(v_col, vec3(1.0, 0.66, 0.32), 0.65) * night_factor * dim_level;
+	} else {
+		EMISSION = vec3(0.0);
+	}
 }
 """
 
@@ -96,7 +98,7 @@ var day_night_controller: DayNightController = null
 var transit_animator: TransitAnimator = null
 
 var _terrain_material: ShaderMaterial = null
-var _chalet_material: ShaderMaterial = null
+var _building_material: ShaderMaterial = null
 var _water_material: ShaderMaterial = null
 var _infra_material: ShaderMaterial = null
 var _prop_material: ShaderMaterial = null
@@ -170,13 +172,13 @@ func load_world(manifest_path: String, verify_hashes: bool = true) -> bool:
 
 	_ensure_materials()
 	_spawn_surroundings()
-	_spawn_mesh_group("Terrain", manifest.terrain_chunks, _terrain_material, true, true)
+	_spawn_terrain()
 	_spawn_roads_rivers()
-	_spawn_buildings()
-	_spawn_mesh_group("Bridges", manifest.bridge_chunks, _terrain_material, true, true)
 	_spawn_mesh_group(
-		"Infrastructure", manifest.infrastructure_chunks, _infra_material, true, true
+		"Buildings", manifest.building_chunks, _building_material, true, manifest.buildings_format
 	)
+	_spawn_mesh_group("Bridges", manifest.bridge_chunks, _terrain_material, true)
+	_spawn_mesh_group("Infrastructure", manifest.infrastructure_chunks, _infra_material, false)
 	_spawn_trees()
 	_spawn_cable_markers()
 	_spawn_heliports()
@@ -205,10 +207,10 @@ func _ensure_dnc() -> DayNightController:
 	return day_night_controller
 
 
-## Attaches or adopts `DayNightController` with Ultra RTX environment, physical sky,
-## Sun/Moon lights, and registers chalet/water/transit materials for `night_factor`.
+## Attaches or adopts `DayNightController` with High quality environment, physical sky,
+## Sun/Moon lights, and registers building/water/train materials for `night_factor`.
 func setup_rtx_day_night(
-	quality: String = DayNightController.QUALITY_ULTRA_RTX
+	quality: String = DayNightController.QUALITY_HIGH
 ) -> DayNightController:
 	if day_night_controller != null and is_instance_valid(day_night_controller):
 		day_night_controller.set_graphics_quality(quality)
@@ -241,7 +243,7 @@ func set_graphics_quality(quality: String) -> void:
 func get_graphics_quality() -> String:
 	if day_night_controller != null and is_instance_valid(day_night_controller):
 		return day_night_controller.get_graphics_quality()
-	return DayNightController.QUALITY_ULTRA_RTX
+	return DayNightController.QUALITY_HIGH
 
 
 ## Modular time-of-day setter (hours `0.0..24.0`) for `PauseMenu` integration.
@@ -264,12 +266,12 @@ func set_time_preset(preset_name: String) -> bool:
 	return _ensure_dnc().set_preset(preset_name)
 
 
-## Pushes `night_factor` onto chalet, water, and transit ShaderMaterials directly.
+## Pushes `night_factor` onto building, water, and train ShaderMaterials directly.
 func set_night_factor(nf: float) -> void:
 	var clamped := clampf(nf, 0.0, 1.0)
 	_ensure_materials()
-	if _chalet_material != null:
-		_chalet_material.set_shader_parameter("night_factor", clamped)
+	if _building_material != null:
+		_building_material.set_shader_parameter("night_factor", clamped)
 	if _water_material != null:
 		_water_material.set_shader_parameter("night_factor", clamped)
 	if transit_animator != null and is_instance_valid(transit_animator):
@@ -321,9 +323,9 @@ func get_landmarks() -> Array:
 	return manifest.landmarks if manifest != null else []
 
 
-func get_chalet_material() -> ShaderMaterial:
+func get_building_material() -> ShaderMaterial:
 	_ensure_materials()
-	return _chalet_material
+	return _building_material
 
 
 func get_water_material() -> ShaderMaterial:
@@ -344,11 +346,12 @@ func _resolve_focus_position() -> Vector3:
 
 func _ensure_materials() -> void:
 	if _terrain_material == null:
-		_terrain_material = _make_flat_shader_mat(_TERRAIN_BODY)
-	if _chalet_material == null:
-		var c_shader := ResourceLoader.load(CHALET_SHADER_PATH) as Shader
-		_chalet_material = ShaderMaterial.new()
-		_chalet_material.shader = c_shader
+		var t_shader := ResourceLoader.load(TERRAIN_SHADER_PATH) as Shader
+		_terrain_material = ShaderMaterial.new()
+		_terrain_material.shader = t_shader
+		_terrain_material.set_shader_parameter("has_albedo_tex", false)
+	if _building_material == null:
+		_building_material = _make_flat_shader_mat(_BUILDING_BODY)
 	if _water_material == null:
 		var w_shader := ResourceLoader.load(WATER_SHADER_PATH) as Shader
 		_water_material = ShaderMaterial.new()
@@ -359,7 +362,7 @@ func _ensure_materials() -> void:
 		_prop_material = _make_flat_shader_mat(_PROP_BODY)
 	if _marker_material == null:
 		_marker_material = _make_flat_shader_mat(_PROP_BODY)
-		_marker_material.set_shader_parameter("emission_strength", 0.35)
+		_marker_material.set_shader_parameter("emission_strength", 0.0)
 
 
 static func _make_flat_shader_mat(body_tpl: String) -> ShaderMaterial:
@@ -374,7 +377,7 @@ func _register_night_materials() -> void:
 	_ensure_materials()
 	if day_night_controller == null or not is_instance_valid(day_night_controller):
 		return
-	day_night_controller.register_night_material(_chalet_material)
+	day_night_controller.register_night_material(_building_material)
 	day_night_controller.register_night_material(_water_material)
 	if transit_animator != null and is_instance_valid(transit_animator):
 		day_night_controller.register_night_material(transit_animator.get_transit_material())
@@ -401,53 +404,81 @@ func _spawn_surroundings() -> void:
 	add_child(inst)
 
 
+func _spawn_terrain() -> void:
+	var group := Node3D.new()
+	group.name = "Terrain"
+	add_child(group)
+
+	for entry: Dictionary in manifest.terrain_chunks:
+		var parsed := StylizedWorldManifest.read_mesh_bin(manifest.base_dir, entry)
+		if parsed.is_empty():
+			continue
+		var chunk_mat := _create_terrain_chunk_material(entry)
+		var mesh := _build_unrolled_mesh(
+			parsed["positions"],
+			parsed["colors"],
+			parsed["kinds"],
+			parsed["indices"],
+			chunk_mat,
+			"terrain",
+			true,
+		)
+		var inst := MeshInstance3D.new()
+		inst.name = String(entry.get("region", "chunk"))
+		inst.mesh = mesh
+		inst.material_override = chunk_mat
+		group.add_child(inst)
+		_register_collidable_chunk(group, "Terrain", inst.name, entry, mesh)
+
+
+func _create_terrain_chunk_material(entry: Dictionary) -> ShaderMaterial:
+	var rel := String(entry.get("albedo_file", ""))
+	if rel.is_empty():
+		return _terrain_material
+	var png_bytes := FileAccess.get_file_as_bytes(manifest.base_dir.path_join(rel))
+	var img := Image.new()
+	if png_bytes.is_empty() or img.load_png_from_buffer(png_bytes) != OK:
+		return _terrain_material
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	var chunk_mat := _terrain_material.duplicate() as ShaderMaterial
+	chunk_mat.set_shader_parameter("albedo_tex", tex)
+	chunk_mat.set_shader_parameter("has_albedo_tex", true)
+	var rect_v: Variant = entry.get("albedo_rect_local")
+	if rect_v is Array and (rect_v as Array).size() >= 4:
+		var r: Array = rect_v
+		chunk_mat.set_shader_parameter(
+			"albedo_rect", Vector4(float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+		)
+	return chunk_mat
+
+
 func _spawn_mesh_group(
 	group_name: String,
 	entries: Array,
 	mat: Material,
-	unroll_small: bool,
 	collidable: bool,
+	format_hint: String = "",
 ) -> void:
 	var group := Node3D.new()
 	group.name = group_name
 	add_child(group)
 
 	for entry: Dictionary in entries:
-		var parsed := StylizedWorldManifest.read_mesh_bin(manifest.base_dir, entry)
+		var parsed := StylizedWorldManifest.read_mesh_bin(manifest.base_dir, entry, format_hint)
 		if parsed.is_empty():
 			continue
-		var positions: PackedVector3Array = parsed["positions"]
-		var colors: PackedColorArray = parsed["colors"]
-		var kinds: PackedByteArray = parsed["kinds"]
-		var indices: PackedInt32Array = parsed["indices"]
-		var tri_count := indices.size() / 3
-		var mesh: ArrayMesh
-		if unroll_small and tri_count <= 2000000:
-			mesh = _build_unrolled_mesh(
-				positions, colors, kinds, indices, mat, group_name.to_lower()
-			)
-		else:
-			mesh = _build_indexed_mesh(
-				positions, colors, kinds, indices, mat, group_name.to_lower()
-			)
+		var mesh := _build_unrolled_mesh(
+			parsed["positions"], parsed["colors"], parsed["kinds"],
+			parsed["indices"], mat, group_name.to_lower(),
+		)
 		var inst := MeshInstance3D.new()
 		inst.name = String(entry.get("region", "chunk"))
 		inst.mesh = mesh
 		inst.material_override = mat
 		group.add_child(inst)
-
 		if collidable:
-			_collidable_chunks.append({
-				"aabb": _entry_aabb(entry, mesh),
-				"active": false,
-				"body": null,
-				"collider_kind": "",
-				"entry": entry,
-				"mesh": mesh,
-				"name": "%s_%s_col" % [group_name, inst.name],
-				"parent": group,
-				"shape": null,
-			})
+			_register_collidable_chunk(group, group_name, inst.name, entry, mesh)
 
 
 func _spawn_roads_rivers() -> void:
@@ -456,15 +487,15 @@ func _spawn_roads_rivers() -> void:
 	add_child(group)
 
 	for entry: Dictionary in manifest.roads_rivers_chunks:
-		var parsed := StylizedWorldManifest.read_mesh_bin(manifest.base_dir, entry)
+		var parsed := StylizedWorldManifest.read_mesh_bin(
+			manifest.base_dir, entry, manifest.roads_rivers_format
+		)
 		if parsed.is_empty():
 			continue
-		var positions: PackedVector3Array = parsed["positions"]
-		var colors: PackedColorArray = parsed["colors"]
-		var kinds: PackedByteArray = parsed["kinds"]
-		var indices: PackedInt32Array = parsed["indices"]
 		var mesh := _build_roads_rivers_mesh(
-			positions, colors, kinds, indices, _terrain_material, _water_material
+			parsed["positions"], parsed["colors"], parsed["kinds"],
+			parsed.get("uvs", PackedVector2Array()), parsed["indices"],
+			_terrain_material, _water_material,
 		)
 		var inst := MeshInstance3D.new()
 		inst.name = String(entry.get("region", "chunk"))
@@ -473,41 +504,22 @@ func _spawn_roads_rivers() -> void:
 		group.add_child(inst)
 
 
-func _spawn_buildings() -> void:
-	var group := Node3D.new()
-	group.name = "Buildings"
-	add_child(group)
-
-	for entry: Dictionary in manifest.building_chunks:
-		var parsed := StylizedWorldManifest.read_mesh_bin(
-			manifest.base_dir, entry, manifest.buildings_format
-		)
-		if parsed.is_empty():
-			continue
-		var positions: PackedVector3Array = parsed["positions"]
-		var colors: PackedColorArray = parsed["colors"]
-		var kinds: PackedByteArray = parsed["kinds"]
-		var uvs: PackedVector2Array = parsed["uvs"]
-		var indices: PackedInt32Array = parsed["indices"]
-		var mesh := _build_chalet_mesh(positions, colors, kinds, uvs, indices, _chalet_material)
-
-		var inst := MeshInstance3D.new()
-		inst.name = String(entry.get("region", "chunk"))
-		inst.mesh = mesh
-		inst.material_override = _chalet_material
-		group.add_child(inst)
-
-		_collidable_chunks.append({
-			"aabb": _entry_aabb(entry, mesh),
-			"active": false,
-			"body": null,
-			"collider_kind": "",
-			"entry": entry,
-			"mesh": mesh,
-			"name": "Buildings_%s_col" % inst.name,
-			"parent": group,
-			"shape": null,
-		})
+func _register_collidable_chunk(
+	group: Node3D, group_name: String, region_name: String, entry: Dictionary, mesh: ArrayMesh
+) -> void:
+	var rec := {
+		"aabb": _entry_aabb(entry, mesh),
+		"active": false,
+		"body": null,
+		"collider_kind": "",
+		"entry": entry,
+		"mesh": mesh,
+		"name": "%s_%s_col" % [group_name, region_name],
+		"parent": group,
+		"shape": null,
+	}
+	_prebuild_chunk_collider(rec)
+	_collidable_chunks.append(rec)
 
 
 func _spawn_trees() -> void:
@@ -586,7 +598,7 @@ func _spawn_cable_markers() -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = StylizedProps.build_marker_sphere_mesh(0.75)
+	mm.mesh = StylizedProps.build_marker_sphere_mesh(0.38)
 	mm.instance_count = markers.size()
 
 	var buf := PackedFloat32Array()
@@ -644,38 +656,45 @@ func _spawn_transit() -> void:
 		day_night_controller.register_night_material(anim.get_transit_material())
 
 
+func _prebuild_chunk_collider(rec: Dictionary) -> void:
+	if rec["body"] != null:
+		return
+	var body := StaticBody3D.new()
+	body.name = String(rec["name"])
+	var col := CollisionShape3D.new()
+	col.disabled = true
+	var entry: Dictionary = rec.get("entry", {})
+	var built_heightmap := false
+	if not String(entry.get("col_file", "")).is_empty():
+		var grid := StylizedWorldManifest.read_col_grid(manifest.base_dir, entry)
+		if not grid.is_empty():
+			var hm := HeightMapShape3D.new()
+			hm.map_width = int(grid["side"])
+			hm.map_depth = int(grid["side"])
+			hm.map_data = grid["heights"]
+			var spacing := float(grid["spacing_m"])
+			col.shape = hm
+			col.scale = Vector3(spacing, 1.0, spacing)
+			col.position = grid["center_local"]
+			rec["collider_kind"] = "heightmap"
+			built_heightmap = true
+	if not built_heightmap:
+		var shape := ConcavePolygonShape3D.new()
+		var mesh: ArrayMesh = rec["mesh"]
+		shape.set_faces(mesh.get_faces())
+		col.shape = shape
+		rec["collider_kind"] = "trimesh"
+	body.add_child(col)
+	(rec["parent"] as Node3D).add_child(body)
+	rec["body"] = body
+	rec["shape"] = col
+	rec["active"] = false
+
+
 func _enable_chunk_collider(rec: Dictionary) -> void:
 	if rec["body"] == null:
-		var body := StaticBody3D.new()
-		body.name = String(rec["name"])
-		var col := CollisionShape3D.new()
-		var entry: Dictionary = rec.get("entry", {})
-		var built_heightmap := false
-		if not String(entry.get("col_file", "")).is_empty():
-			var grid := StylizedWorldManifest.read_col_grid(manifest.base_dir, entry)
-			if not grid.is_empty():
-				var hm := HeightMapShape3D.new()
-				hm.map_width = int(grid["side"])
-				hm.map_depth = int(grid["side"])
-				hm.map_data = grid["heights"]
-				var spacing := float(grid["spacing_m"])
-				col.shape = hm
-				col.scale = Vector3(spacing, 1.0, spacing)
-				col.position = grid["center_local"]
-				rec["collider_kind"] = "heightmap"
-				built_heightmap = true
-		if not built_heightmap:
-			var shape := ConcavePolygonShape3D.new()
-			var mesh: ArrayMesh = rec["mesh"]
-			shape.set_faces(mesh.get_faces())
-			col.shape = shape
-			rec["collider_kind"] = "trimesh"
-		body.add_child(col)
-		(rec["parent"] as Node3D).add_child(body)
-		rec["body"] = body
-		rec["shape"] = col
-	else:
-		(rec["shape"] as CollisionShape3D).disabled = false
+		_prebuild_chunk_collider(rec)
+	(rec["shape"] as CollisionShape3D).disabled = false
 	rec["active"] = true
 
 
@@ -685,58 +704,6 @@ func _disable_chunk_collider(rec: Dictionary) -> void:
 	rec["active"] = false
 
 
-static func _build_indexed_mesh(
-	positions: PackedVector3Array,
-	colors: PackedColorArray,
-	kinds: PackedByteArray,
-	raw_indices: PackedInt32Array,
-	mat: Material,
-	surface_name: String,
-) -> ArrayMesh:
-	var v_count := positions.size()
-	var tri_count := raw_indices.size() / 3
-	var normals := PackedVector3Array()
-	normals.resize(v_count)
-	normals.fill(Vector3.ZERO)
-	var uvs := PackedVector2Array()
-	uvs.resize(v_count)
-	for v in v_count:
-		uvs[v] = Vector2(float(kinds[v]), 0.0)
-
-	var cw_indices := PackedInt32Array()
-	cw_indices.resize(raw_indices.size())
-	for t in tri_count:
-		var ia := raw_indices[3 * t]
-		var ib := raw_indices[3 * t + 1]
-		var ic := raw_indices[3 * t + 2]
-		var n := (positions[ib] - positions[ia]).cross(positions[ic] - positions[ia])
-		normals[ia] += n
-		normals[ib] += n
-		normals[ic] += n
-		# Godot front faces are clockwise: (a, c, b)
-		cw_indices[3 * t] = ia
-		cw_indices[3 * t + 1] = ic
-		cw_indices[3 * t + 2] = ib
-
-	for v in v_count:
-		var nv := normals[v]
-		normals[v] = nv.normalized() if nv.length_squared() > 1e-12 else Vector3.UP
-
-	var mesh := ArrayMesh.new()
-	if v_count > 0 and tri_count > 0:
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = positions
-		arrays[Mesh.ARRAY_NORMAL] = normals
-		arrays[Mesh.ARRAY_COLOR] = colors
-		arrays[Mesh.ARRAY_TEX_UV] = uvs
-		arrays[Mesh.ARRAY_INDEX] = cw_indices
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_name(0, surface_name)
-		mesh.surface_set_material(0, mat)
-	return mesh
-
-
 static func _build_unrolled_mesh(
 	positions: PackedVector3Array,
 	chunk_colors: PackedColorArray,
@@ -744,11 +711,25 @@ static func _build_unrolled_mesh(
 	indices: PackedInt32Array,
 	mat: Material,
 	surface_name: String,
-	chunk_uvs: PackedVector2Array = PackedVector2Array(),
-	chalet_mode: bool = false,
+	smooth_normals: bool = false,
 ) -> ArrayMesh:
-	var has_uvs := chalet_mode and chunk_uvs.size() == positions.size()
 	var tri_count := indices.size() / 3
+	var v_norms := PackedVector3Array()
+	if smooth_normals:
+		v_norms.resize(positions.size())
+		v_norms.fill(Vector3.ZERO)
+		for t in tri_count:
+			var ia := indices[3 * t]
+			var ib := indices[3 * t + 1]
+			var ic := indices[3 * t + 2]
+			var fn := (positions[ib] - positions[ia]).cross(positions[ic] - positions[ia])
+			v_norms[ia] += fn
+			v_norms[ib] += fn
+			v_norms[ic] += fn
+		for v in positions.size():
+			var nv := v_norms[v]
+			v_norms[v] = nv.normalized() if nv.length_squared() > 1e-12 else Vector3.UP
+
 	var out_count := tri_count * 3
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -766,48 +747,32 @@ static func _build_unrolled_mesh(
 		var a := positions[ia]
 		var b := positions[ib]
 		var c := positions[ic]
-		var n := (b - a).cross(c - a)
-		var normal := n.normalized() if n.length_squared() > 1e-12 else Vector3.UP
-
 		var tri_pick := _pick_tri_color_and_kind(
 			chunk_colors[ia], chunk_colors[ib], chunk_colors[ic],
 			kinds[ia], kinds[ib], kinds[ic],
 		)
-		var tri_kind := int(tri_pick["kind"])
 		var tri_col: Color = tri_pick["color"]
-		var uva: Vector2
-		var uvb: Vector2
-		var uvc: Vector2
-		if chalet_mode:
-			tri_col.a = float(tri_kind) / 255.0
-			if has_uvs:
-				uva = chunk_uvs[ia]
-				uvb = chunk_uvs[ib]
-				uvc = chunk_uvs[ic]
-			else:
-				var leg := Vector2(0.0, -1.0 if tri_kind == 3 else 1.5)
-				uva = leg
-				uvb = leg
-				uvc = leg
-		else:
-			var tri_uv := Vector2(float(tri_kind), 0.0)
-			uva = tri_uv
-			uvb = tri_uv
-			uvc = tri_uv
-
+		var tri_uv := Vector2(float(tri_pick["kind"]), 0.0)
 		var base := 3 * t
 		vertices[base] = a
 		vertices[base + 1] = c
 		vertices[base + 2] = b
-		normals[base] = normal
-		normals[base + 1] = normal
-		normals[base + 2] = normal
+		if smooth_normals:
+			normals[base] = v_norms[ia]
+			normals[base + 1] = v_norms[ic]
+			normals[base + 2] = v_norms[ib]
+		else:
+			var n := (b - a).cross(c - a)
+			var normal := n.normalized() if n.length_squared() > 1e-12 else Vector3.UP
+			normals[base] = normal
+			normals[base + 1] = normal
+			normals[base + 2] = normal
 		colors[base] = tri_col
 		colors[base + 1] = tri_col
 		colors[base + 2] = tri_col
-		uvs[base] = uva
-		uvs[base + 1] = uvc
-		uvs[base + 2] = uvb
+		uvs[base] = tri_uv
+		uvs[base + 1] = tri_uv
+		uvs[base + 2] = tri_uv
 
 	var mesh := ArrayMesh.new()
 	if out_count > 0:
@@ -823,23 +788,11 @@ static func _build_unrolled_mesh(
 	return mesh
 
 
-static func _build_chalet_mesh(
-	positions: PackedVector3Array,
-	chunk_colors: PackedColorArray,
-	kinds: PackedByteArray,
-	chunk_uvs: PackedVector2Array,
-	indices: PackedInt32Array,
-	mat: Material,
-) -> ArrayMesh:
-	return _build_unrolled_mesh(
-		positions, chunk_colors, kinds, indices, mat, "buildings", chunk_uvs, true
-	)
-
-
 static func _build_roads_rivers_mesh(
 	positions: PackedVector3Array,
 	chunk_colors: PackedColorArray,
 	kinds: PackedByteArray,
+	chunk_uvs: PackedVector2Array,
 	indices: PackedInt32Array,
 	road_mat: Material,
 	water_mat: Material,
@@ -855,7 +808,8 @@ static func _build_roads_rivers_mesh(
 			chunk_colors[ia], chunk_colors[ib], chunk_colors[ic],
 			kinds[ia], kinds[ib], kinds[ic],
 		)
-		if int(pick["kind"]) == 2:
+		var tri_kind := int(pick["kind"])
+		if tri_kind == 2 or tri_kind == 5:
 			water_indices.append(ia)
 			water_indices.append(ib)
 			water_indices.append(ic)
@@ -870,21 +824,80 @@ static func _build_roads_rivers_mesh(
 		var road_mesh := _build_unrolled_mesh(
 			positions, chunk_colors, kinds, road_indices, road_mat, "roads"
 		)
-		mesh.add_surface_from_arrays(
-			Mesh.PRIMITIVE_TRIANGLES, road_mesh.surface_get_arrays(0)
-		)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, road_mesh.surface_get_arrays(0))
 		mesh.surface_set_name(surf_idx, "roads")
 		mesh.surface_set_material(surf_idx, road_mat)
 		surf_idx += 1
 	if not water_indices.is_empty():
-		var water_mesh := _build_unrolled_mesh(
-			positions, chunk_colors, kinds, water_indices, water_mat, "water"
+		var water_mesh := _build_water_surface_mesh(
+			positions, chunk_colors, kinds, chunk_uvs, water_indices, water_mat
 		)
-		mesh.add_surface_from_arrays(
-			Mesh.PRIMITIVE_TRIANGLES, water_mesh.surface_get_arrays(0)
-		)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, water_mesh.surface_get_arrays(0))
 		mesh.surface_set_name(surf_idx, "water")
 		mesh.surface_set_material(surf_idx, water_mat)
+	return mesh
+
+
+static func _build_water_surface_mesh(
+	positions: PackedVector3Array, chunk_colors: PackedColorArray, kinds: PackedByteArray,
+	chunk_uvs: PackedVector2Array, water_indices: PackedInt32Array, water_mat: Material,
+) -> ArrayMesh:
+	var has_uvs := chunk_uvs.size() == positions.size()
+	var remap := PackedInt32Array()
+	remap.resize(positions.size())
+	remap.fill(-1)
+	var sub_pos := PackedVector3Array()
+	var sub_col := PackedColorArray()
+	var sub_uv := PackedVector2Array()
+	var sub_idx := PackedInt32Array()
+	sub_idx.resize(water_indices.size())
+
+	var tri_count := water_indices.size() / 3
+	for t in tri_count:
+		var tri_out := [0, 0, 0]
+		for k in 3:
+			var old_v: int = water_indices[3 * t + k]
+			var new_v := remap[old_v]
+			if new_v < 0:
+				new_v = sub_pos.size()
+				remap[old_v] = new_v
+				sub_pos.append(positions[old_v])
+				sub_uv.append(chunk_uvs[old_v] if has_uvs else Vector2.ZERO)
+				sub_col.append(chunk_colors[old_v] if has_uvs else Color(
+					0.0, chunk_colors[old_v].g, chunk_colors[old_v].b, float(kinds[old_v]) / 255.0
+				))
+			tri_out[k] = new_v
+		sub_idx[3 * t] = tri_out[0]
+		sub_idx[3 * t + 1] = tri_out[2]
+		sub_idx[3 * t + 2] = tri_out[1]
+
+	var sub_norm := PackedVector3Array()
+	sub_norm.resize(sub_pos.size())
+	sub_norm.fill(Vector3.ZERO)
+	for t in tri_count:
+		var ia := sub_idx[3 * t]
+		var ib := sub_idx[3 * t + 1]
+		var ic := sub_idx[3 * t + 2]
+		var n := (sub_pos[ic] - sub_pos[ia]).cross(sub_pos[ib] - sub_pos[ia])
+		sub_norm[ia] += n
+		sub_norm[ib] += n
+		sub_norm[ic] += n
+	for v in sub_pos.size():
+		var nv := sub_norm[v]
+		sub_norm[v] = nv.normalized() if nv.length_squared() > 1e-12 else Vector3.UP
+
+	var mesh := ArrayMesh.new()
+	if not sub_pos.is_empty() and not sub_idx.is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = sub_pos
+		arrays[Mesh.ARRAY_NORMAL] = sub_norm
+		arrays[Mesh.ARRAY_COLOR] = sub_col
+		arrays[Mesh.ARRAY_TEX_UV] = sub_uv
+		arrays[Mesh.ARRAY_INDEX] = sub_idx
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_name(0, "water")
+		mesh.surface_set_material(0, water_mat)
 	return mesh
 
 
@@ -962,24 +975,15 @@ static func create_ultra_rtx_environment() -> Environment:
 
 static func _tree_color_from_tint(tint: float, tx: float, tz: float) -> Color:
 	var jitter := fmod(absf(sin(tx * 0.13 + tz * 0.29)), 1.0) * 0.06 - 0.03
-	# Dry inner-Alpine Valais summer conifer greens (deep pine, spruce, larch)
 	var s := clampf(tint * 2.0, 0.0, 1.0)
-	var sr: float
-	var sg: float
-	var sb: float
-	if s < 0.5:
-		var u := s * 2.0
-		sr = lerpf(0.08, 0.12, u)
-		sg = lerpf(0.21, 0.27, u)
-		sb = lerpf(0.09, 0.12, u)
-	else:
-		var u := (s - 0.5) * 2.0
-		sr = lerpf(0.12, 0.18, u)
-		sg = lerpf(0.27, 0.34, u)
-		sb = lerpf(0.12, 0.15, u)
+	var base := (
+		Color(0.08, 0.21, 0.09).lerp(Color(0.12, 0.27, 0.12), s * 2.0)
+		if s < 0.5
+		else Color(0.12, 0.27, 0.12).lerp(Color(0.18, 0.34, 0.15), (s - 0.5) * 2.0)
+	)
 	return Color(
-		clampf(sr + jitter * 0.4, 0.05, 0.24),
-		clampf(sg + jitter * 0.6, 0.18, 0.40),
-		clampf(sb + jitter * 0.4, 0.06, 0.22),
+		clampf(base.r + jitter * 0.4, 0.05, 0.24),
+		clampf(base.g + jitter * 0.6, 0.18, 0.40),
+		clampf(base.b + jitter * 0.4, 0.06, 0.22),
 		1.0,
 	)
