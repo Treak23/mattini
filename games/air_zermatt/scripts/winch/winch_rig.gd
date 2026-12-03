@@ -129,6 +129,8 @@ func hook_load(load_body: CargoLoad, initial_length_m: float = -1.0) -> void:
 	active_load = load_body
 	active_load.is_attached = true
 	active_load.freeze = false
+	if heli_body is PhysicsBody3D:
+		active_load.add_collision_exception_with(heli_body)
 	if initial_length_m >= 0.0:
 		pendulum.set_target_length(initial_length_m)
 	else:
@@ -144,6 +146,8 @@ func unhook_load() -> CargoLoad:
 		return null
 	var released := active_load
 	released.is_attached = false
+	if heli_body is PhysicsBody3D:
+		released.remove_collision_exception_with(heli_body)
 	active_load = null
 	_last_tension_n = 0.0
 	_last_is_taut = false
@@ -159,6 +163,8 @@ func jettison_load() -> CargoLoad:
 		return null
 	var dropped := active_load
 	dropped.is_attached = false
+	if heli_body is PhysicsBody3D:
+		dropped.remove_collision_exception_with(heli_body)
 	active_load = null
 	_last_tension_n = 0.0
 	_last_is_taut = false

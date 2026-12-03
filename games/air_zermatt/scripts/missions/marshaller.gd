@@ -158,23 +158,23 @@ func _build_smoke_flare() -> void:
 	_smoke_particles = GPUParticles3D.new()
 	_smoke_particles.name = "OrangeSmokePlume"
 	_smoke_particles.position = Vector3(1.2, 0.35, 0.6)
-	_smoke_particles.amount = 24
-	_smoke_particles.lifetime = 3.2
+	_smoke_particles.amount = 18
+	_smoke_particles.lifetime = 2.6
 	var pmat := ParticleProcessMaterial.new()
 	pmat.direction = Vector3(0.25, 1.0, 0.1)
-	pmat.spread = 14.0
-	pmat.initial_velocity_min = 2.6
-	pmat.initial_velocity_max = 4.2
-	pmat.gravity = Vector3(0.8, 0.6, 0.0)
-	pmat.scale_min = 0.6
-	pmat.scale_max = 2.2
-	pmat.color = Color(0.98, 0.42, 0.08, 0.72)
+	pmat.spread = 12.0
+	pmat.initial_velocity_min = 2.0
+	pmat.initial_velocity_max = 3.5
+	pmat.gravity = Vector3(0.6, 0.5, 0.0)
+	pmat.scale_min = 0.25
+	pmat.scale_max = 0.75
+	pmat.color = Color(0.98, 0.42, 0.08, 0.65)
 	_smoke_particles.process_material = pmat
 
 	var puff_st := SurfaceTool.new()
 	puff_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	puff_st.set_smooth_group(-1)
-	LoadMeshBuilder._add_box(puff_st, Vector3.ZERO, Vector3(0.5, 0.5, 0.5), Color(0.98, 0.44, 0.1))
+	LoadMeshBuilder._add_box(puff_st, Vector3.ZERO, Vector3(0.32, 0.32, 0.32), Color(0.98, 0.44, 0.1))
 	puff_st.generate_normals()
 	var puff_mesh := puff_st.commit()
 	var puff_mat := StandardMaterial3D.new()

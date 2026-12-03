@@ -15,6 +15,7 @@ var camera_rig: CameraRig
 var instruments: CockpitInstruments
 var kneeboard: KneeboardTablet
 var audio_synth: HeliAudioSynth
+var winch_controller: WinchController
 var active_world_name: String = "proving_ground"
 
 
@@ -68,6 +69,19 @@ func _ready() -> void:
 		audio_synth.name = "HeliAudioSynth"
 		add_child(audio_synth)
 	audio_synth.target_heli = heli
+
+	winch_controller = get_node_or_null("WinchController") as WinchController
+	if winch_controller == null:
+		winch_controller = WinchController.new()
+		winch_controller.name = "WinchController"
+		add_child(winch_controller)
+	winch_controller.setup(
+		heli,
+		camera_rig,
+		kneeboard,
+		proving_ground.wind_field,
+		func(pos: Vector3) -> float: return ProvingGroundBuilder.sample_height_at(pos.x, pos.z)
+	)
 
 	heli.sas_changed.connect(_on_sas_changed)
 	heli.heli_reset.connect(_on_heli_reset)

@@ -240,7 +240,8 @@ func _solve_rope_substep(
 		}
 
 	var pos_error := maxf(stretch - POSITION_SLOP_M, 0.0)
-	var bias := (BAUMGARTE_BIAS / sub_dt) * pos_error
+	var raw_bias := (BAUMGARTE_BIAS / sub_dt) * pos_error
+	var bias := minf(raw_bias, minf(pos_error * 3.5, 0.85))
 	var soft := compliance / (sub_dt * sub_dt)
 
 	# Unilateral tension impulse: pulls bodies together when separating or stretched

@@ -25,15 +25,15 @@ func _ready() -> void:
 
 func configure_proving_ground_defaults() -> void:
 	configure_world_sites({
-		"valley_pad": Vector3(0.0, 1620.0, 0.0),
-		"construction_pickup": Vector3(22.0, 1620.0, 14.0),
-		"hut_pad": Vector3(1100.0, 3300.0, -900.0),
-		"construction_collar": Vector3(1130.0, 3300.0, -865.0),
-		"rescue_cliff": Vector3(-650.0, 2800.0, -450.0),
+		"valley_pad": ProvingGroundBuilder.VALLEY_PAD_POS,
+		"construction_pickup": ProvingGroundBuilder.VALLEY_PAD_POS + Vector3(24.0, 0.0, 18.0),
+		"hut_pad": ProvingGroundBuilder.RIDGE_PAD_POS,
+		"construction_collar": ProvingGroundBuilder.RIDGE_PAD_POS + Vector3(-16.0, 0.0, 14.0),
+		"rescue_cliff": ProvingGroundBuilder.CLIFF_LEDGE_POS,
 		"viewpoints": [
-			{"name": "North Ridge Overlook", "pos": Vector3(-500.0, 2750.0, -350.0), "radius_m": 180.0},
-			{"name": "Glacier Crevasse Face", "pos": Vector3(200.0, 2950.0, -750.0), "radius_m": 180.0},
-			{"name": "High Alpine Summit", "pos": Vector3(1050.0, 3420.0, -900.0), "radius_m": 180.0},
+			{"name": "Canyon Overlook", "pos": Vector3(0.0, 2150.0, -340.0), "radius_m": 180.0},
+			{"name": "Cliff Glacier Face", "pos": Vector3(-420.0, 2880.0, -500.0), "radius_m": 180.0},
+			{"name": "High Ridge Crest", "pos": Vector3(540.0, 3380.0, -680.0), "radius_m": 180.0},
 		],
 	})
 

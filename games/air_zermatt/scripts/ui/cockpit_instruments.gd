@@ -130,6 +130,7 @@ class _InstrumentsCanvas:
 		var sas := bool(telemetry.get("sas_enabled", true))
 		var vrs := bool(telemetry.get("vrs_active", false))
 		var cable := float(telemetry.get("cable_length_m", 0.0))
+		var tension := float(telemetry.get("cable_tension_n", 0.0))
 
 		# 1. Airspeed Dial (left).
 		_draw_dial(
@@ -146,7 +147,7 @@ class _InstrumentsCanvas:
 		# 3. Altimeter & Variometer (center-right).
 		_draw_alt_vario(Vector2(485, 130), asl, agl, vario, font)
 		# 4. Fuel, SAS, VRS & Cable column (far right).
-		_draw_status_column(Vector2(600, 34), fuel, sas, vrs, cable, font)
+		_draw_status_column(Vector2(600, 34), fuel, sas, vrs, cable, tension, font)
 
 	func _draw_dial(
 		center: Vector2,
@@ -228,6 +229,7 @@ class _InstrumentsCanvas:
 		sas: bool,
 		vrs: bool,
 		cable: float,
+		tension: float,
 		font: Font
 	) -> void:
 		var fuel_txt := "FUEL %d%%" % roundi(fuel)
@@ -256,8 +258,17 @@ class _InstrumentsCanvas:
 		)
 
 		var cable_txt := "WINCH --" if cable <= 0.05 else "CBL %.1fm" % cable
-		draw_rect(Rect2(origin + Vector2(0, 144), Vector2(130, 42)), Color(0.11, 0.15, 0.20))
+		var tns_kn := tension / 1000.0
+		var tns_txt := "TNS %.1fkN" % tns_kn
+		draw_rect(Rect2(origin + Vector2(0, 140), Vector2(130, 56)), Color(0.11, 0.15, 0.20))
 		draw_string(
-			font, origin + Vector2(8, 171), cable_txt, HORIZONTAL_ALIGNMENT_LEFT, 120, 16,
+			font, origin + Vector2(8, 160), cable_txt, HORIZONTAL_ALIGNMENT_LEFT, 120, 15,
 			Color(0.35, 0.88, 0.98)
 		)
+		var tns_col := Color(0.95, 0.68, 0.16) if tns_kn > 7.5 else Color(0.75, 0.90, 0.78)
+		draw_string(
+			font, origin + Vector2(8, 180), tns_txt, HORIZONTAL_ALIGNMENT_LEFT, 120, 14, tns_col
+		)
+		var tns_w := 114.0 * clampf(tns_kn / 10.0, 0.0, 1.0)
+		draw_rect(Rect2(origin + Vector2(8, 186), Vector2(114, 5)), Color(0.2, 0.24, 0.28))
+		draw_rect(Rect2(origin + Vector2(8, 186), Vector2(tns_w, 5)), tns_col)
