@@ -5,6 +5,13 @@ extends CanvasLayer
 signal job_dispatch_requested(job_id: int)
 signal world_switch_requested
 
+const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
+const CREW_AVATAR_PATHS := {
+	"dispatch": "res://assets/ui/crew_avatars/dispatch.png",
+	"medic": "res://assets/ui/crew_avatars/medic.png",
+	"marshaller": "res://assets/ui/crew_avatars/marshaller.png",
+}
+
 var target_heli: HeliBody
 var brand: BrandCatalog
 var world_label_text: String = "Alpine Proving Ground"
@@ -17,6 +24,8 @@ var _job_label: Label
 var _nav_label: Label
 var _controls_label: Label
 var _subtitle_label: Label
+var _avatar_rect: TextureRect
+var _crew_avatars: Dictionary = {}
 var _subtitle_timer: float = 0.0
 var _forced_open: bool = false
 var _job_state: Dictionary = {}
@@ -28,34 +37,98 @@ func _ready() -> void:
 	layer = 5
 	if brand == null:
 		brand = BrandCatalog.load_default()
+	_load_optional_ui_textures()
 	_build_ui()
 	_tablet_panel.visible = false
 	_subtitle_label.visible = false
+	if _avatar_rect != null:
+		_avatar_rect.visible = false
 
 
 func _process(delta: float) -> void:
 	var held := Input.is_action_pressed("kneeboard_hold") or _forced_open
-	_tablet_panel.visible = held
+	_set_tablet_visible(held)
 	if held:
 		_refresh_tablet()
 	if _subtitle_timer > 0.0:
 		_subtitle_timer -= delta
 		if _subtitle_timer <= 0.0:
 			_subtitle_label.visible = false
+			if _avatar_rect != null:
+				_avatar_rect.visible = false
 
 
 func show_radio_callout(text: String, duration_s: float = 4.5) -> void:
 	if _subtitle_label == null:
 		return
 	_subtitle_label.text = text
-	_subtitle_label.visible = not text.is_empty()
+	var show := not text.is_empty()
+	_subtitle_label.visible = show
 	_subtitle_timer = duration_s
+	if _avatar_rect != null:
+		var tex := _pick_crew_avatar(text) if show else null
+		_avatar_rect.texture = tex
+		_avatar_rect.visible = show and tex != null
 
 
 func set_forced_open(open_state: bool) -> void:
 	_forced_open = open_state
-	if _tablet_panel != null:
-		_tablet_panel.visible = open_state
+	_set_tablet_visible(open_state)
+
+
+func _set_tablet_visible(open_state: bool) -> void:
+	if _tablet_panel == null:
+		return
+	var was_open := _tablet_panel.visible
+	_tablet_panel.visible = open_state
+	if open_state and not was_open:
+		_refresh_tablet()
+		if not _dispatch_buttons.is_empty() and _dispatch_buttons[0].is_inside_tree():
+			_dispatch_buttons[0].grab_focus()
+		if _can_manage_cursor():
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif not open_state and was_open:
+		if _can_manage_cursor() and (get_tree() == null or not get_tree().paused):
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _can_manage_cursor() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		if tree.root.get_node_or_null("GutRunner") != null:
+			return false
+	for arg in OS.get_cmdline_args():
+		if "gut" in arg.to_lower():
+			return false
+	return true
+
+
+func _load_optional_ui_textures() -> void:
+	_crew_avatars.clear()
+	for role in CREW_AVATAR_PATHS.keys():
+		var path := str(CREW_AVATAR_PATHS[role])
+		if ResourceLoader.exists(path):
+			var tex := ResourceLoader.load(path) as Texture2D
+			if tex != null:
+				_crew_avatars[role] = tex
+
+
+func _pick_crew_avatar(text: String) -> Texture2D:
+	if _crew_avatars.is_empty():
+		return null
+	var lower := text.to_lower()
+	var role := "dispatch"
+	if "medic" in lower or "hoist" in lower or "rescue" in lower:
+		role = "medic"
+	elif "pad" in lower or "marshall" in lower or "sling" in lower or "hook" in lower:
+		role = "marshaller"
+	if _crew_avatars.has(role):
+		return _crew_avatars[role] as Texture2D
+	if _crew_avatars.has("dispatch"):
+		return _crew_avatars["dispatch"] as Texture2D
+	return null
 
 
 func set_job_state(state: Dictionary) -> void:
@@ -187,10 +260,25 @@ func _build_ui() -> void:
 	vbox.add_theme_constant_override("separation", 10)
 	_tablet_panel.add_child(vbox)
 
+	var header_row := HBoxContainer.new()
+	header_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(header_row)
+
+	if ResourceLoader.exists(BRAND_EMBLEM_PATH):
+		var emblem_tex := ResourceLoader.load(BRAND_EMBLEM_PATH) as Texture2D
+		if emblem_tex != null:
+			var emblem := TextureRect.new()
+			emblem.name = "BrandEmblemTexture"
+			emblem.texture = emblem_tex
+			emblem.custom_minimum_size = Vector2(32, 32)
+			emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			header_row.add_child(emblem)
+
 	_header_label = Label.new()
 	_header_label.add_theme_font_size_override("font_size", 18)
 	_header_label.add_theme_color_override("font_color", brand.secondary_white)
-	vbox.add_child(_header_label)
+	header_row.add_child(_header_label)
 
 	_flight_label = Label.new()
 	_flight_label.add_theme_font_size_override("font_size", 14)
@@ -238,13 +326,28 @@ func _build_ui() -> void:
 	vbox.add_child(_nav_label)
 
 	_controls_label = Label.new()
+	_controls_label.name = "ControlsHelpLabel"
 	_controls_label.add_theme_font_size_override("font_size", 13)
 	_controls_label.add_theme_color_override("font_color", Color(0.68, 0.73, 0.80))
+	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_controls_label.text = (
-		"CONTROLS: W/S/A/D Cyclic | Shift/Ctrl Collective | Q/E Yaw | Wheel Winch\n"
-		+ "Space Hook | X (1s) Jettison | 1-4 Jobs | C Cam | Z SAS | R Reset | Tab Kneeboard"
+		"CONTROLS: W/S/A/D or L-Stick Cyclic | "
+		+ "Shift/Ctrl or RT/LT Climb/Descend, release = Auto-Hover | Esc/Start Pause\n"
+		+ "Q/E or RB/LB Yaw | R-Stick/Mouse Cam | Wheel/D-Up/Dn Winch | "
+		+ "Space/A Hook | X (1s) Jettison | 1-4 Jobs | C/Y Cam | Z SAS | R Reset | Tab/Back"
 	)
 	vbox.add_child(_controls_label)
+
+	# Optional crew avatar beside bottom radio callout subtitle.
+	_avatar_rect = TextureRect.new()
+	_avatar_rect.name = "CrewAvatarTexture"
+	_avatar_rect.anchor_left = 0.115
+	_avatar_rect.anchor_right = 0.155
+	_avatar_rect.anchor_top = 0.92
+	_avatar_rect.anchor_bottom = 0.98
+	_avatar_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_avatar_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	add_child(_avatar_rect)
 
 	# Optional single-line bottom radio callout subtitle.
 	_subtitle_label = Label.new()

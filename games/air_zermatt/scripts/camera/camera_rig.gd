@@ -29,9 +29,11 @@ func _ready() -> void:
 	if camera == null:
 		camera = Camera3D.new()
 		camera.name = "Camera3D"
-		camera.far = 22000.0
+		camera.far = 90000.0
 		camera.near = 0.15
 		add_child(camera)
+	else:
+		camera.far = maxf(camera.far, 90000.0)
 	camera.current = true
 	_apply_mode_fov()
 
@@ -40,7 +42,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("cam_cycle"):
 		cycle_mode()
 		return
-	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	if event is InputEventMouseMotion and (
+		Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		or (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0
+	):
 		_apply_look_delta(event.relative * 0.0045)
 	if event is InputEventJoypadButton:
 		if event.pressed and event.button_index == JOY_BUTTON_RIGHT_STICK:
@@ -51,10 +57,11 @@ func _process(delta: float) -> void:
 	if target_heli == null:
 		return
 
-	var rstick_x := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
-	var rstick_y := Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)
-	if absf(rstick_x) > 0.15 or absf(rstick_y) > 0.15:
-		_apply_look_delta(Vector2(rstick_x, rstick_y) * delta * 2.1)
+	var rstick := Input.get_vector(
+		"cam_look_left", "cam_look_right", "cam_look_up", "cam_look_down"
+	)
+	if rstick.length_squared() > 0.0001:
+		_apply_look_delta(rstick * delta * 2.1)
 	else:
 		_orbit_idle_timer += delta
 		if current_mode == Mode.DIORAMA and _orbit_idle_timer > 4.0:
