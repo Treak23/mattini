@@ -47,20 +47,20 @@ func record_skid_impact(
 	horizontal_speed_mps: float = 0.0
 ) -> Dictionary:
 	var v_spd := absf(vertical_speed_mps)
-	var impact := maxf(v_spd, horizontal_speed_mps * 0.45)
-	if impact <= 1.8:
+	var impact := maxf(v_spd, horizontal_speed_mps * 0.38)
+	if impact <= 3.8:
 		return {"severity": "smooth", "damage_pct": 0.0}
 
-	if impact <= 3.5:
-		var dmg := (impact - 1.8) * 5.0
+	if impact <= 6.8:
+		var dmg := (impact - 3.8) * 4.0
 		skids_integrity = maxf(skids_integrity - dmg, 0.0)
-		wear_hours += 0.4
-		repair_cost_chf += int(round(dmg * 120.0))
+		wear_hours += 0.35
+		repair_cost_chf += int(round(dmg * 110.0))
 		damage_event.emit("skids", "firm", "Firm touchdown, check skid alignment.")
 		return {"severity": "firm", "damage_pct": dmg}
 
-	if impact <= 6.5:
-		var dmg := 12.0 + (impact - 3.5) * 6.5
+	if impact <= 11.5:
+		var dmg := 12.0 + (impact - 6.8) * 6.0
 		skids_integrity = maxf(skids_integrity - dmg, 0.0)
 		airframe_integrity = maxf(airframe_integrity - dmg * 0.35, 0.0)
 		hard_landings += 1
@@ -69,19 +69,19 @@ func record_skid_impact(
 		damage_event.emit("skids", "hard", "Hard landing! Skid wear logged.")
 		return {"severity": "hard", "damage_pct": dmg}
 
-	var severe := minf(45.0 + (impact - 6.5) * 10.0, 100.0)
+	var severe := minf(42.0 + (impact - 11.5) * 10.0, 100.0)
 	skids_integrity = maxf(skids_integrity - severe, 0.0)
 	airframe_integrity = maxf(airframe_integrity - severe * 0.65, 0.0)
 	hard_landings += 1
 	wear_hours += 8.0
 	repair_cost_chf += int(round(severe * 600.0))
-	if impact > 9.5 or skids_integrity <= 0.0:
+	if impact > 12.5 or skids_integrity <= 0.0 or airframe_integrity <= 0.0:
 		crashed = true
 		insurance_deductible_chf = DEDUCTIBLE_CHF
 		repair_cost_chf += AIRFRAME_CRASH_CHF
 		damage_event.emit("skids", "crash", "Critical skid collapse! Aircraft grounded.")
-	else:
-		damage_event.emit("skids", "severe", "Severe skid impact! Airframe inspection required.")
+		return {"severity": "crash", "damage_pct": severe}
+	damage_event.emit("skids", "severe", "Severe skid impact! Airframe inspection required.")
 	return {"severity": "severe", "damage_pct": severe}
 
 

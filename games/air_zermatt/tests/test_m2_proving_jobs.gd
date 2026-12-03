@@ -7,9 +7,23 @@ func test_damage_tracker_grades_impacts_and_rotor_strikes() -> void:
 	assert_eq(dmg.get_grade(), "S")
 	assert_almost_eq(dmg.get_payout_multiplier(), 1.0, 0.001)
 
-	dmg.record_skid_impact(4.8)
+	# Smooth / forgiving skid touchdown (3.5 m/s vertical, ~32 km/h run-on) incurs 0 damage
+	var smooth_res := dmg.record_skid_impact(3.5, 32.0 / 3.6)
+	assert_eq(smooth_res["severity"], "smooth")
+	assert_almost_eq(dmg.skids_integrity, 100.0, 0.01)
+	assert_eq(dmg.hard_landings, 0)
+
+	# Firm touchdown (3.8 < impact <= 6.8) wears skids mildly without hard landing penalty
+	var firm_res := dmg.record_skid_impact(4.8)
+	assert_eq(firm_res["severity"], "firm")
+	assert_eq(dmg.hard_landings, 0)
+	assert_lt(dmg.skids_integrity, 100.0)
+
+	# Hard landing (6.8 < impact <= 11.5) increments hard_landings and cuts skid integrity
+	var hard_res := dmg.record_skid_impact(8.5)
+	assert_eq(hard_res["severity"], "hard")
 	assert_eq(dmg.hard_landings, 1)
-	assert_lt(dmg.skids_integrity, 90.0)
+	assert_lt(dmg.skids_integrity, 80.0)
 	assert_gt(dmg.wear_hours, 2.0)
 
 	dmg.record_cargo_impact(3.2)
