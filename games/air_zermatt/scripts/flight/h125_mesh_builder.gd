@@ -543,24 +543,24 @@ static func _build_cockpit_interior_and_controls(root: Node3D, brand: BrandCatal
 	var slate := brand.slate_dark
 	var yellow := Color(0.95, 0.80, 0.12, 1.0)
 
-	var cyclic_pivot := _ensure_pivot(root, "CyclicStickPivot", Vector3(0.36, 0.60, -1.24))
+	var cyclic_pivot := _ensure_pivot(root, "CyclicStickPivot", Vector3(0.38, 0.68, -1.38))
 	var st_cyc := _begin_flat_st()
-	_add_taper_tube_hex(st_cyc, Vector3.ZERO, Vector3(0.0, 0.24, -0.06), 0.018, 0.016, slate)
+	_add_taper_tube_hex(st_cyc, Vector3.ZERO, Vector3(0.0, 0.26, -0.06), 0.018, 0.016, slate)
 	_add_taper_tube_hex(
-		st_cyc, Vector3(0.0, 0.24, -0.06), Vector3(0.0, 0.42, 0.04), 0.022, 0.026, slate
+		st_cyc, Vector3(0.0, 0.26, -0.06), Vector3(0.0, 0.45, 0.02), 0.022, 0.026, slate
 	)
-	_add_box(st_cyc, Vector3(0.0, 0.43, 0.04), Vector3(0.055, 0.045, 0.065), slate)
-	_add_box(st_cyc, Vector3(0.0, 0.455, 0.04), Vector3(0.020, 0.015, 0.020), brand.primary_red)
+	_add_box(st_cyc, Vector3(0.0, 0.46, 0.02), Vector3(0.055, 0.045, 0.065), slate)
+	_add_box(st_cyc, Vector3(0.0, 0.485, 0.02), Vector3(0.020, 0.015, 0.020), brand.primary_red)
 	_ensure_mesh_instance(cyclic_pivot, "CyclicStickMesh", _commit_flat_mesh(st_cyc))
 
-	var col_pivot := _ensure_pivot(root, "CollectiveLeverPivot", Vector3(0.10, 0.62, -0.92))
+	var col_pivot := _ensure_pivot(root, "CollectiveLeverPivot", Vector3(0.08, 0.72, -1.04))
 	var st_col := _begin_flat_st()
-	_add_taper_tube_hex(st_col, Vector3.ZERO, Vector3(0.0, 0.14, -0.28), 0.018, 0.018, slate)
+	_add_taper_tube_hex(st_col, Vector3.ZERO, Vector3(0.0, 0.24, -0.32), 0.018, 0.018, slate)
 	_add_taper_tube_hex(
-		st_col, Vector3(0.0, 0.14, -0.28), Vector3(0.0, 0.19, -0.40),
+		st_col, Vector3(0.0, 0.24, -0.32), Vector3(0.0, 0.32, -0.44),
 		0.028, 0.028, Color(0.18, 0.20, 0.24)
 	)
-	_add_box(st_col, Vector3(0.0, 0.20, -0.43), Vector3(0.06, 0.04, 0.07), slate)
+	_add_box(st_col, Vector3(0.0, 0.33, -0.47), Vector3(0.06, 0.04, 0.07), slate)
 	_ensure_mesh_instance(col_pivot, "CollectiveLeverMesh", _commit_flat_mesh(st_col))
 
 	var pedal_l := _ensure_pivot(root, "PedalLeftPivot", Vector3(0.24, 0.66, -1.58))
@@ -604,8 +604,8 @@ static func _build_interior_static_mesh(brand: BrandCatalog) -> ArrayMesh:
 	_add_box(st, Vector3(0.0, 0.58, -0.12), Vector3(1.52, 0.06, 0.90), interior)
 
 	_add_taper_box(
-		st, Vector3(0.12, 0.60, -1.52), Vector3(0.18, 1.18, -1.62),
-		Vector2(0.36, 0.26), Vector2(0.46, 0.22), slate
+		st, Vector3(0.12, 0.60, -1.56), Vector3(0.18, 1.18, -1.66),
+		Vector2(0.36, 0.24), Vector2(0.46, 0.20), slate
 	)
 	_add_box(st, Vector3(0.26, 1.33, -1.68), Vector3(0.62, 0.04, 0.28), slate)
 	_add_box(st, Vector3(0.0, 1.78, -1.10), Vector3(0.26, 0.07, 0.38), slate)

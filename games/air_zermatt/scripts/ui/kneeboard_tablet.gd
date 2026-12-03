@@ -357,7 +357,7 @@ func _build_ui() -> void:
 	_subtitle_label = Label.new()
 	_subtitle_label.name = "RadioSubtitle"
 	_subtitle_label.anchor_left = 0.16
-	_subtitle_label.anchor_right = 0.84
+	_subtitle_label.anchor_right = 0.77
 	_subtitle_label.anchor_top = 0.925
 	_subtitle_label.anchor_bottom = 0.975
 	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

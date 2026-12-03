@@ -248,7 +248,7 @@ func _build_pedestal_and_screens() -> void:
 	var bezel := BoxMesh.new()
 	bezel.size = Vector3(0.47, 0.21, 0.025)
 	_glare_shield.mesh = bezel
-	_glare_shield.position = Vector3(-0.045, 0.058, -0.015)
+	_glare_shield.position = Vector3(-0.045, 0.052, -0.042)
 	_glare_shield.rotation = _pedestal_root.rotation
 	var bmat := StandardMaterial3D.new()
 	bmat.albedo_color = Color(0.10, 0.12, 0.15, 1.0)
