@@ -106,23 +106,82 @@ static func _triangle_colours(buildings: Array) -> Array:
 
 
 ## One ArrayMesh, flat-shaded and unindexed: walls, then roofs, then the coloured roofs.
+## Walls also receive UV (horizontal distance along the wall in metres, normalized height [0, 1]
+## within the connected building cluster) and UV2 (wall height in metres, per-building seed).
 ## [param colours] is _triangle_colours' list, or empty when there are no roof colours.
 static func _mesh(
 	positions: PackedVector3Array, indices: PackedInt32Array, colours: Array, materials: Dictionary
 ) -> ArrayMesh:
+	var vertex_count := positions.size()
+	var tri_count := indices.size() / 3
+	var parent := PackedInt32Array()
+	parent.resize(vertex_count)
+	for i in vertex_count:
+		parent[i] = i
+	var tri_normals := PackedVector3Array()
+	tri_normals.resize(tri_count)
+	for t in tri_count:
+		var ia := indices[3 * t]
+		var ib := indices[3 * t + 1]
+		var ic := indices[3 * t + 2]
+		var a := positions[ia]
+		var b := positions[ib]
+		var c := positions[ic]
+		# Right-handed, in the file's order: out of the building.
+		tri_normals[t] = (b - a).cross(c - a).normalized()
+		var ra := ia
+		while parent[ra] != ra:
+			parent[ra] = parent[parent[ra]]
+			ra = parent[ra]
+		var rb := ib
+		while parent[rb] != rb:
+			parent[rb] = parent[parent[rb]]
+			rb = parent[rb]
+		if ra != rb:
+			parent[rb] = ra
+		var rc := ic
+		while parent[rc] != rc:
+			parent[rc] = parent[parent[rc]]
+			rc = parent[rc]
+		if ra != rc:
+			parent[rc] = ra
+
+	var wall_min_y := PackedFloat32Array()
+	wall_min_y.resize(vertex_count)
+	wall_min_y.fill(INF)
+	var wall_max_y := PackedFloat32Array()
+	wall_max_y.resize(vertex_count)
+	wall_max_y.fill(-INF)
+	var tri_roots := PackedInt32Array()
+	tri_roots.resize(tri_count)
+	for t in tri_count:
+		var r := indices[3 * t]
+		while parent[r] != r:
+			parent[r] = parent[parent[r]]
+			r = parent[r]
+		tri_roots[t] = r
+		if tri_normals[t].y < ROOF_MIN_NORMAL_Y:
+			for k in 3:
+				var vy := positions[indices[3 * t + k]].y
+				if vy < wall_min_y[r]:
+					wall_min_y[r] = vy
+				if vy > wall_max_y[r]:
+					wall_max_y[r] = vy
+
 	var wall_vertices := PackedVector3Array()
 	var wall_normals := PackedVector3Array()
+	var wall_uvs := PackedVector2Array()
+	var wall_uv2s := PackedVector2Array()
 	var roof_vertices := PackedVector3Array()
 	var roof_normals := PackedVector3Array()
 	var photo_vertices := PackedVector3Array()
 	var photo_normals := PackedVector3Array()
 	var photo_colours := PackedColorArray()
-	for t in indices.size() / 3:
+	for t in tri_count:
 		var a := positions[indices[3 * t]]
 		var b := positions[indices[3 * t + 1]]
 		var c := positions[indices[3 * t + 2]]
-		# Right-handed, in the file's order: out of the building.
-		var normal := (b - a).cross(c - a).normalized()
+		var normal := tri_normals[t]
 		var colour: Variant = null
 		if normal.y >= ROOF_MIN_NORMAL_Y and not colours.is_empty():
 			colour = colours[t]
@@ -138,6 +197,22 @@ static func _mesh(
 		elif normal.y >= ROOF_MIN_NORMAL_Y:
 			vertices = roof_vertices
 			normals = roof_normals
+		else:
+			var root := tri_roots[t]
+			var min_y := wall_min_y[root]
+			var height := maxf(wall_max_y[root] - min_y, 0.01)
+			var hn := Vector2(normal.x, normal.z)
+			var t_xz := Vector2(-hn.y, hn.x).normalized() if hn.length() > 1e-4 else Vector2.RIGHT
+			var root_pos := positions[root]
+			var building_seed := fposmod(
+				root_pos.x * 0.13 + root_pos.z * 0.29 + root_pos.y * 0.07, 100.0
+			)
+			var uv2 := Vector2(height, building_seed)
+			for v: Vector3 in [a, c, b]:
+				var horiz := Vector2(v.x, v.z).dot(t_xz)
+				var norm_y := clampf((v.y - min_y) / height, 0.0, 1.0)
+				wall_uvs.append(Vector2(horiz, norm_y))
+				wall_uv2s.append(uv2)
 		# Godot's front faces are clockwise: (a, c, b).
 		vertices.append(a)
 		vertices.append(c)
@@ -146,7 +221,16 @@ static func _mesh(
 		normals.append(normal)
 		normals.append(normal)
 	var mesh := ArrayMesh.new()
-	_add_surface(mesh, WALLS_SURFACE, wall_vertices, wall_normals, null, materials[WALLS_SURFACE])
+	_add_surface(
+		mesh,
+		WALLS_SURFACE,
+		wall_vertices,
+		wall_normals,
+		null,
+		materials[WALLS_SURFACE],
+		wall_uvs,
+		wall_uv2s
+	)
 	_add_surface(mesh, ROOFS_SURFACE, roof_vertices, roof_normals, null, materials[ROOFS_SURFACE])
 	_add_surface(
 		mesh,
@@ -165,7 +249,9 @@ static func _add_surface(
 	vertices: PackedVector3Array,
 	normals: PackedVector3Array,
 	colours: Variant,
-	material: Material
+	material: Material,
+	uvs: Variant = null,
+	uv2s: Variant = null
 ) -> void:
 	if vertices.is_empty():
 		return
@@ -174,6 +260,8 @@ static func _add_surface(
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colours
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var surface := mesh.get_surface_count() - 1
 	mesh.surface_set_name(surface, surface_name)

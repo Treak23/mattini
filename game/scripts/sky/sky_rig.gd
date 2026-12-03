@@ -69,6 +69,8 @@ const STAR_HEIGHT := 2048
 var sky_material: ShaderMaterial
 ## The latitude in degrees, from [method create]; [method apply] builds the celestial basis from it.
 var latitude_deg := 0.0
+## The most recent night factor passed to RenderingServer global shader parameter "night_factor".
+var night_factor := 0.0
 
 var _sun: DirectionalLight3D
 var _moon: DirectionalLight3D
@@ -135,6 +137,16 @@ static func create(
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_sky_contribution = 0.25
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.ssr_enabled = true
+	environment.ssr_max_steps = 48
+	environment.ssr_fade_in = 0.15
+	environment.ssr_fade_out = 2.0
+	environment.ssr_depth_tolerance = 0.2
+	environment.ssao_enabled = true
+	environment.ssao_radius = 2.5
+	environment.ssao_intensity = 1.2
+	environment.ssao_power = 1.5
+	environment.ssao_detail = 0.5
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	environment.fog_density = HAZE_DENSITY
@@ -262,6 +274,9 @@ func apply(to_sun: Vector3, to_moon: Vector3, moon_fraction: float, sidereal_deg
 	_moon.light_energy = MOON_ENERGY * moon_fraction * smoothstep(0.0, 5.0, moon_el)
 
 	_environment.tonemap_exposure = _exposure(sun_el)
+	var night_t := clampf(-sun_el / 6.0, 0.0, 1.0)
+	night_factor = night_t * night_t * (3.0 - 2.0 * night_t)
+	RenderingServer.global_shader_parameter_set("night_factor", night_factor)
 	sky_material.set_shader_parameter("stars_strength", 1.0 - smoothstep(-12.0, -6.0, sun_el))
 	sky_material.set_shader_parameter("sun_direction", sun_dir)
 	sky_material.set_shader_parameter("twilight_colour", _twilight(sun_el))

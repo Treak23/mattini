@@ -171,3 +171,31 @@ func test_a_flat_roof_faces_the_sky() -> void:
 			if n.distance_to(Vector3.UP) < 1e-4:
 				found = true
 	assert_true(found, "some roof triangle faces straight up")
+
+
+func test_walls_carry_normalized_height_and_metric_horizontal_uvs() -> void:
+	for mesh in _meshes():
+		var surfaces := _surfaces(mesh)
+		if not surfaces.has("walls"):
+			continue
+		var arrays := (mesh.mesh as ArrayMesh).surface_get_arrays(surfaces["walls"])
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var uvs: Variant = arrays[Mesh.ARRAY_TEX_UV]
+		var uv2s: Variant = arrays[Mesh.ARRAY_TEX_UV2]
+		assert_true(uvs is PackedVector2Array, "%s: walls have UV" % mesh.name)
+		assert_true(uv2s is PackedVector2Array, "%s: walls have UV2" % mesh.name)
+		if not (uvs is PackedVector2Array and uv2s is PackedVector2Array):
+			continue
+		var wall_uvs: PackedVector2Array = uvs
+		var wall_uv2s: PackedVector2Array = uv2s
+		assert_eq(wall_uvs.size(), vertices.size(), "%s: one UV per wall vertex" % mesh.name)
+		assert_eq(wall_uv2s.size(), vertices.size(), "%s: one UV2 per wall vertex" % mesh.name)
+		var min_uv_y := INF
+		var max_uv_y := -INF
+		for i in wall_uvs.size():
+			min_uv_y = minf(min_uv_y, wall_uvs[i].y)
+			max_uv_y = maxf(max_uv_y, wall_uvs[i].y)
+			assert_between(wall_uvs[i].y, 0.0, 1.0, "%s: UV.y in [0, 1]" % mesh.name)
+			assert_gt(wall_uv2s[i].x, 0.0, "%s: UV2.x holds wall height" % mesh.name)
+		assert_almost_eq(min_uv_y, 0.0, 1e-4, "%s: lowest wall vertex at UV.y 0" % mesh.name)
+		assert_almost_eq(max_uv_y, 1.0, 1e-4, "%s: highest wall vertex at UV.y 1" % mesh.name)

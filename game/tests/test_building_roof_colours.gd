@@ -20,6 +20,7 @@ extends GutTest
 ## photo's colours are plausible on the real village (design's preview, not a render).
 
 const WALLS := "res://materials/building_walls.tres"
+const WALLS_SHADER := "res://shaders/building_walls.gdshader"
 const ROOFS := "res://materials/building_roofs.tres"
 const PLASTER := Color(0.78, 0.76, 0.72, 1.0)
 
@@ -95,6 +96,11 @@ func _material(found: Dictionary) -> StandardMaterial3D:
 	return instance.get_active_material(found["surface"]) as StandardMaterial3D
 
 
+func _wall_material(found: Dictionary) -> ShaderMaterial:
+	var instance: MeshInstance3D = found["instance"]
+	return instance.get_active_material(found["surface"]) as ShaderMaterial
+
+
 func _assert_coloured(found: Dictionary, colour: Color, what: String) -> void:
 	var colours: Variant = found["colours"]
 	assert_true(colours != null, "%s: drawn with vertex colours" % what)
@@ -115,13 +121,22 @@ func _assert_coloured(found: Dictionary, colour: Color, what: String) -> void:
 
 
 func _assert_plaster(found: Dictionary, what: String) -> void:
-	var material := _material(found)
-	assert_not_null(material, "%s: a StandardMaterial3D draws it" % what)
+	var material := _wall_material(found)
+	assert_not_null(material, "%s: a ShaderMaterial draws it" % what)
 	if material != null:
 		assert_eq(material.resource_path, WALLS, "%s: the walls material" % what)
-		assert_eq(material.albedo_color, PLASTER, "%s: the plaster placeholder's albedo" % what)
-		assert_almost_eq(material.roughness, 0.9, 1e-6, "%s: roughness 0.9" % what)
-		assert_false(material.vertex_color_use_as_albedo, "%s: no vertex colour" % what)
+		assert_not_null(material.shader, "%s: has a shader" % what)
+		if material.shader != null:
+			assert_eq(material.shader.resource_path, WALLS_SHADER, "%s: the walls shader" % what)
+		assert_eq(
+			material.get_shader_parameter("albedo_color"),
+			PLASTER,
+			"%s: the plaster placeholder's albedo" % what
+		)
+		assert_almost_eq(
+			float(material.get_shader_parameter("roughness")), 0.9, 1e-6, "%s: roughness 0.9" % what
+		)
+		assert_null(found["colours"], "%s: no vertex colour" % what)
 
 
 func _assert_neutral_roof(found: Dictionary, what: String) -> void:

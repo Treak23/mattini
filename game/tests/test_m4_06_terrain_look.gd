@@ -119,7 +119,7 @@ const WATER_DECLARATIONS := [
 const WATER_WEIGHT_LINES := [
 	"float water_weight(vec2 xz) {",
 	"ivec2 size = textureSize(surfaces, 0);",
-	"vec2 t = (xz - surfaces_rect.xy) / surfaces_rect.zw * vec2(size) - 0.5;",
+	"vec2 t = surface_texel_coord(xz, size);",
 	"vec2 base = floor(t);",
 	"vec2 f = t - base;",
 	"ivec2 i0 = ivec2(base);",
@@ -153,6 +153,8 @@ const WATER_RULE_LINES := [
 	"? tiled_sample_flow(xz, ddx_xz, ddy_xz)",
 	": texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);",
 	"vec2 flow = (t.rg * 255.0 - 128.0) / 127.0 * t.b;",
+	"float flow_mag = length(flow);",
+	"float still = 1.0 - smoothstep(0.05, 0.25, flow_mag);",
 	"float p0 = fract(TIME / water_phase_s + water_phase(xz));",
 	"float p1 = fract(p0 + 0.5);",
 	"vec2 da = flow * water_speed_a * water_phase_s;",
@@ -171,10 +173,14 @@ const WATER_RULE_LINES := [
 	"vec3 nb1 = unpack_normal(textureGrad(water_normal_b, ub1, dxb, dyb));",
 	"float w0 = 1.0 - abs(2.0 * p0 - 1.0);",
 	"float w1 = 1.0 - abs(2.0 * p1 - 1.0);",
-	"vec2 ripple = (w0 * (na0.xy + nb0.xy) + w1 * (na1.xy + nb1.xy)) * water_normal_strength;",
+	(
+		"vec2 ripple = (w0 * (na0.xy + nb0.xy) + w1 * (na1.xy + nb1.xy))"
+		+ " * water_normal_strength * mix(1.0, 0.18, still);"
+	),
 	"bump = mix(bump, vec3(ripple.x, 0.0, ripple.y), w_water);",
 	"albedo *= mix(1.0, water_albedo, w_water);",
-	"roughness = mix(roughness, WATER_ROUGHNESS, w_water);",
+	"roughness = mix(roughness, mix(WATER_ROUGHNESS, LAKE_ROUGHNESS, still), w_water);",
+	"specular = mix(specular, 0.78, w_water * still);",
 	"}",
 ]
 ## What the water did in 0.3.1, which no comment may still say (Hard Rule 2).
@@ -469,13 +475,37 @@ func test_the_water_is_the_pinned_one() -> void:
 	)
 	assert_eq(
 		_matching("water_phase\\("),
-		PackedStringArray([WATER_PHASE_LINES[0], WATER_RULE_LINES[6]]),
+		PackedStringArray([WATER_PHASE_LINES[0], WATER_RULE_LINES[8]]),
 		"the phase field defined once and read once"
 	)
 	assert_eq(
 		_matching("\\bwater_flow\\b"),
 		PackedStringArray([WATER_DECLARATIONS[2], WATER_RULE_LINES[4]]),
 		"the flow declared once and sampled once"
+	)
+	assert_eq(
+		_matching("const float (LAKE|GLACIER)_ROUGHNESS"),
+		PackedStringArray(
+			[
+				"const float LAKE_ROUGHNESS = 0.06;",
+				"const float GLACIER_ROUGHNESS = 0.62;",
+			]
+		),
+		"lake and glacier roughness constants declared"
+	)
+	assert_eq(
+		_matching("\\b(tiled_)?glacier_weight\\("),
+		PackedStringArray(
+			[
+				"float glacier_weight(vec2 xz) {",
+				"float tiled_glacier_weight(vec2 xz) {",
+				(
+					"float w_glacier = (tiled_enabled ? tiled_glacier_weight(xz)"
+					+ " : glacier_weight(xz))"
+				),
+			]
+		),
+		"glacier_weight and tiled_glacier_weight defined and read"
 	)
 
 
@@ -487,7 +517,7 @@ func test_a_whole_number_of_periods_fits_in_the_time_rollover() -> void:
 	# (brain.md H25).
 	assert_eq(
 		_matching("\\bTIME\\b"),
-		PackedStringArray([WATER_RULE_LINES[6]]),
+		PackedStringArray([WATER_RULE_LINES[8]]),
 		"TIME is read once, divided by water_phase_s inside fract"
 	)
 	var declared := _matching("^uniform float water_phase_s\\s*=")
