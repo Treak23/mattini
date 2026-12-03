@@ -165,6 +165,8 @@ group_uniforms;
 
 const float PHOTO_ROUGHNESS = 0.95;
 const float WATER_ROUGHNESS = 0.3;
+const float LAKE_ROUGHNESS = 0.06;
+const float GLACIER_ROUGHNESS = 0.62;
 
 // Luminance of a linear colour (Rec. 709).
 float luminance(vec3 c) {
@@ -209,6 +211,12 @@ vec4 class_weights(vec2 xz) {
 	return w;
 }
 
+// Continuous texel coordinate in surfaces_rect (texel centres at c + 0.5).
+vec2 surface_texel_coord(vec2 xz, ivec2 size) {
+	vec2 t = (xz - surfaces_rect.xy) / surfaces_rect.zw * vec2(size) - 0.5;
+	return t;
+}
+
 // The water's weight at (x, z), its bank eased over 1 m (m4-design §8): the share of water among
 // the 5 x 5 class texels (1 m at 0.2 m) around the point, each read exactly (texelFetch); the
 // boxes of the four nearest texel centres blended bilinearly, so 6 x 6 texels with the outer row
@@ -217,7 +225,7 @@ vec4 class_weights(vec2 xz) {
 // never reaches 1. Texels are placed as in class_weights; outside the grid: no water.
 float water_weight(vec2 xz) {
 	ivec2 size = textureSize(surfaces, 0);
-	vec2 t = (xz - surfaces_rect.xy) / surfaces_rect.zw * vec2(size) - 0.5;
+	vec2 t = surface_texel_coord(xz, size);
 	vec2 base = floor(t);
 	vec2 f = t - base;
 	ivec2 i0 = ivec2(base);
@@ -235,6 +243,27 @@ float water_weight(vec2 xz) {
 		}
 	}
 	return smoothstep(0.0, 1.0, share / 25.0);
+}
+
+// The glacier/snow-ice weight (class 5) at (x, z), bilinear over the 4 nearest texels.
+float glacier_weight(vec2 xz) {
+	ivec2 size = textureSize(surfaces, 0);
+	vec2 t = surface_texel_coord(xz, size);
+	vec2 base = floor(t);
+	vec2 f = t - base;
+	ivec2 i0 = ivec2(base);
+	float w = 0.0;
+	for (int k = 0; k < 4; k++) {
+		ivec2 o = ivec2(k % 2, k / 2);
+		ivec2 p = i0 + o;
+		if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) {
+			continue;
+		}
+		int c = int(texelFetch(surfaces, p, 0).r * 255.0 + 0.5);
+		float b = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+		w += b * float(c == 5);
+	}
+	return w;
 }
 
 // The water's phase offset at (x, z), in periods: two sines across the ground (wavelengths about
@@ -418,6 +447,28 @@ float tiled_water_weight(vec2 xz) {
 		}
 	}
 	return smoothstep(0.0, 1.0, share / 25.0);
+}
+
+float tiled_glacier_weight(vec2 xz) {
+	ivec2 tc;
+	vec2 tuv;
+	ivec2 tl = tiled_lookup(tiled_surface_index, tiled_surface_grid, xz, tc, tuv);
+	if (tl.x == 0) {
+		return 0.0;
+	}
+	ivec2 px = tl.x == 1 ? textureSize(tiled_surface_valley, 0).xy : textureSize(tiled_surface_outer, 0).xy;
+	vec2 t = tuv * vec2(px) - 0.5;
+	vec2 base = floor(t);
+	vec2 f = t - base;
+	ivec2 i0 = ivec2(base);
+	float w = 0.0;
+	for (int k = 0; k < 4; k++) {
+		ivec2 o = ivec2(k % 2, k / 2);
+		int c = tiled_fetch_class_local(tc, i0 + o, px, tl);
+		float b = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+		w += b * float(c == 5);
+	}
+	return w;
 }
 
 vec4 tiled_sample_flow(vec2 xz, vec2 ddx_xz, vec2 ddy_xz) {
@@ -648,6 +699,7 @@ void fragment() {
 		albedo = outside_albedo;
 	}
 	float roughness = PHOTO_ROUGHNESS;
+	float specular = 0.5;
 	vec3 bump = vec3(0.0);
 
 	vec4 classes = tiled_enabled ? tiled_class_weights(xz) : class_weights(xz); // rock, water, path, road
@@ -684,15 +736,18 @@ void fragment() {
 		bump += detail_bump * detail_normal_strength * w_path;
 	}
 
-	// Water: the photo's colour × water_albedo, roughness WATER_ROUGHNESS, its weight eased over
-	// 1 m at the bank; both ripple maps drift downstream along the flow, each read in two phases
-	// (p0, p1, half a period apart) whose weights (w0, w1) sum to 1 and are 0 at each restart.
+	// Water: the photo's colour × water_albedo, roughness mixed between WATER_ROUGHNESS (flowing)
+	// and LAKE_ROUGHNESS (still water), its weight eased over 1 m at the bank; both ripple maps
+	// drift downstream along the flow, each read in two phases (p0, p1, half a period apart) whose
+	// weights (w0, w1) sum to 1 and are 0 at each restart.
 	float w_water = tiled_enabled ? tiled_water_weight(xz) : water_weight(xz);
 	if (w_water > 0.0) {
 		vec4 t = tiled_enabled
 			? tiled_sample_flow(xz, ddx_xz, ddy_xz)
 			: texture(water_flow, (xz - surfaces_rect.xy) / surfaces_rect.zw);
 		vec2 flow = (t.rg * 255.0 - 128.0) / 127.0 * t.b;
+		float flow_mag = length(flow);
+		float still = 1.0 - smoothstep(0.05, 0.25, flow_mag);
 		float p0 = fract(TIME / water_phase_s + water_phase(xz));
 		float p1 = fract(p0 + 0.5);
 		// Each map's offset over one whole period, downstream (m).
@@ -713,10 +768,22 @@ void fragment() {
 		vec3 nb1 = unpack_normal(textureGrad(water_normal_b, ub1, dxb, dyb));
 		float w0 = 1.0 - abs(2.0 * p0 - 1.0);
 		float w1 = 1.0 - abs(2.0 * p1 - 1.0);
-		vec2 ripple = (w0 * (na0.xy + nb0.xy) + w1 * (na1.xy + nb1.xy)) * water_normal_strength;
+		vec2 ripple = (w0 * (na0.xy + nb0.xy) + w1 * (na1.xy + nb1.xy)) * water_normal_strength * mix(1.0, 0.18, still);
 		bump = mix(bump, vec3(ripple.x, 0.0, ripple.y), w_water);
 		albedo *= mix(1.0, water_albedo, w_water);
-		roughness = mix(roughness, WATER_ROUGHNESS, w_water);
+		roughness = mix(roughness, mix(WATER_ROUGHNESS, LAKE_ROUGHNESS, still), w_water);
+		specular = mix(specular, 0.78, w_water * still);
+	}
+
+	// Glaciers (class 5): subtle ice micro-normal detail, lower roughness, and elevated specular
+	// away from water, roads, and paths.
+	float w_glacier = (tiled_enabled ? tiled_glacier_weight(xz) : glacier_weight(xz))
+		* clamp(1.0 - w_water - classes.z - classes.w, 0.0, 1.0);
+	if (w_glacier > 0.0) {
+		vec3 ice_n = unpack_normal(textureGrad(path_normal, xz / 2.5, ddx_xz / 2.5, ddy_xz / 2.5));
+		bump += vec3(ice_n.x, 0.0, ice_n.y) * (0.18 * w_glacier * near);
+		roughness = mix(roughness, GLACIER_ROUGHNESS, w_glacier);
+		specular = max(specular, mix(0.5, 0.68, w_glacier));
 	}
 
 	if (!flat_terrain_normals) {
@@ -724,4 +791,5 @@ void fragment() {
 	}
 	ALBEDO = albedo;
 	ROUGHNESS = roughness;
+	SPECULAR = specular;
 }

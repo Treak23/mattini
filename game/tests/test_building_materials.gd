@@ -75,33 +75,44 @@ func test_nothing_overrides_what_the_meshes_draw() -> void:
 func test_every_surface_is_lit_culled_opaque_and_untextured() -> void:
 	var materials := _materials()
 	assert_gt(materials["walls"].size() + materials["roofs"].size(), 0, "surfaces were read")
-	for surface_name: String in materials:
-		for material: Variant in materials[surface_name]:
-			assert_is(material, StandardMaterial3D, "%s: a StandardMaterial3D" % surface_name)
-			var m := material as StandardMaterial3D
-			if m == null:
-				continue
-			assert_eq(
-				m.shading_mode, BaseMaterial3D.SHADING_MODE_PER_PIXEL, "%s: lit" % surface_name
-			)
-			assert_eq(m.cull_mode, BaseMaterial3D.CULL_BACK, "%s: back faces culled" % surface_name)
-			assert_eq(
-				m.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED, "%s: opaque" % surface_name
-			)
-			assert_null(m.albedo_texture, "%s: no texture" % surface_name)
-			assert_eq(m.albedo_color.a, 1.0, "%s: no alpha" % surface_name)
-			assert_false(m.vertex_color_use_as_albedo, "%s: no vertex colour" % surface_name)
+	for material: Variant in materials["walls"]:
+		assert_is(material, ShaderMaterial, "walls: a ShaderMaterial")
+		var sm := material as ShaderMaterial
+		if sm == null:
+			continue
+		assert_not_null(sm.shader, "walls: has a shader")
+		var code := sm.shader.code if sm.shader != null else ""
+		assert_string_contains(code, "render_mode blend_mix, depth_draw_opaque, cull_back")
+		assert_false(code.contains("unshaded"), "walls: lit, not unshaded")
+		assert_false(code.contains("sampler2D"), "walls: no texture samplers")
+		var colour: Variant = sm.get_shader_parameter("albedo_color")
+		assert_true(colour is Color, "walls: albedo_color parameter set")
+		if colour is Color:
+			assert_eq((colour as Color).a, 1.0, "walls: no alpha")
+	for material: Variant in materials["roofs"]:
+		assert_is(material, StandardMaterial3D, "roofs: a StandardMaterial3D")
+		var m := material as StandardMaterial3D
+		if m == null:
+			continue
+		assert_eq(m.shading_mode, BaseMaterial3D.SHADING_MODE_PER_PIXEL, "roofs: lit")
+		assert_eq(m.cull_mode, BaseMaterial3D.CULL_BACK, "roofs: back faces culled")
+		assert_eq(m.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED, "roofs: opaque")
+		assert_null(m.albedo_texture, "roofs: no texture")
+		assert_eq(m.albedo_color.a, 1.0, "roofs: no alpha")
+		assert_false(m.vertex_color_use_as_albedo, "roofs: no vertex colour")
 
 
 func test_the_walls_are_the_plaster_placeholder() -> void:
 	var walls: Array = _materials()["walls"]
 	assert_gt(walls.size(), 0, "walls were read")
 	for material: Variant in walls:
-		var m := material as StandardMaterial3D
-		assert_not_null(m, "a StandardMaterial3D")
-		if m != null:
-			assert_eq(m.albedo_color, PLASTER, "the plaster placeholder's albedo")
-			assert_almost_eq(m.roughness, 0.9, 1e-6, "roughness 0.9")
+		var sm := material as ShaderMaterial
+		assert_not_null(sm, "a ShaderMaterial")
+		if sm != null:
+			assert_eq(sm.get_shader_parameter("albedo_color"), PLASTER, "the plaster albedo")
+			assert_almost_eq(
+				float(sm.get_shader_parameter("roughness")), 0.9, 1e-6, "roughness 0.9"
+			)
 
 
 func test_the_roofs_are_darker_than_the_walls() -> void:
@@ -109,7 +120,9 @@ func test_the_roofs_are_darker_than_the_walls() -> void:
 	if materials["walls"].is_empty() or materials["roofs"].is_empty():
 		fail_test("both surfaces are needed")
 		return
-	var walls := (materials["walls"][0] as StandardMaterial3D).albedo_color
+	var walls: Color = (materials["walls"][0] as ShaderMaterial).get_shader_parameter(
+		"albedo_color"
+	)
 	var roofs := (materials["roofs"][0] as StandardMaterial3D).albedo_color
 	assert_lt(_luminance(roofs), _luminance(walls), "roofs darker than walls")
 	assert_gt(_luminance(roofs), 0.3, "not near black")

@@ -389,6 +389,16 @@ func test_the_environment_is_lit_by_the_physical_sky() -> void:
 	assert_eq(_environment.ambient_light_source, Environment.AMBIENT_SOURCE_SKY, "lit by the sky")
 	assert_almost_eq(_environment.ambient_light_sky_contribution, 0.25, EPS, "the sky's share")
 	assert_eq(_environment.tonemap_mode, Environment.TONE_MAPPER_FILMIC, "Filmic, as calibrated")
+	assert_true(_environment.ssr_enabled, "SSR enabled for alpine lakes")
+	assert_eq(_environment.ssr_max_steps, 48, "SSR max steps")
+	assert_almost_eq(_environment.ssr_fade_in, 0.15, EPS, "SSR fade in")
+	assert_almost_eq(_environment.ssr_fade_out, 2.0, EPS, "SSR fade out")
+	assert_almost_eq(_environment.ssr_depth_tolerance, 0.2, EPS, "SSR depth tolerance")
+	assert_true(_environment.ssao_enabled, "SSAO enabled for building/terrain grounding")
+	assert_almost_eq(_environment.ssao_radius, 2.5, EPS, "SSAO radius")
+	assert_almost_eq(_environment.ssao_intensity, 1.2, EPS, "SSAO intensity")
+	assert_almost_eq(_environment.ssao_power, 1.5, EPS, "SSAO power")
+	assert_almost_eq(_environment.ssao_detail, 0.5, EPS, "SSAO detail")
 	assert_not_null(_environment.sky, "a sky")
 	if _environment.sky == null:
 		return
@@ -518,3 +528,17 @@ func test_the_sky_shader_adds_twilight_and_glow_before_each_exposure() -> void:
 			exposures += 1
 			assert_eq(lines[i - 1], "COLOR += twilight_and_glow(EYEDIR);", "added before exposure")
 	assert_eq(exposures, 2, "both branches: the sun's and the night's")
+
+
+func test_the_night_factor_follows_sun_elevation() -> void:
+	var expected := {10.0: 0.0, 0.0: 0.0, -3.0: 0.5, -6.0: 1.0, -20.0: 1.0}
+	for el: float in expected:
+		_apply(el)
+		assert_almost_eq(_rig.night_factor, expected[el], 0.0001, "night_factor at %.1f" % el)
+		var rs_val: Variant = RenderingServer.global_shader_parameter_get("night_factor")
+		if rs_val != null:
+			assert_almost_eq(float(rs_val), expected[el], 0.0001, "RS night_factor at %.1f" % el)
+	var rig_code := FileAccess.get_file_as_string("res://scripts/sky/sky_rig.gd")
+	assert_string_contains(
+		rig_code, 'RenderingServer.global_shader_parameter_set("night_factor", night_factor)'
+	)

@@ -115,3 +115,23 @@ func test_photo_grid_refuses_single_image_over_16384_texels() -> void:
 
 func test_data_packs_packs_dir_matches_executable_dir() -> void:
 	assert_eq(DATA_PACKS.packs_dir(), OS.get_executable_path().get_base_dir())
+
+
+func test_building_walls_shader_and_material_are_pinned() -> void:
+	var shader: Shader = load("res://shaders/building_walls.gdshader")
+	assert_not_null(shader, "building_walls.gdshader loads")
+	if shader != null:
+		assert_string_contains(shader.code, "render_mode blend_mix, depth_draw_opaque, cull_back")
+		assert_string_contains(shader.code, "uniform vec4 albedo_color : source_color")
+		assert_string_contains(shader.code, "uniform float roughness = 0.9;")
+		assert_string_contains(shader.code, "global uniform float night_factor;")
+	var mat := load("res://materials/building_walls.tres") as ShaderMaterial
+	assert_not_null(mat, "building_walls.tres is a ShaderMaterial")
+	if mat != null:
+		var albedo: Variant = mat.get_shader_parameter("albedo_color")
+		assert_true(albedo is Color and (albedo as Color).a == 1.0, "opaque albedo_color")
+		assert_almost_eq(float(mat.get_shader_parameter("roughness")), 0.9, 1e-6, "roughness 0.9")
+	var global_nf: Variant = ProjectSettings.get_setting("shader_globals/night_factor")
+	assert_true(global_nf is Dictionary, "night_factor declared under [shader_globals]")
+	if global_nf is Dictionary:
+		assert_eq((global_nf as Dictionary).get("type"), "float", "night_factor type float")

@@ -9,6 +9,16 @@ ambient_light_source = 3
 ambient_light_sky_contribution = 0.25
 tonemap_mode = 2
 tonemap_exposure = 0.7
+ssr_enabled = true
+ssr_max_steps = 48
+ssr_fade_in = 0.15
+ssr_fade_out = 2.0
+ssr_depth_tolerance = 0.2
+ssao_enabled = true
+ssao_radius = 2.5
+ssao_intensity = 1.2
+ssao_power = 1.5
+ssao_detail = 0.5
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_error"]
 content_margin_left = 20.0
