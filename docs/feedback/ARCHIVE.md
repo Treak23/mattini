@@ -3,6 +3,32 @@
 Moved here from `INBOX.md` §Open by the design realm's drain, each with its disposition and
 version. Entries keep their original text; nothing is deleted.
 
+### FB-013 · 2026-12-02 · bug · Sky / 0.8.0 dull slate-grey daytime sky and olive-yellow valley horizon band
+Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
+Build: 0.8.0 (`build/release-0.8.0/mattini-0.8.0-linux/mattini.x86_64`)
+Impact: degraded
+Owner's words: "also sky colour is weird, should be blue? is that the haze again? note the horizon down the valley"
+What happened: Daytime sky reads dark muted slate-grey (`RGB ~72, 86, 105`) with a wide grey sun halo instead of clear alpine blue, and looking down the open Mattertal valley shows a glowing yellowish-olive band (`RGB 123, 133, 120`) at the horizon. Root cause in `game/shaders/sky_physical.gdshader` and `game/scripts/sky/sky_rig.gd`: (1) stock Godot `PhysicalSkyMaterial` defaults (`turbidity = 10.0`, dim `exposure = 1.0`) combined with `SkyRig.EXPOSURE_DAY = 0.70` and Filmic tonemapping crush the daytime sky to grey-slate; (2) `SkyRig.GROUND_COLOUR = Color(2.946, 3.032, 1.999)` (`SPEC §13 row 52`, bright yellow-green valley bounce) bleeds up to `+5.7°` above the geometric horizon via `smoothstep(-0.1, 0.1, dot(UP, EYEDIR))` and also tints the distant valley fog through `fog_aerial_perspective = 1.0`.
+Expected: Clear alpine blue daytime sky and clean horizon down the valley without yellow-green ground-bounce bleed (while preserving shaded vertical wall ambient light).
+Repro / where exactly: Free-fly camera in 0.8.0 looking toward the sun over the Matterhorn/peaks (`FB-013-a.png`) and looking north down the open Mattertal valley toward the 0° horizon (`FB-013-b.png`). Time of day not stated (daytime).
+Screenshots: shots/FB-013-a.png (daytime view toward the sun showing dark slate-grey sky and pale grey solar halo); shots/FB-013-b.png (elevated view north down the Mattertal valley showing dark slate upper sky and a yellowish-olive horizon band and distant valley haze).
+Possibly same as: FB-004 (item 1 READ note: "dull grey-blue sky")
+Disposition (1.0.0, 2026-12-03): shipped in `1.0.0` (`docs/releases/v1.0.0.md`, built from `main` `0c75bc0`, published as GitHub Release `v1.0.0`), owner interactive RTX 4090 sign-off passed 2026-12-03 ("tested, feels great good job"): `SkyRig` alpine daytime sky scattering (`RAYLEIGH_COEFFICIENT = 2.6`, `MIE_COEFFICIENT = 0.0025`, `TURBIDITY = 2.2`, `SKY_DAY_EXPOSURE = 1.65`, neutral-cool `GROUND_COLOUR = Color(0.55, 0.62, 0.66)`) and `sky_physical.gdshader` ground blend lowered below the geometric horizon (`smoothstep(-0.25, -0.02, dot(UP, EYEDIR))`).
+
+### FB-012 · 2026-12-02 · design · Trees and performance / 0.8.0 owner test: trees on glacier, lag, and removing placeholder 3D trees from base map
+Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
+Build: 0.8.0 (`build/release-0.8.0/mattini-0.8.0-linux/mattini.x86_64`)
+Impact: degraded
+Owner's words: "i can feel the lag a bit, but it looks great the details, just why are there trees growin on the glaicer ? 
+looking at the trees, i feel they are not in line with our current objective of just creating the most detailed and true to source map as possible. i feel tree objects should get implemented later when building an actual game. because now they are more or less guess work of the same tree everywhere right?
+this release works and can be pushed, our discussion goes into the next release"
+What happened: Dense generic 3D conifers appear across the Gornergletscher glacier surface (where 2021-2022 swissSURFACE3D DSM minus 2024 swissALTI3D DTM reads glacier ablation/ice ridges as 3-40 m height deltas because glacier polygons are not excluded), inflating the municipality tree count to 1,972,453 and causing noticeable frame lag. The owner also questions keeping generic placeholder 3D trees in the pure source-accurate base map versus moving 3D tree objects to game branches/forks later.
+Expected: Either no placeholder 3D trees in the pure source-accurate base map (0.9.0 direction discussion) or trees strictly excluded from glaciers / outside mapped forest.
+Repro / where exactly: Free-fly camera over Gornergletscher looking up-glacier toward Monte Rosa / Grenzgletscher in 0.8.0. Time of day not stated.
+Screenshots: shots/FB-012-a.png (wide view up Gornergletscher in 0.8.0 showing dense generic conifers covering the snow/ice glacier surface and moraines).
+Possibly same as: —
+Disposition (1.0.0, 2026-12-03): shipped in `1.0.0` (`docs/releases/v1.0.0.md`, built from `main` `0c75bc0`, published as GitHub Release `v1.0.0`), Option A (`SPEC §13 row 62`), owner interactive RTX 4090 sign-off passed 2026-12-03 ("tested, feels great good job"): generic procedural 3D trees removed cleanly across game, pipeline, manifest, export, and CI (`swissSURFACE3D` retained solely for capture-shadow masks and credits); `mattini.pck` reduced from `92.74 MiB` (`0.8.0`) to `54.73 MiB` (`1.0.0`), startup `37.133 s` on RTX 4090.
+
 ### FB-011 · 2026-12-02 · bug · Shadows and Alpine Ring / 0.7.0 owner test results: distant shadows still shift with camera, flat trees outside village box
 Machine: linux (RTX 4090, Vulkan 1.4.357, Forward+)
 Build: 0.7.0 (release-0.7.0 build launched from `build/release-0.7.0/mattini-0.7.0-linux/mattini.x86_64`; pause screen checked by owner, version not visible in the screenshots)
