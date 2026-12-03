@@ -8,7 +8,8 @@ extends GutTest
 ## the pipeline writes it: a PNG of 8-bit greyscale, filter 0 on every row, written by the
 ## pipeline's own stdlib writer, which Godot decodes natively (Image.load_png_from_buffer
 ## gives FORMAT_L8); 200 columns by 150 rows at 0.2 m, rows north to south, values 0 none,
-## 1 rock, 2 water, 3 path, 4 road; its decoded bytes' SHA-256 is the block's pixels_sha256.
+## 1 rock, 2 water, 3 path, 4 road, 5 glacier; its decoded bytes' SHA-256 is the block's
+## pixels_sha256.
 ## The rectangle's north-west corner is WorldConfig.to_local(e_min, n_max) (x0 12.0,
 ## z0 -1.0 here, never an origin subtracted in this reader); only the owner's axes are
 ## accepted. class_at(x, z) gives the class of the texel holding the local point: column
@@ -467,3 +468,35 @@ func test_tiled_mixed_resolution_surface_grid_class_at_and_flow_at() -> void:
 	assert_same(params.get("tiled_surface_valley"), grid.valley_texture)
 	assert_same(params.get("tiled_flow_outer"), grid.flow_outer_texture)
 	assert_same(params.get("tiled_surface_index"), grid.index_texture)
+
+
+func test_glacier_class_5_is_supported() -> void:
+	assert_eq(SurfaceGrid.CLASSES.get("5"), "glacier")
+	var tile_m := 8.0
+	var box := {"e_min": 2623000.0, "e_max": 2623008.0, "n_min": 1096000.0, "n_max": 1096008.0}
+	var e0 := roundi(float(box["e_min"]) / tile_m)
+	var n0 := roundi(float(box["n_min"]) / tile_m)
+	var cls := _l8_png_info(8, 8, 5, {Vector2i(1, 2): 1})  # glacier=5, rock=1 at (1, 2)
+	var path := _write_tiled_surfaces_case(
+		tile_m,
+		box,
+		[
+			{
+				"tile": "%d-%d" % [e0, n0],
+				"tier": "outer",
+				"cell_m": 1.0,
+				"columns": 8,
+				"rows": 8,
+				"file": "surfaces/glacier.png",
+				"png": cls["png"],
+				"sha256": cls["sha256"],
+				"pixels_sha256": cls["pixels_sha256"],
+			},
+		]
+	)
+	var grid := SurfaceGrid.from_manifest(path, WorldConfig.from_manifest(path))
+	assert_not_null(grid, "tiled surface grid with glacier class 5 loads")
+	if grid == null:
+		return
+	assert_eq(grid.class_at(0.5, 0.5), 5, "glacier texel")
+	assert_eq(grid.class_at(1.5, 2.5), 1, "rock outcrop texel over glacier")

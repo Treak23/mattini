@@ -133,6 +133,31 @@ def test_the_priority_does_not_depend_on_the_order_features_are_given():
     assert one[4, 4] == 2 and one[0, 0] == 1
 
 
+def test_priority_glacier_below_rock_water_path_road():
+    """Glacier (5) sits above none (0) and below rock (1), water (2), path (3), road (4)."""
+    glacier = _square(9, 0, 0, 4, 4, uuid="glacier")
+    snow = _square(15, 0, 0, 4, 4, uuid="snow")
+    rock = _square(1, 0, 0, 3, 3, uuid="rock")
+    pond = _square(10, 0, 0, 2, 2, uuid="pond")
+    path = _street(200, 100, 16, (0, 0.5), (2, 0.5))
+    road = _street(100, 100, 16, (0, 0.5), (1, 0.5))
+    grid = _grid(TLM_BODENBEDECKUNG=[glacier, rock, pond], TLM_STRASSE=[path, road])
+    assert grid[0, 0] == 4 and grid[1, 2] == 4, "road over glacier"
+    assert grid[0, 3] == 3 and grid[1, 4] == 3, "path over glacier"
+    assert grid[3, 0] == 2 and grid[3, 3] == 2, "water over rock and glacier"
+    assert grid[4, 4] == 1 and grid[5, 5] == 1, "rock over glacier even though 5 > 1"
+    assert grid[6, 6] == 5 and grid[7, 7] == 5, "glacier where nothing is above"
+    # Stream (line water) over snowfield (15) also keeps water (2)
+    stream = _line("TLM_FLIESSGEWAESSER", {"OBJEKTART": 4, "VERLAUF": 100}, (0, 1.75), (4, 1.75))
+    snow_grid = _grid(TLM_BODENBEDECKUNG=[snow], TLM_FLIESSGEWAESSER=[stream])
+    assert snow_grid[3, 3] == 2 and snow_grid[0, 0] == 5
+    # Feature order does not change glacier vs rock
+    assert np.array_equal(
+        _grid(TLM_BODENBEDECKUNG=[glacier, rock]),
+        _grid(TLM_BODENBEDECKUNG=[rock, glacier]),
+    )
+
+
 def test_a_stream_is_two_metres_wide_by_assumption():
     """The width is a placeholder (TLM gives none): 1.0 m either side, a centre exactly 1.0 m
     from the line is water and one at 1.5 m is not."""
@@ -161,7 +186,21 @@ def test_which_watercourses_are_drawn(attributes, drawn):
 
 @pytest.mark.parametrize(
     ("kind", "code"),
-    [(1, 1), (2, 1), (3, 1), (4, 1), (5, 2), (10, 2), (0, 0), (6, 0), (7, 0), (11, 0), (12, 0)],
+    [
+        (1, 1),
+        (2, 1),
+        (3, 1),
+        (4, 1),
+        (5, 2),
+        (9, 5),
+        (10, 2),
+        (15, 5),
+        (0, 0),
+        (6, 0),
+        (7, 0),
+        (11, 0),
+        (12, 0),
+    ],
 )
 def test_the_land_cover_kinds(kind, code):
     grid = _grid(TLM_BODENBEDECKUNG=[_square(kind, -1, -1, 5, 5)])

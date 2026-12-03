@@ -77,7 +77,7 @@ def _random_features(seed: int, width_mm: int, height_mm: int) -> dict:
         features["TLM_BODENBEDECKUNG"].append(
             {
                 "uuid": f"cover-{number}",
-                "attributes": {"OBJEKTART": rng.choice([1, 2, 3, 4, 5, 10, 12])},
+                "attributes": {"OBJEKTART": rng.choice([1, 2, 3, 4, 5, 9, 10, 12, 15])},
                 "geometry": {"type": "MultiPolygon", "coordinates": polygons},
             }
         )
@@ -121,21 +121,30 @@ def _reference(features: dict, box: tuple, cell_mm: int) -> np.ndarray:
             for a, b in pairwise(part)
         )
 
+    priority = {0: 0, 5: 1, 1: 2, 2: 3, 3: 4, 4: 5}
     for r in range(rows):
         for c in range(columns):
             p = (e_min + cell_mm // 2 + c * cell_mm, n_max - cell_mm // 2 - r * cell_mm)
             best = 0
             for f in features["TLM_BODENBEDECKUNG"]:
                 kind = f["attributes"]["OBJEKTART"]
-                code = 1 if kind in (1, 2, 3, 4) else 2 if kind in (5, 10) else 0
-                if code > best and _inside(p, f["geometry"]["coordinates"]):
+                code = (
+                    1
+                    if kind in (1, 2, 3, 4)
+                    else 2
+                    if kind in (5, 10)
+                    else 5
+                    if kind in (9, 15)
+                    else 0
+                )
+                if priority[code] > priority[best] and _inside(p, f["geometry"]["coordinates"]):
                     best = code
             for f in features["TLM_FLIESSGEWAESSER"]:
                 a = f["attributes"]
                 if (
                     a["OBJEKTART"] == 4
                     and a["VERLAUF"] in (100, 500)
-                    and best < 2
+                    and priority[best] < priority[2]
                     and on_line(p, f["geometry"]["coordinates"], STREAM_WIDTH_MM // 2)
                 ):
                     best = 2
@@ -143,7 +152,7 @@ def _reference(features: dict, box: tuple, cell_mm: int) -> np.ndarray:
                 a = f["attributes"]
                 code = {100: 4, 200: 3}.get(a["BELAGSART"], 0)
                 if (
-                    code > best
+                    priority[code] > priority[best]
                     and a["KUNSTBAUTE"] not in (300, 400, 700, 1000, 1100, 1200, 1400)
                     and a["OBJEKTART"] in WIDTH_MM
                     and on_line(p, f["geometry"]["coordinates"], WIDTH_MM[a["OBJEKTART"]] // 2)
@@ -166,16 +175,16 @@ def test_the_class_grid_equals_the_rule_written_out(seed, cell_m):
 
 
 def test_the_random_cases_draw_every_class_and_many_ties():
-    """The reference cases are not vacuous: all five classes occur, and the lattice puts
+    """The reference cases are not vacuous: all six classes occur, and the lattice puts
     texel centres exactly on band edges (a centre at exactly half a width from a line)."""
-    seen = np.zeros(5, dtype=int)
+    seen = np.zeros(6, dtype=int)
     exact = 0
     for seed in range(40):
         features = _random_features(seed * 7 + 5, 12_000, 10_000)
         grid = class_grid(
             features, (E0 / 1000, (E0 + 12_000) / 1000, (N1 - 10_000) / 1000, N1 / 1000), 0.5
         )
-        seen += np.bincount(grid.ravel(), minlength=5)
+        seen += np.bincount(grid.ravel(), minlength=6)
         for f in features["TLM_STRASSE"]:
             radius = WIDTH_MM[f["attributes"]["OBJEKTART"]] // 2
             for part in f["geometry"]["coordinates"]:

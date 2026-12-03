@@ -55,12 +55,12 @@ def _png(
 
 
 def _pixels() -> np.ndarray:
-    return np.random.default_rng(4).integers(0, 5, size=(9, 13), dtype=np.uint8)
+    return np.random.default_rng(4).integers(0, 6, size=(9, 13), dtype=np.uint8)
 
 
 def test_what_the_writer_writes_the_reader_reads():
     for shape in ((1, 1), (9, 13), (40, 7), (7, 40)):
-        pixels = np.random.default_rng(shape[0]).integers(0, 5, size=shape, dtype=np.uint8)
+        pixels = np.random.default_rng(shape[0]).integers(0, 6, size=shape, dtype=np.uint8)
         decoded = read_png_l8(png_l8(pixels))
         assert decoded.dtype == np.uint8 and np.array_equal(decoded, pixels)
 
@@ -79,10 +79,10 @@ def test_the_test_s_own_writer_writes_what_the_reader_reads():
         np.zeros(9, dtype=np.uint8),
         np.zeros((2, 3, 3), dtype=np.uint8),
         np.zeros((0, 3), dtype=np.uint8),
-        np.full((3, 3), 5, dtype=np.uint8),
+        np.full((3, 3), 6, dtype=np.uint8),
         [[0, 1], [2, 3]],
     ],
-    ids=["int64", "float32", "1-D", "3-D", "empty", "class-5", "a-list"],
+    ids=["int64", "float32", "1-D", "3-D", "empty", "class-6", "a-list"],
 )
 def test_the_writer_refuses_what_is_not_classes(pixels):
     with pytest.raises(SurfacesError):

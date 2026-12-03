@@ -3,7 +3,8 @@
 A class for every cell of the area's grid (`cell_m` from config/surfaces.json: 0.2, 0.5 or
 1 m), rows north to south, columns west to east: texel (r, c) is the point E = e_min +
 cell/2 + c·cell, N = n_max − cell/2 − r·cell. The classes are 0 none, 1 rock, 2 water, 3
-path and 4 road, the highest one wins, and the game draws them sharp on the ground.
+path, 4 road and 5 glacier, with priority 0 none < 5 glacier < 1 rock < 2 water < 3 path <
+4 road, and the game draws them sharp on the ground.
 
 The rule (SPEC §8 *The surfaces*), on exact integer arithmetic throughout so that every
 machine gets the same classes (Hard Rule 5):
@@ -13,7 +14,9 @@ machine gets the same classes (Hard Rule 5):
 - water: TLM_BODENBEDECKUNG OBJEKTART 5 and 10 (centre inside) and TLM_FLIESSGEWAESSER
   OBJEKTART 4 with VERLAUF 100 or 500 within 1.0 m of the line: an ASSUMED stream width of
   2 m, TLM gives none, a placeholder (`STREAM_WIDTH_MM`);
-- rock: TLM_BODENBEDECKUNG OBJEKTART 1 to 4, the centre inside.
+- rock: TLM_BODENBEDECKUNG OBJEKTART 1 to 4, the centre inside;
+- glacier: TLM_BODENBEDECKUNG OBJEKTART 9 (Gletscher) and 15 (Schneefeld Toteis), the
+  centre inside (below rock, water, path and road in priority).
 Coordinates are whole millimetres, centres are whole millimetres, a distance test is an
 integer comparison (a centre exactly half a width from a line is on it), and "inside" is
 even-odd over the rings of one feature by the half-open crossing rule (an edge counts when
@@ -42,7 +45,7 @@ under the output folder. Every refusal is a SurfacesError naming the file or the
 that fixes it (Hard Rule 2).
 
 The PNG is written without Pillow, by the standard library: 8-bit grey, no interlace, filter
-0 on every row, one zlib stream at level 9 in IDAT chunks of at most 1 MiB, values 0 to 4. Its
+0 on every row, one zlib stream at level 9 in IDAT chunks of at most 1 MiB, values 0 to 5. Its
 content is pinned (`pixels_sha256`) and so are its bytes (`expected_png_sha256`, per cell like
 `expected_pixels_sha256`): they depend on the zlib build (zlib 1.3 and 1.3.2 write design's
 bytes, zlib-ng does not, measured), and the PNG's SHA-256 is in the description and so in
@@ -133,8 +136,9 @@ DOWNLOAD_COMMAND = "python -m mattini download tlm"
 LOCK_COMMAND = "python -m mattini lock tlm"
 FORMAT = "png-l8"
 KEEP = b'[remap]\n\nimporter="keep"\n'  # surfaces/<area>.png.import (brain.md H24)
-CLASSES = {"0": "none", "1": "rock", "2": "water", "3": "path", "4": "road"}
-NONE, ROCK, WATER, PATH, ROAD = 0, 1, 2, 3, 4
+CLASSES = {"0": "none", "1": "rock", "2": "water", "3": "path", "4": "road", "5": "glacier"}
+NONE, ROCK, WATER, PATH, ROAD, GLACIER = 0, 1, 2, 3, 4, 5
+MAX_CLASS = GLACIER
 BLOCK_KEYS = {
     "area",
     "cell_m",
@@ -190,6 +194,7 @@ WIDTH_MM = {
 NOT_DRAWN = frozenset({300, 400, 700, 1000, 1100, 1200, 1400})
 WATER_AREA = frozenset({5, 10})  # TLM_BODENBEDECKUNG: Fliessgewaesser, Stehende Gewaesser
 ROCK_AREA = frozenset({1, 2, 3, 4})  # Fels, Fels locker, Felsbloecke, Felsbloecke locker
+GLACIER_AREA = frozenset({9, 15})  # Gletscher, Schneefeld Toteis
 STREAM_OBJEKTART = 4
 STREAM_VERLAUF = frozenset({100, 500})  # above ground, waterfall
 STREAM_WIDTH_MM = 2000  # ASSUMED: TLM gives no width. A labelled placeholder, not data.
@@ -355,7 +360,7 @@ def class_grid(features: dict, box: Box, cell_m: float) -> np.ndarray:
     if not isinstance(features, dict) or set(features) != set(LAYERS):
         raise SurfacesError(f"the features must be a dict of exactly the layers {sorted(LAYERS)}")
     lines: dict[int, list] = {WATER: [], PATH: [], ROAD: []}
-    spans: dict[int, list] = {ROCK: [], WATER: [], PATH: [], ROAD: []}
+    spans: dict[int, list] = {GLACIER: [], ROCK: [], WATER: [], PATH: [], ROAD: []}
     for layer in sorted(LAYERS):
         for feature in features[layer]:
             uuid, attributes = _identity(feature, layer)
@@ -372,7 +377,15 @@ def class_grid(features: dict, box: Box, cell_m: float) -> np.ndarray:
                     )
             else:
                 kind = attributes["OBJEKTART"]
-                code = ROCK if kind in ROCK_AREA else WATER if kind in WATER_AREA else None
+                code = (
+                    ROCK
+                    if kind in ROCK_AREA
+                    else WATER
+                    if kind in WATER_AREA
+                    else GLACIER
+                    if kind in GLACIER_AREA
+                    else None
+                )
                 if code is not None:
                     spans[code].append(_polygon_spans(frame, feature, layer, uuid))
     for code, parts in lines.items():
@@ -380,7 +393,7 @@ def class_grid(features: dict, box: Box, cell_m: float) -> np.ndarray:
             segments = [np.concatenate([part[i] for part in parts]) for i in range(5)]
             spans[code].append(_stadium_spans(frame, *segments))
     grid = np.zeros((frame.rows, frame.columns), dtype=np.uint8)
-    for code in (ROCK, WATER, PATH, ROAD):
+    for code in (GLACIER, ROCK, WATER, PATH, ROAD):
         if spans[code]:
             _paint(grid, frame, code, *(np.concatenate(p) for p in zip(*spans[code], strict=True)))
     return grid
@@ -662,7 +675,7 @@ def _row_pairs(first: np.ndarray, last: np.ndarray):
 
 
 def _paint(grid, frame, code, rows, starts, ends) -> None:
-    """Set `code` where it is higher than the class there, on the spans [start, end) of rows."""
+    """Set `code` on the spans [start, end) of rows (called in ascending priority order)."""
     if not len(rows):
         return
     order = np.argsort(rows, kind="stable")
@@ -680,7 +693,7 @@ def _paint(grid, frame, code, rows, starts, ends) -> None:
         change -= np.bincount(base + ends[lo:hi], minlength=size)
         covered = np.cumsum(change.reshape(-1, width), axis=1)[:, : frame.columns] > 0
         block = grid[top:bottom]
-        np.maximum(block, np.uint8(code), out=block, where=covered)
+        block[covered] = np.uint8(code)
 
 
 def _solve(p: np.ndarray, low: np.ndarray, high: np.ndarray):
@@ -712,8 +725,8 @@ def _isqrt(h: np.ndarray) -> np.ndarray:
 # ------------------------------------------------------------------------------- the PNG
 
 
-def png_l8(pixels: np.ndarray, top: int = ROAD, *, what: str = "classes") -> bytes:
-    """`pixels` (uint8, rows × columns, values 0 to `top`: 4, the classes', unless given; the
+def png_l8(pixels: np.ndarray, top: int = MAX_CLASS, *, what: str = "classes") -> bytes:
+    """`pixels` (uint8, rows × columns, values 0 to `top`: 5, the classes', unless given; the
     flow's is `FLOW_CODES`) as the pinned 8-bit grey PNG. `what` names the grid in a refusal:
     "classes" unless the caller encodes the flow, which passes "flow codes"."""
     if not isinstance(pixels, np.ndarray) or pixels.dtype != np.uint8 or pixels.ndim != 2:
@@ -1157,8 +1170,10 @@ def built_surfaces_block(
         raise fail(f"{png_path}: {exc}") from exc
     if pixels.shape != (frame.rows, frame.columns):
         raise fail(f"{png_path} is {pixels.shape[1]} × {pixels.shape[0]} pixels")
-    if pixels.max() > ROAD:
-        raise fail(f"{png_path} holds the class {int(pixels.max())}; the classes are 0 to {ROAD}")
+    if pixels.max() > MAX_CLASS:
+        raise fail(
+            f"{png_path} holds the class {int(pixels.max())}; the classes are 0 to {MAX_CLASS}"
+        )
     actual = hashlib.sha256(pixels).hexdigest()
     expected = settings["expected_pixels_sha256"][cell_key(cell_m)]
     if actual != block["pixels_sha256"]:
