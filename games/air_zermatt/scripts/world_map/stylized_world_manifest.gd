@@ -1,19 +1,25 @@
 class_name StylizedWorldManifest
 extends RefCounted
-## Manifest reader and validator for `--profile stylized_lowpoly` assets (M3).
+## Manifest reader and validator for `--profile stylized_lowpoly` assets (M3/v0.3.0).
 ##
 ## Validates the manifest schema, the embedded `world` coordinate contract
 ## (matching `config/world.json` with 64-bit LV95 origin subtraction before
-## narrowing to `Vector3`), chunk metadata, byte sizes, and SHA-256 hashes.
+## narrowing to `Vector3`), chunk metadata, collision heightmaps, transit splines,
+## byte sizes, and SHA-256 hashes.
 
 const MANIFEST_SCHEMA := 1
 const WORLD_SCHEMA := 1
 const PROFILE_NAME := "stylized_lowpoly"
 const MESH_FORMAT := "mesh-rgba-f32-u32-le"
+const MESH_LEGACY_FORMAT := "mesh-f32-u32-le"
+const CHALET_MESH_FORMAT := "mesh-chalet-f32-u32-le"
 const TREES_FORMAT := "stylized-trees-f32x4-le"
 const MESH_VERTEX_BYTES := 16
+const CHALET_VERTEX_BYTES := 24
 const MESH_TRIANGLE_BYTES := 12
 const TREE_RECORD_BYTES := 16
+const DEFAULT_COL_SIDE := 501
+const DEFAULT_COL_SPACING_M := 10.0
 const CRS := {"horizontal": "EPSG:2056", "vertical": "EPSG:5728"}
 const SOURCE_AXES := ["e", "n", "h"]
 const GAME_AXES := ["x", "y", "z"]
@@ -28,11 +34,13 @@ var terrain_chunks: Array = []
 var surroundings: Dictionary = {}
 var roads_rivers_chunks: Array = []
 var building_chunks: Array = []
+var buildings_format: String = MESH_FORMAT
 var bridge_chunks: Array = []
 var infrastructure_chunks: Array = []
 var cable_marker_positions: PackedVector3Array = PackedVector3Array()
 var trees: Dictionary = {}
 var landmarks: Array = []
+var transit: Dictionary = {}
 
 
 ## 64-bit LV95 <-> Godot local coordinate frame parsed from `manifest.world`.
@@ -169,21 +177,29 @@ static func from_manifest(path: String, verify_hashes: bool = true) -> StylizedW
 	return res["manifest"] as StylizedWorldManifest
 
 
-## Reads a validated `mesh-rgba-f32-u32-le` chunk into Packed arrays.
-static func read_mesh_bin(folder: String, entry: Dictionary) -> Dictionary:
+## Reads a `mesh-rgba-f32-u32-le`, `mesh-f32-u32-le`, or `mesh-chalet-f32-u32-le` chunk.
+static func read_mesh_bin(
+	folder: String, entry: Dictionary, format_hint: String = ""
+) -> Dictionary:
 	var rel := String(entry["file"])
 	var full_path := folder.path_join(rel)
 	var vertices := int(entry["vertices"])
 	var triangles := int(entry["triangles"])
-	var expected_size := vertices * MESH_VERTEX_BYTES + triangles * MESH_TRIANGLE_BYTES
+	var fmt := String(entry.get("format", format_hint))
 	var data := FileAccess.get_file_as_bytes(full_path)
+
+	var is_chalet := fmt == CHALET_MESH_FORMAT
+	if not is_chalet and fmt.is_empty():
+		is_chalet = data.size() == vertices * CHALET_VERTEX_BYTES + triangles * MESH_TRIANGLE_BYTES
+	var vert_bytes := CHALET_VERTEX_BYTES if is_chalet else MESH_VERTEX_BYTES
+	var expected_size := vertices * vert_bytes + triangles * MESH_TRIANGLE_BYTES
 	if data.size() != expected_size:
 		push_error("StylizedWorldManifest: %s byte size %d != %d" % [
 			full_path, data.size(), expected_size
 		])
 		return {}
 
-	var v_bytes := vertices * MESH_VERTEX_BYTES
+	var v_bytes := vertices * vert_bytes
 	var floats := data.slice(0, v_bytes).to_float32_array()
 	var positions := PackedVector3Array()
 	positions.resize(vertices)
@@ -191,24 +207,73 @@ static func read_mesh_bin(folder: String, entry: Dictionary) -> Dictionary:
 	colors.resize(vertices)
 	var kinds := PackedByteArray()
 	kinds.resize(vertices)
+	var uvs := PackedVector2Array()
+	if is_chalet:
+		uvs.resize(vertices)
+
 	for v in vertices:
-		var fbase := v * 4
-		positions[v] = Vector3(floats[fbase], floats[fbase + 1], floats[fbase + 2])
-		var bbase := v * MESH_VERTEX_BYTES + 12
-		colors[v] = Color(
-			data[bbase] / 255.0,
-			data[bbase + 1] / 255.0,
-			data[bbase + 2] / 255.0,
-			1.0,
-		)
-		kinds[v] = data[bbase + 3]
+		if is_chalet:
+			var fbase := v * 6
+			positions[v] = Vector3(floats[fbase], floats[fbase + 1], floats[fbase + 2])
+			uvs[v] = Vector2(floats[fbase + 3], floats[fbase + 4])
+			var bbase := v * CHALET_VERTEX_BYTES + 20
+			colors[v] = Color(
+				data[bbase] / 255.0,
+				data[bbase + 1] / 255.0,
+				data[bbase + 2] / 255.0,
+				data[bbase + 3] / 255.0,
+			)
+			kinds[v] = data[bbase + 3]
+		else:
+			var fbase := v * 4
+			positions[v] = Vector3(floats[fbase], floats[fbase + 1], floats[fbase + 2])
+			var bbase := v * MESH_VERTEX_BYTES + 12
+			colors[v] = Color(
+				data[bbase] / 255.0,
+				data[bbase + 1] / 255.0,
+				data[bbase + 2] / 255.0,
+				1.0,
+			)
+			kinds[v] = data[bbase + 3]
 
 	var indices := data.slice(v_bytes).to_int32_array()
 	return {
+		"format": CHALET_MESH_FORMAT if is_chalet else fmt,
 		"positions": positions,
 		"colors": colors,
 		"kinds": kinds,
+		"uvs": uvs,
 		"indices": indices,
+	}
+
+
+## Reads a terrain `col_file` (`501 x 501` float32 heights in local space) into a Dictionary.
+static func read_col_grid(folder: String, entry: Dictionary) -> Dictionary:
+	var rel := String(entry.get("col_file", ""))
+	if rel.is_empty():
+		return {}
+	var side := int(entry.get("col_side", DEFAULT_COL_SIDE))
+	var spacing_m := float(entry.get("col_spacing_m", DEFAULT_COL_SPACING_M))
+	if side < 2 or spacing_m <= 0.0:
+		return {}
+	var full_path := folder.path_join(rel)
+	var data := FileAccess.get_file_as_bytes(full_path)
+	var expected := side * side * 4
+	if data.size() != expected:
+		push_error("StylizedWorldManifest: %s col_file byte size %d != %d" % [
+			full_path, data.size(), expected
+		])
+		return {}
+	var center := Vector3.ZERO
+	var raw_center: Variant = entry.get("col_center_local")
+	if raw_center is Array and (raw_center as Array).size() >= 3:
+		var arr: Array = raw_center
+		center = Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+	return {
+		"heights": data.to_float32_array(),
+		"side": side,
+		"spacing_m": spacing_m,
+		"center_local": center,
 	}
 
 
@@ -250,17 +315,20 @@ func _load(path: String, verify_hashes: bool) -> String:
 	world = wf
 
 	roads_rivers_chunks.clear()
+	transit.clear()
+	buildings_format = MESH_FORMAT
 	var steps := [
 		_load_terrain(root.get("terrain"), verify_hashes),
 		_load_surroundings(root.get("surroundings"), verify_hashes),
 		_load_optional_mesh_group(
 			"roads_rivers", root.get("roads_rivers"), roads_rivers_chunks, verify_hashes
 		),
-		_load_mesh_group("buildings", root.get("buildings"), building_chunks, verify_hashes),
+		_load_buildings(root.get("buildings"), verify_hashes),
 		_load_mesh_group("bridges", root.get("bridges"), bridge_chunks, verify_hashes),
 		_load_infrastructure(root.get("infrastructure"), verify_hashes),
 		_load_trees(root.get("trees"), verify_hashes),
 		_load_landmarks(root.get("landmarks")),
+		_load_transit(root.get("transit")),
 	]
 	var out_err := ""
 	for step_err: String in steps:
@@ -287,9 +355,30 @@ func _load_terrain(block: Variant, verify_hashes: bool) -> String:
 	if typeof(block) != TYPE_DICTIONARY:
 		return "terrain block missing"
 	var b: Dictionary = block
-	if typeof(b.get("format")) != TYPE_STRING or String(b["format"]) != MESH_FORMAT:
-		return "terrain.format must be %s" % MESH_FORMAT
-	return _load_mesh_group("terrain", b, terrain_chunks, verify_hashes)
+	var err := _load_mesh_group("terrain", b, terrain_chunks, verify_hashes)
+	if not err.is_empty():
+		return err
+	for i in terrain_chunks.size():
+		var item: Dictionary = terrain_chunks[i]
+		if item.has("col_file") and item["col_file"] != null:
+			var col_err := _verify_col_entry("terrain.chunks[%d]" % i, item, verify_hashes)
+			if not col_err.is_empty():
+				return col_err
+	return ""
+
+
+func _load_buildings(block: Variant, verify_hashes: bool) -> String:
+	if typeof(block) != TYPE_DICTIONARY:
+		return "buildings must be an object"
+	var b: Dictionary = block
+	var fmt := String(b.get("format", ""))
+	if not _is_supported_mesh_format(fmt, true):
+		return "buildings.format unsupported: %s" % fmt
+	buildings_format = fmt
+	var vert_bytes := CHALET_VERTEX_BYTES if fmt == CHALET_MESH_FORMAT else MESH_VERTEX_BYTES
+	return _load_mesh_group_with_stride(
+		"buildings", b, building_chunks, verify_hashes, vert_bytes
+	)
 
 
 func _load_surroundings(block: Variant, verify_hashes: bool) -> String:
@@ -299,9 +388,10 @@ func _load_surroundings(block: Variant, verify_hashes: bool) -> String:
 	if typeof(block) != TYPE_DICTIONARY:
 		return "surroundings must be object or null"
 	var b: Dictionary = block
-	if typeof(b.get("format")) != TYPE_STRING or String(b["format"]) != MESH_FORMAT:
+	var fmt := String(b.get("format", ""))
+	if not _is_supported_mesh_format(fmt, false):
 		return "surroundings.format must be %s" % MESH_FORMAT
-	var err := _verify_mesh_entry("surroundings", b, verify_hashes)
+	var err := _verify_mesh_entry("surroundings", b, verify_hashes, MESH_VERTEX_BYTES)
 	if not err.is_empty():
 		return err
 	surroundings = b.duplicate(true)
@@ -323,8 +413,19 @@ func _load_mesh_group(
 	if typeof(block) != TYPE_DICTIONARY:
 		return "%s must be an object" % label
 	var b: Dictionary = block
-	if typeof(b.get("format")) != TYPE_STRING or String(b["format"]) != MESH_FORMAT:
+	var fmt := String(b.get("format", ""))
+	if not _is_supported_mesh_format(fmt, false):
 		return "%s.format must be %s" % [label, MESH_FORMAT]
+	return _load_mesh_group_with_stride(label, b, target, verify_hashes, MESH_VERTEX_BYTES)
+
+
+func _load_mesh_group_with_stride(
+	label: String,
+	b: Dictionary,
+	target: Array,
+	verify_hashes: bool,
+	vert_bytes: int,
+) -> String:
 	var chunks: Variant = b.get("chunks")
 	if typeof(chunks) != TYPE_ARRAY:
 		return "%s.chunks must be an array" % label
@@ -333,7 +434,9 @@ func _load_mesh_group(
 		var item: Variant = chunks[i]
 		if typeof(item) != TYPE_DICTIONARY:
 			return "%s.chunks[%d] must be an object" % [label, i]
-		var err := _verify_mesh_entry("%s.chunks[%d]" % [label, i], item, verify_hashes)
+		var err := _verify_mesh_entry(
+			"%s.chunks[%d]" % [label, i], item, verify_hashes, vert_bytes
+		)
 		if not err.is_empty():
 			return err
 		target.append((item as Dictionary).duplicate(true))
@@ -405,6 +508,20 @@ func _load_landmarks(entries: Variant) -> String:
 	return ""
 
 
+func _load_transit(block: Variant) -> String:
+	if block == null:
+		transit = {}
+		return ""
+	if typeof(block) != TYPE_DICTIONARY:
+		return "transit must be an object or null"
+	var d: Dictionary = block
+	for key in ["rail_routes", "gondola_routes", "pendelbahn_routes"]:
+		if d.has(key) and typeof(d[key]) != TYPE_ARRAY:
+			return "transit.%s must be an array" % key
+	transit = d.duplicate(true)
+	return ""
+
+
 func _parse_one_landmark(item: Variant, i: int) -> String:
 	var err := ""
 	if typeof(item) != TYPE_DICTIONARY:
@@ -438,7 +555,12 @@ func _parse_one_landmark(item: Variant, i: int) -> String:
 	return err
 
 
-func _verify_mesh_entry(where: String, entry: Dictionary, verify_hashes: bool) -> String:
+func _verify_mesh_entry(
+	where: String,
+	entry: Dictionary,
+	verify_hashes: bool,
+	vert_bytes: int = MESH_VERTEX_BYTES,
+) -> String:
 	if not _is_nonneg_int(entry.get("vertices")) or int(entry.get("vertices", 0)) < 1:
 		return "%s.vertices must be >= 1" % where
 	if not _is_nonneg_int(entry.get("triangles")) or int(entry.get("triangles", 0)) < 1:
@@ -448,11 +570,30 @@ func _verify_mesh_entry(where: String, entry: Dictionary, verify_hashes: bool) -
 	if not _is_sha256_hex(entry.get("sha256")):
 		return "%s.sha256 invalid" % where
 	var expected_size := (
-		int(entry["vertices"]) * MESH_VERTEX_BYTES
+		int(entry["vertices"]) * vert_bytes
 		+ int(entry["triangles"]) * MESH_TRIANGLE_BYTES
 	)
 	return _verify_file_bytes_and_hash(
 		where, String(entry["file"]), expected_size, String(entry["sha256"]), verify_hashes
+	)
+
+
+func _verify_col_entry(where: String, entry: Dictionary, verify_hashes: bool) -> String:
+	if not _is_plain_rel_path(entry.get("col_file")):
+		return "%s.col_file invalid" % where
+	var side := int(entry.get("col_side", DEFAULT_COL_SIDE))
+	if side < 2:
+		return "%s.col_side must be >= 2" % where
+	var expected_size := side * side * 4
+	var sha := String(entry.get("col_sha256", ""))
+	if verify_hashes and not sha.is_empty() and not _is_sha256_hex(sha):
+		return "%s.col_sha256 invalid" % where
+	return _verify_file_bytes_and_hash(
+		where,
+		String(entry["col_file"]),
+		expected_size,
+		sha,
+		verify_hashes and not sha.is_empty(),
 	)
 
 
@@ -480,6 +621,12 @@ func _verify_file_bytes_and_hash(
 				where, full_path, actual, expected_sha256
 			]
 	return ""
+
+
+static func _is_supported_mesh_format(fmt: String, allow_chalet: bool) -> bool:
+	if fmt == MESH_FORMAT or fmt == MESH_LEGACY_FORMAT:
+		return true
+	return allow_chalet and fmt == CHALET_MESH_FORMAT
 
 
 static func _is_finite_num(value: Variant) -> bool:
