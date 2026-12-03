@@ -1,6 +1,8 @@
 class_name H125MeshBuilder
 extends RefCounted
-## Scripted flat-shaded low-poly Airbus H125 geometry builder (SPEC §3 & brain.md H16/H21).
+## Scripted flat-shaded low-poly Airbus H125 geometry builder & drop-in .glb loader.
+
+const H125_GLB_PATH := "res://assets/models/helicopters/h125.glb"
 
 
 static func build_h125_visuals(
@@ -8,27 +10,43 @@ static func build_h125_visuals(
 	brand: BrandCatalog,
 	spec: HeliSpec
 ) -> Dictionary:
-	var fuselage_mesh := build_fuselage_mesh(brand)
-	var canopy_mesh := build_canopy_mesh(brand)
-	var main_rotor_mesh := build_main_rotor_mesh(brand, spec)
-	var rotor_disc_mesh := build_rotor_disc_mesh(spec)
-	var tail_rotor_mesh := build_tail_rotor_mesh(brand)
+	var glb_nodes := _try_load_h125_glb(root)
+	var main_socket := root.get_node("MainRotorSocket") as Node3D
+	var tail_socket := root.get_node("TailRotorSocket") as Node3D
 
-	var body_inst := _ensure_mesh_instance(root, "FuselageMesh", fuselage_mesh)
+	var body_inst := glb_nodes.get("fuselage") as MeshInstance3D
+	if body_inst == null:
+		var fuselage_mesh := build_fuselage_mesh(brand)
+		body_inst = _ensure_mesh_instance(root, "FuselageMesh", fuselage_mesh)
 	body_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
-	var canopy_inst := _ensure_mesh_instance(root, "CanopyMesh", canopy_mesh)
+	var canopy_inst := glb_nodes.get("canopy") as MeshInstance3D
+	if canopy_inst == null:
+		var canopy_mesh := build_canopy_mesh(brand)
+		canopy_inst = _ensure_mesh_instance(root, "CanopyMesh", canopy_mesh)
 	canopy_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var main_socket := root.get_node("MainRotorSocket") as Node3D
-	var main_inst := _ensure_mesh_instance(main_socket, "MainRotorBlades", main_rotor_mesh)
+	var main_inst := glb_nodes.get("main_rotor") as MeshInstance3D
+	if main_inst == null:
+		var main_rotor_mesh := build_main_rotor_mesh(brand, spec)
+		main_inst = _ensure_mesh_instance(main_socket, "MainRotorBlades", main_rotor_mesh)
 	main_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+	var rotor_disc_mesh := build_rotor_disc_mesh(spec)
 	var disc_inst := _ensure_mesh_instance(main_socket, "MainRotorBlurDisc", rotor_disc_mesh)
 	disc_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var tail_socket := root.get_node("TailRotorSocket") as Node3D
-	var tail_inst := _ensure_mesh_instance(tail_socket, "TailRotorBlades", tail_rotor_mesh)
+	var tail_inst := glb_nodes.get("tail_rotor") as MeshInstance3D
+	if tail_inst == null:
+		var tail_rotor_mesh := build_tail_rotor_mesh(brand)
+		tail_inst = _ensure_mesh_instance(tail_socket, "TailRotorBlades", tail_rotor_mesh)
 	tail_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+	var tail_disc_mesh := build_tail_rotor_blur_disc_mesh(brand)
+	var tail_disc_inst := _ensure_mesh_instance(
+		tail_socket, "TailRotorBlurDisc", tail_disc_mesh
+	)
+	tail_disc_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	return {
 		"fuselage": body_inst,
@@ -36,7 +54,71 @@ static func build_h125_visuals(
 		"main_rotor": main_inst,
 		"rotor_disc": disc_inst,
 		"tail_rotor": tail_inst,
+		"tail_rotor_disc": tail_disc_inst,
 	}
+
+
+static func _try_load_h125_glb(root: Node3D) -> Dictionary:
+	var result: Dictionary = {}
+	if not ResourceLoader.exists(H125_GLB_PATH):
+		return result
+	var packed := ResourceLoader.load(H125_GLB_PATH) as PackedScene
+	if packed == null:
+		return result
+	var glb_root := packed.instantiate()
+	if glb_root == null:
+		return result
+
+	var main_socket := root.get_node_or_null("MainRotorSocket") as Node3D
+	var tail_socket := root.get_node_or_null("TailRotorSocket") as Node3D
+
+	var mappings := [
+		{"src": "Fuselage", "parent": root, "name": "FuselageMesh", "key": "fuselage"},
+		{"src": "CanopyGlass", "parent": root, "name": "CanopyMesh", "key": "canopy"},
+		{"src": "MainRotor", "parent": main_socket, "name": "MainRotorBlades", "key": "main_rotor"},
+		{"src": "TailRotor", "parent": tail_socket, "name": "TailRotorBlades", "key": "tail_rotor"},
+		{"src": "CockpitConsole", "parent": root, "name": "CockpitConsole", "key": "console"},
+	]
+	for item in mappings:
+		var parent := item["parent"] as Node3D
+		if parent == null:
+			continue
+		var found := _find_node_recursive(glb_root, str(item["src"]))
+		if found == null:
+			continue
+		if found.get_parent() != null:
+			found.get_parent().remove_child(found)
+		found.name = str(item["name"])
+		parent.add_child(found)
+		if found is MeshInstance3D:
+			result[str(item["key"])] = found
+		else:
+			var nested := _find_first_mesh_instance(found)
+			if nested != null:
+				result[str(item["key"])] = nested
+
+	glb_root.free()
+	return result
+
+
+static func _find_node_recursive(node: Node, target_name: String) -> Node:
+	if node.name == target_name:
+		return node
+	for child in node.get_children():
+		var hit := _find_node_recursive(child, target_name)
+		if hit != null:
+			return hit
+	return null
+
+
+static func _find_first_mesh_instance(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D:
+		return node as MeshInstance3D
+	for child in node.get_children():
+		var hit := _find_first_mesh_instance(child)
+		if hit != null:
+			return hit
+	return null
 
 
 static func build_fuselage_mesh(brand: BrandCatalog) -> ArrayMesh:
@@ -50,124 +132,166 @@ static func build_fuselage_mesh(brand: BrandCatalog) -> ArrayMesh:
 	var interior := Color(0.22, 0.24, 0.27, 1.0)
 	var seat_col := Color(0.16, 0.18, 0.21, 1.0)
 
-	# Lower cabin tub (skid cross-tubes attach at y=0.52; chin floor leaves right-front open).
-	_add_box(st, Vector3(0.0, 0.56, -0.25), Vector3(1.64, 0.24, 2.55), red)
-	# Nose lower prow (tapered forward wedge, shifted left slightly to clear right chin window).
-	_add_taper_box(
-		st,
-		Vector3(0.0, 0.62, -1.52),
-		Vector3(0.0, 0.72, -2.42),
-		Vector2(1.56, 0.24),
-		Vector2(0.84, 0.22),
-		red
-	)
-	# Upper nose cowling / glare-shield cowl in front of windshield base.
-	_add_taper_box(
-		st,
-		Vector3(0.0, 0.90, -1.78),
-		Vector3(0.0, 0.84, -2.42),
-		Vector2(1.42, 0.24),
-		Vector2(0.80, 0.20),
-		red
-	)
-	# White nose cheatline band and 5-point nose star.
-	_add_box(st, Vector3(0.0, 0.80, -2.43), Vector3(0.68, 0.08, 0.04), white)
+	# 1. Multi-station lofted octagonal lower hull & streamlined nose prow.
+	var hull_rings := [
+		_make_oct_ring(Vector3(0.0, 0.80, -2.54), 0.22, 0.11),
+		_make_oct_ring(Vector3(0.0, 0.79, -2.26), 0.50, 0.19),
+		_make_oct_ring(Vector3(0.0, 0.76, -1.78), 0.74, 0.23),
+		_make_oct_ring(Vector3(0.0, 0.68, -1.08), 0.83, 0.21),
+		_make_oct_ring(Vector3(0.0, 0.68, 0.36), 0.85, 0.22),
+	]
+	var hull_face_cols := [
+		[slate, red, red, red, red, red, red, slate],
+		[slate, white, red, red, red, red, white, slate],
+		[interior, red, red, red, red, red, red, interior],
+		[interior, red, red, red, red, red, red, interior],
+	]
+	_add_lofted_rings(st, hull_rings, hull_face_cols, true, true)
+
+	# Nose white cheatline & crisp 5-point star emblem on prow.
+	_add_box(st, Vector3(0.0, 0.81, -2.545), Vector3(0.38, 0.05, 0.03), white)
 	_add_star_motif(
 		st,
-		Vector3(0.0, 0.79, -2.455),
+		Vector3(0.0, 0.81, -2.565),
 		Vector3(1.0, 0.0, 0.0),
 		Vector3(0.0, 1.0, 0.0),
 		Vector3(0.0, 0.0, -1.0),
-		0.14,
+		0.11,
 		white
 	)
 
-	# Cabin rear bulkhead & engine bay / doghouse.
-	_add_box(st, Vector3(0.0, 1.24, 0.92), Vector3(1.66, 1.12, 0.72), red)
-	_add_box(st, Vector3(0.0, 1.62, 0.42), Vector3(1.44, 0.36, 1.75), white)
-	# Cabin roof cap above windshield (high enough to clear pilot eye line).
-	_add_taper_box(
-		st,
-		Vector3(0.0, 1.86, -0.45),
-		Vector3(0.0, 1.80, -1.26),
-		Vector2(1.44, 0.14),
-		Vector2(1.26, 0.10),
-		white
-	)
-	# Doghouse turbine fairing + air intake + exhaust pipe.
-	_add_taper_box(
-		st,
-		Vector3(0.0, 1.94, 0.05),
-		Vector3(0.0, 1.88, 1.48),
-		Vector2(0.86, 0.36),
-		Vector2(0.56, 0.28),
-		white
-	)
-	_add_box(st, Vector3(0.0, 1.96, -0.42), Vector3(0.62, 0.22, 0.24), slate)
-	_add_box(st, Vector3(0.0, 1.90, 1.62), Vector3(0.28, 0.22, 0.36), slate)
-	# Main rotor mast housing.
-	_add_box(st, Vector3(0.0, 2.26, 0.0), Vector3(0.24, 0.48, 0.24), slate)
+	# 2. Aft cabin bulkhead tapering smoothly into tailboom root.
+	var aft_rings := [
+		_make_oct_ring(Vector3(0.0, 1.18, 0.28), 0.85, 0.62),
+		_make_oct_ring(Vector3(0.0, 1.24, 0.78), 0.76, 0.56),
+		_make_oct_ring(Vector3(0.0, 1.29, 1.18), 0.58, 0.46),
+		_make_oct_ring(Vector3(0.0, 1.32, 1.48), 0.41, 0.36),
+	]
+	var aft_cols := [
+		[white, white, red, red, red, red, red, white],
+		[white, white, red, red, red, red, red, white],
+		[white, white, red, red, red, red, red, white],
+	]
+	_add_lofted_rings(st, aft_rings, aft_cols, true, false)
 
-	# Lower side doors with white diagonal stripe (leaving open upper window frame).
+	# 3. Sculpted beveled roof cap above windshield (clears pilot eye line y = 1.48).
+	var roof_rings := [
+		_make_oct_ring(Vector3(0.0, 1.79, -1.24), 0.63, 0.07),
+		_make_oct_ring(Vector3(0.0, 1.84, -0.58), 0.72, 0.09),
+		_make_oct_ring(Vector3(0.0, 1.84, 0.34), 0.74, 0.10),
+	]
+	var roof_cols := [
+		[white, white, white, white, interior, interior, white, white],
+		[white, white, white, white, interior, interior, white, white],
+	]
+	_add_lofted_rings(st, roof_rings, roof_cols, true, true)
+
+	# 4. Curved lofted doghouse turbine cowling + front intake + aft exhaust nozzle.
+	var doghouse_rings := [
+		_make_oct_ring(Vector3(0.0, 1.93, -0.56), 0.32, 0.11),
+		_make_oct_ring(Vector3(0.0, 1.98, -0.22), 0.44, 0.19),
+		_make_oct_ring(Vector3(0.0, 1.99, 0.46), 0.43, 0.20),
+		_make_oct_ring(Vector3(0.0, 1.91, 1.18), 0.30, 0.15),
+		_make_oct_ring(Vector3(0.0, 1.86, 1.48), 0.20, 0.12),
+	]
+	var doghouse_cols := [
+		[white, white, white, slate, slate, slate, white, white],
+		[white, white, white, white, white, white, white, white],
+		[white, white, white, white, white, white, white, white],
+		[white, white, slate, slate, slate, slate, slate, white],
+	]
+	_add_lofted_rings(st, doghouse_rings, doghouse_cols, false, false)
+	# Intake cowl recess & aft exhaust tailpipe.
+	_add_taper_tube_hex(
+		st, Vector3(0.0, 1.93, -0.52), Vector3(0.0, 1.93, -0.66), 0.26, 0.22, slate
+	)
+	_add_taper_tube_hex(
+		st, Vector3(0.0, 1.86, 1.44), Vector3(0.0, 1.84, 1.76), 0.15, 0.12, slate
+	)
+	# Sculpted hexagonal main rotor mast fairing.
+	var mast_rings := [
+		_make_oct_ring_y(Vector3(0.0, 2.08, 0.0), 0.18, 0.18),
+		_make_oct_ring_y(Vector3(0.0, 2.34, 0.0), 0.13, 0.13),
+		_make_oct_ring_y(Vector3(0.0, 2.50, 0.0), 0.11, 0.11),
+	]
+	_add_lofted_rings(
+		st,
+		mast_rings,
+		[[slate, slate, slate, slate, slate, slate, slate, slate],
+		[slate, slate, slate, slate, slate, slate, slate, slate]],
+		false,
+		true
+	)
+
+	# 5. Lower side doors with white diagonal stripe + angled wrap-around windshield frames.
 	for side_sign in [-1.0, 1.0]:
 		var sx: float = side_sign * 0.82
-		_add_box(st, Vector3(sx, 0.88, -0.45), Vector3(0.08, 0.44, 1.85), red)
-		_add_box(st, Vector3(sx + side_sign * 0.01, 1.06, -0.45), Vector3(0.07, 0.10, 1.78), white)
-		# Slim front A-pillar & mid B-pillar mullions.
+		_add_box(st, Vector3(sx, 0.88, -0.45), Vector3(0.08, 0.42, 1.72), red)
+		_add_box(
+			st, Vector3(sx + side_sign * 0.01, 1.05, -0.45), Vector3(0.07, 0.09, 1.66), white
+		)
+		# Forward angled cheek pillar & windshield A-pillar.
 		_add_beam(
 			st,
-			Vector3(side_sign * 0.68, 0.98, -1.72),
-			Vector3(side_sign * 0.62, 1.80, -1.26),
-			0.045,
+			Vector3(side_sign * 0.56, 0.94, -1.86),
+			Vector3(side_sign * 0.61, 1.77, -1.24),
+			0.042,
 			slate
 		)
 		_add_beam(
 			st,
-			Vector3(side_sign * 0.80, 0.95, 0.20),
-			Vector3(side_sign * 0.72, 1.82, 0.20),
-			0.055,
+			Vector3(side_sign * 0.74, 0.94, -1.58),
+			Vector3(side_sign * 0.65, 1.77, -1.16),
+			0.040,
 			slate
 		)
-	# Center windshield vertical mullion (kept slender for clear view).
-	_add_beam(st, Vector3(0.0, 0.98, -1.80), Vector3(0.0, 1.80, -1.26), 0.035, slate)
+		_add_beam(
+			st,
+			Vector3(side_sign * 0.80, 0.95, 0.24),
+			Vector3(side_sign * 0.72, 1.81, 0.24),
+			0.052,
+			slate
+		)
+	_add_beam(st, Vector3(0.0, 0.95, -1.92), Vector3(0.0, 1.78, -1.25), 0.032, slate)
 
-	# Cockpit interior: floor left/rear (leaving right chin bubble open), glare shield, seats.
+	# 6. Cockpit interior (open right chin window, console hood, pilot & passenger seats).
 	_add_box(st, Vector3(-0.34, 0.58, -1.15), Vector3(0.68, 0.06, 1.15), interior)
 	_add_box(st, Vector3(0.34, 0.58, -0.82), Vector3(0.68, 0.06, 0.62), interior)
-	# Console pedestal & top glare-shield hood well forward of instruments face.
 	_add_box(st, Vector3(0.28, 1.06, -1.68), Vector3(0.56, 0.26, 0.22), slate)
 	_add_box(st, Vector3(0.28, 1.32, -1.70), Vector3(0.58, 0.04, 0.28), slate)
-	# Pilot (right) and passenger (left) seats + cyclic/collective sticks.
 	for sx_seat in [-0.36, 0.36]:
 		_add_box(st, Vector3(sx_seat, 0.80, -0.95), Vector3(0.42, 0.12, 0.42), seat_col)
 		_add_box(st, Vector3(sx_seat, 1.14, -0.76), Vector3(0.40, 0.58, 0.10), seat_col)
 	_add_beam(st, Vector3(0.36, 0.62, -1.22), Vector3(0.36, 1.02, -1.14), 0.035, slate)
 	_add_beam(st, Vector3(0.12, 0.66, -0.92), Vector3(0.12, 0.86, -1.18), 0.03, slate)
 
-	# Tailboom (red sides/belly + white top spine).
+	# 7. Smooth multi-station tapered octagonal tailboom.
+	var boom_rings := [
+		_make_oct_ring(Vector3(0.0, 1.32, 1.44), 0.41, 0.36),
+		_make_oct_ring(Vector3(0.0, 1.34, 3.10), 0.29, 0.28),
+		_make_oct_ring(Vector3(0.0, 1.36, 5.05), 0.18, 0.20),
+		_make_oct_ring(Vector3(0.0, 1.38, 6.82), 0.11, 0.13),
+	]
+	var boom_cols := [
+		[white, white, red, red, red, red, red, white],
+		[white, white, red, red, red, red, red, white],
+		[white, white, red, red, red, red, red, white],
+	]
+	_add_lofted_rings(st, boom_rings, boom_cols, false, true)
+
+	# Horizontal stabilizer with tapered wingtip endplates.
 	_add_taper_box(
 		st,
-		Vector3(0.0, 1.28, 1.28),
-		Vector3(0.0, 1.36, 6.75),
-		Vector2(0.84, 0.72),
-		Vector2(0.22, 0.26),
+		Vector3(0.0, 1.34, 5.05),
+		Vector3(0.0, 1.34, 5.48),
+		Vector2(2.12, 0.07),
+		Vector2(1.94, 0.04),
 		red
 	)
-	_add_taper_box(
-		st,
-		Vector3(0.0, 1.62, 1.35),
-		Vector3(0.0, 1.50, 6.75),
-		Vector2(0.56, 0.14),
-		Vector2(0.16, 0.08),
-		white
-	)
+	_add_box(st, Vector3(-1.05, 1.38, 5.26), Vector3(0.06, 0.24, 0.44), white)
+	_add_box(st, Vector3(1.05, 1.38, 5.26), Vector3(0.06, 0.24, 0.44), white)
 
-	# Horizontal stabilizer with endplates.
-	_add_box(st, Vector3(0.0, 1.34, 5.25), Vector3(2.15, 0.06, 0.46), red)
-	_add_box(st, Vector3(-1.08, 1.38, 5.25), Vector3(0.06, 0.24, 0.46), white)
-	_add_box(st, Vector3(1.08, 1.38, 5.25), Vector3(0.06, 0.24, 0.46), white)
-
-	# Swept vertical tail fin + ventral fin + white upper tip + 5-point stars on both sides.
+	# Swept vertical tail fin + ventral fin + white tip + crisp 5-point stars on both sides.
 	_add_taper_box(
 		st,
 		Vector3(0.0, 1.40, 6.62),
@@ -192,7 +316,6 @@ static func build_fuselage_mesh(brand: BrandCatalog) -> ArrayMesh:
 		Vector2(0.06, 0.34),
 		red
 	)
-	# Star motifs on left (-X) and right (+X) tail fin surfaces.
 	_add_star_motif(
 		st,
 		Vector3(0.082, 1.88, 6.92),
@@ -212,41 +335,56 @@ static func build_fuselage_mesh(brand: BrandCatalog) -> ArrayMesh:
 		white
 	)
 
-	# Landing skids (touching y = 0.0).
+	# 8. Rounded hexagonal skid tubes & arched cross-struts (resting at y = 0.0).
 	for side_x in [-0.98, 0.98]:
-		_add_box(st, Vector3(side_x, 0.045, -0.35), Vector3(0.09, 0.09, 3.85), slate)
-		_add_beam(
+		_add_taper_tube_hex(
 			st,
-			Vector3(side_x, 0.045, -2.22),
-			Vector3(side_x, 0.28, -2.58),
-			0.075,
+			Vector3(side_x, 0.048, 1.58),
+			Vector3(side_x, 0.048, -2.24),
+			0.048,
+			0.048,
 			slate
 		)
-	# Skid cross-tubes.
+		_add_taper_tube_hex(
+			st,
+			Vector3(side_x, 0.048, -2.22),
+			Vector3(side_x, 0.28, -2.58),
+			0.046,
+			0.036,
+			slate
+		)
 	for cz in [-1.18, 0.85]:
 		for side_sign2 in [-1.0, 1.0]:
-			_add_beam(
-				st,
-				Vector3(side_sign2 * 0.98, 0.06, cz),
-				Vector3(side_sign2 * 0.62, 0.52, cz),
-				0.07,
-				slate
+			var knee := Vector3(side_sign2 * 0.86, 0.34, cz)
+			_add_taper_tube_hex(
+				st, Vector3(side_sign2 * 0.98, 0.06, cz), knee, 0.040, 0.038, slate
 			)
-		_add_box(st, Vector3(0.0, 0.50, cz), Vector3(1.26, 0.07, 0.08), slate)
+			_add_taper_tube_hex(
+				st, knee, Vector3(side_sign2 * 0.62, 0.52, cz), 0.038, 0.036, slate
+			)
+		_add_taper_tube_hex(
+			st, Vector3(-0.62, 0.50, cz), Vector3(0.62, 0.50, cz), 0.038, 0.038, slate
+		)
 
 	# Tailboom skid guard.
-	_add_beam(st, Vector3(0.0, 1.24, 5.45), Vector3(0.0, 0.82, 5.95), 0.04, slate)
+	_add_taper_tube_hex(
+		st, Vector3(0.0, 1.24, 5.45), Vector3(0.0, 0.82, 5.95), 0.026, 0.022, slate
+	)
 
 	# Starboard side rescue hoist boom & winch drum.
-	_add_beam(st, Vector3(0.74, 1.56, -0.35), Vector3(1.18, 1.58, -0.35), 0.06, slate)
-	_add_beam(st, Vector3(0.74, 1.28, -0.35), Vector3(1.12, 1.54, -0.35), 0.04, slate)
+	_add_taper_tube_hex(
+		st, Vector3(0.74, 1.56, -0.35), Vector3(1.18, 1.58, -0.35), 0.032, 0.030, slate
+	)
+	_add_taper_tube_hex(
+		st, Vector3(0.74, 1.28, -0.35), Vector3(1.12, 1.54, -0.35), 0.024, 0.024, slate
+	)
 	_add_box(st, Vector3(1.16, 1.52, -0.35), Vector3(0.14, 0.16, 0.18), white)
 
 	st.generate_normals()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
-	mat.roughness = 0.52
+	mat.roughness = 0.48
 	mat.metallic = 0.12
 	var mesh := st.commit()
 	mesh.surface_set_material(0, mat)
@@ -259,19 +397,26 @@ static func build_canopy_mesh(brand: BrandCatalog) -> ArrayMesh:
 	st.set_smooth_group(-1)
 	var glass := brand.canopy_tint
 
-	# Front windshield pane (front-facing outward so interior view is 100% unobstructed).
-	var bl := Vector3(-0.68, 0.98, -1.68)
-	var br := Vector3(0.68, 0.98, -1.68)
-	var tr := Vector3(0.62, 1.66, -1.20)
-	var tl := Vector3(-0.62, 1.66, -1.20)
-	_add_quad_outward(st, bl, br, tr, tl, glass, Vector3(0.0, 0.45, -1.0))
+	# Multi-pane angled wrap-around windshield (center + left/right cheek panes).
+	var cl := Vector3(-0.56, 0.95, -1.86)
+	var cr := Vector3(0.56, 0.95, -1.86)
+	var tr := Vector3(0.60, 1.72, -1.24)
+	var tl := Vector3(-0.60, 1.72, -1.24)
+	_add_quad_outward(st, cl, cr, tr, tl, glass, Vector3(0.0, 0.45, -1.0))
+
+	for sx in [-1.0, 1.0]:
+		var b0 := Vector3(sx * 0.56, 0.95, -1.86)
+		var b1 := Vector3(sx * 0.74, 0.95, -1.58)
+		var t1 := Vector3(sx * 0.65, 1.72, -1.16)
+		var t0 := Vector3(sx * 0.60, 1.72, -1.24)
+		_add_quad_outward(st, b0, b1, t1, t0, glass, Vector3(sx * 0.65, 0.35, -0.75))
 
 	# Upper side door glazing.
 	for sx in [-1.0, 1.0]:
 		var p0 := Vector3(sx * 0.72, 1.08, -1.16)
 		var p1 := Vector3(sx * 0.78, 1.08, 0.22)
-		var p2 := Vector3(sx * 0.72, 1.66, 0.22)
-		var p3 := Vector3(sx * 0.64, 1.66, -1.16)
+		var p2 := Vector3(sx * 0.72, 1.70, 0.22)
+		var p3 := Vector3(sx * 0.64, 1.70, -1.16)
 		_add_quad_outward(st, p0, p1, p2, p3, glass, Vector3(sx, 0.1, 0.0))
 
 	# Chin-bubble downward floor window (under right pilot feet).
@@ -376,7 +521,50 @@ static func build_tail_rotor_mesh(brand: BrandCatalog) -> ArrayMesh:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.38)
 	mat.roughness = 0.45
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+static func build_tail_rotor_blur_disc_mesh(brand: BrandCatalog) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var segs := 24
+	var inner_col := Color(0.75, 0.78, 0.84, 0.22)
+	var white_band := Color(
+		brand.secondary_white.r, brand.secondary_white.g, brand.secondary_white.b, 0.32
+	)
+	var red_band := Color(brand.primary_red.r, brand.primary_red.g, brand.primary_red.b, 0.40)
+
+	var bands := [
+		{"r0": 0.14, "r1": 0.72, "col": inner_col},
+		{"r0": 0.72, "r1": 0.84, "col": white_band},
+		{"r0": 0.84, "r1": 0.94, "col": red_band},
+	]
+	for band in bands:
+		var r0: float = band["r0"]
+		var r1: float = band["r1"]
+		var col: Color = band["col"]
+		for i in segs:
+			var a0 := TAU * float(i) / float(segs)
+			var a1 := TAU * float(i + 1) / float(segs)
+			var p0 := Vector3(0.0, cos(a0) * r0, sin(a0) * r0)
+			var p1 := Vector3(0.0, cos(a0) * r1, sin(a0) * r1)
+			var p2 := Vector3(0.0, cos(a1) * r1, sin(a1) * r1)
+			var p3 := Vector3(0.0, cos(a1) * r0, sin(a1) * r0)
+			_add_quad_outward(st, p0, p1, p2, p3, col, Vector3.LEFT)
+
+	st.generate_normals()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var mesh := st.commit()
 	mesh.surface_set_material(0, mat)
 	return mesh
@@ -394,6 +582,110 @@ static func _ensure_mesh_instance(
 		parent.add_child(existing)
 	existing.mesh = mesh
 	return existing
+
+
+static func _make_oct_ring(center: Vector3, rx: float, ry: float) -> Array[Vector3]:
+	return [
+		center + Vector3(-rx * 0.48, ry, 0.0),
+		center + Vector3(rx * 0.48, ry, 0.0),
+		center + Vector3(rx, ry * 0.38, 0.0),
+		center + Vector3(rx, -ry * 0.38, 0.0),
+		center + Vector3(rx * 0.52, -ry, 0.0),
+		center + Vector3(-rx * 0.52, -ry, 0.0),
+		center + Vector3(-rx, -ry * 0.38, 0.0),
+		center + Vector3(-rx, ry * 0.38, 0.0),
+	]
+
+
+static func _make_oct_ring_y(center: Vector3, rx: float, rz: float) -> Array[Vector3]:
+	var pts: Array[Vector3] = []
+	for i in 8:
+		var ang := TAU * float(i) / 8.0
+		pts.append(center + Vector3(cos(ang) * rx, 0.0, sin(ang) * rz))
+	return pts
+
+
+static func _add_lofted_rings(
+	st: SurfaceTool,
+	rings: Array,
+	face_colors: Array,
+	cap_start: bool,
+	cap_end: bool
+) -> void:
+	if rings.size() < 2:
+		return
+	var seg_count: int = (rings[0] as Array).size()
+	for r_idx in rings.size() - 1:
+		var r0: Array = rings[r_idx]
+		var r1: Array = rings[r_idx + 1]
+		var cols: Array = face_colors[mini(r_idx, face_colors.size() - 1)]
+		var c0 := _ring_center(r0)
+		var c1 := _ring_center(r1)
+		var seg_mid := (c0 + c1) * 0.5
+		for i in seg_count:
+			var ni := (i + 1) % seg_count
+			var a := r0[i] as Vector3
+			var b := r0[ni] as Vector3
+			var c := r1[ni] as Vector3
+			var d := r1[i] as Vector3
+			var fc := (a + b + c + d) * 0.25
+			var col: Color = cols[i % cols.size()]
+			_add_quad_outward(st, a, b, c, d, col, fc - seg_mid)
+
+	if cap_start:
+		var first_ring: Array = rings[0]
+		var next_ring: Array = rings[1]
+		var cap_c := _ring_center(first_ring)
+		var out_dir := (cap_c - _ring_center(next_ring)).normalized()
+		var col0: Color = (face_colors[0] as Array)[0]
+		for i in seg_count:
+			var ni := (i + 1) % seg_count
+			_add_tri_outward(st, cap_c, first_ring[ni], first_ring[i], col0, out_dir)
+
+	if cap_end:
+		var last_ring: Array = rings[rings.size() - 1]
+		var prev_ring: Array = rings[rings.size() - 2]
+		var cap_c := _ring_center(last_ring)
+		var out_dir := (cap_c - _ring_center(prev_ring)).normalized()
+		var last_cols: Array = face_colors[face_colors.size() - 1]
+		var col_end: Color = last_cols[0]
+		for i in seg_count:
+			var ni := (i + 1) % seg_count
+			_add_tri_outward(st, cap_c, last_ring[i], last_ring[ni], col_end, out_dir)
+
+
+static func _ring_center(ring: Array) -> Vector3:
+	var c := Vector3.ZERO
+	for v in ring:
+		c += v as Vector3
+	return c / float(maxi(ring.size(), 1))
+
+
+static func _add_taper_tube_hex(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	r0: float,
+	r1: float,
+	col: Color
+) -> void:
+	var axis := p1 - p0
+	if axis.length_squared() < 1e-6:
+		return
+	var fwd := axis.normalized()
+	var ref := Vector3.UP if absf(fwd.dot(Vector3.UP)) < 0.9 else Vector3.RIGHT
+	var side := fwd.cross(ref).normalized()
+	var up := side.cross(fwd).normalized()
+	var ring0: Array[Vector3] = []
+	var ring1: Array[Vector3] = []
+	var cols: Array[Color] = []
+	for i in 6:
+		var ang := TAU * float(i) / 6.0
+		var dir := side * cos(ang) + up * sin(ang)
+		ring0.append(p0 + dir * r0)
+		ring1.append(p1 + dir * r1)
+		cols.append(col)
+	_add_lofted_rings(st, [ring0, ring1], [cols], true, true)
 
 
 static func _add_blade_segment(

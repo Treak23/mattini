@@ -58,7 +58,31 @@ static func get_load_spec(load_type: LoadType) -> Dictionary:
 	return {}
 
 
-static func build_load_mesh(load_type: LoadType) -> ArrayMesh:
+static func get_load_glb_path(load_type: LoadType) -> String:
+	match load_type:
+		LoadType.SUPPLY_NET:
+			return "res://assets/models/loads/supply_net.glb"
+		LoadType.CONCRETE_BUCKET:
+			return "res://assets/models/loads/concrete_bucket.glb"
+		LoadType.STEEL_LIFT_TOWER:
+			return "res://assets/models/loads/lift_pylon.glb"
+		LoadType.RESCUE_MEDIC_STRETCHER:
+			return "res://assets/models/loads/rescue_medic_stretcher.glb"
+	return ""
+
+
+static func build_load_mesh(load_type: LoadType) -> Mesh:
+	var glb_path := get_load_glb_path(load_type)
+	if not glb_path.is_empty() and ResourceLoader.exists(glb_path):
+		var packed := ResourceLoader.load(glb_path) as PackedScene
+		if packed != null:
+			var glb_root := packed.instantiate()
+			if glb_root != null:
+				var glb_mesh := _find_first_mesh(glb_root)
+				glb_root.free()
+				if glb_mesh != null:
+					return glb_mesh
+
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
@@ -82,6 +106,16 @@ static func build_load_mesh(load_type: LoadType) -> ArrayMesh:
 	mat.metallic = 0.15
 	mesh.surface_set_material(0, mat)
 	return mesh
+
+
+static func _find_first_mesh(node: Node) -> Mesh:
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		return (node as MeshInstance3D).mesh
+	for child in node.get_children():
+		var hit := _find_first_mesh(child)
+		if hit != null:
+			return hit
+	return null
 
 
 static func build_shadow_disc_mesh(radius_m: float = 1.0, sides: int = 12) -> ArrayMesh:

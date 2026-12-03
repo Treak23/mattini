@@ -11,6 +11,7 @@ signal heli_reset
 @export var read_player_input: bool = true
 
 var collective: float = 0.0
+var throttle_cmd: float = 0.0
 var cyclic_input: Vector2 = Vector2.ZERO
 var yaw_input: float = 0.0
 var fuel_kg: float = 0.0
@@ -34,6 +35,9 @@ var _ige_ray: RayCast3D
 var _rotor_wash: GPUParticles3D
 var _pending_cable_forces: Array[Dictionary] = []
 var _last_cable_tension: float = 0.0
+var _pending_cable_down_n: float = 0.0
+var _last_cable_vertical_load_n: float = 0.0
+var _manual_collective_override: bool = false
 
 
 func _ready() -> void:
@@ -45,9 +49,12 @@ func _ready() -> void:
 		brand = BrandCatalog.load_default()
 
 	mass = spec.get_default_payload_mass_kg(0.65)
+	inertia = Vector3(3800.0, 5400.0, 4200.0)
 	fuel_kg = spec.fuel_capacity_kg * 0.65
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0.0, 0.85, 0.0)
+	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
+	angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
 	linear_damp = 0.0
 	angular_damp = 0.0
 	can_sleep = false
@@ -91,9 +98,42 @@ func _physics_process(delta: float) -> void:
 		mass = active_mass
 
 	# Smooth rotor disc tilt.
-	var max_tilt := 0.24
+	var max_tilt := 0.42
 	var target_tilt := cyclic_input * max_tilt
 	_disc_tilt = _disc_tilt.lerp(target_tilt, clampf(delta * 9.0, 0.0, 1.0))
+
+	var disc_basis := (
+		Basis(Vector3.RIGHT, -_disc_tilt.y) * Basis(Vector3.BACK, -_disc_tilt.x)
+	)
+	var world_thrust_dir := (global_basis * (disc_basis * Vector3.UP)).normalized()
+	if sas_enabled:
+		var max_world_tilt := 0.58
+		var world_tilt := acos(clampf(world_thrust_dir.y, -1.0, 1.0))
+		if world_tilt > max_world_tilt:
+			var horiz_dir := Vector3(world_thrust_dir.x, 0.0, world_thrust_dir.z)
+			if horiz_dir.length_squared() > 1e-6:
+				world_thrust_dir = (
+					Vector3.UP * cos(max_world_tilt)
+					+ horiz_dir.normalized() * sin(max_world_tilt)
+				).normalized()
+
+	# Spring-centered Auto-Hover Collective unless manual test override is active.
+	if not _manual_collective_override:
+		var target_vsi := throttle_cmd * (11.5 if throttle_cmd >= 0.0 else 10.5)
+		var tilt_cos := maxf(world_thrust_dir.y, 0.25)
+		var cable_down_n := (
+			_pending_cable_down_n
+			if not _pending_cable_forces.is_empty()
+			else _last_cable_vertical_load_n
+		)
+		var hover_col := Aerodynamics.compute_hover_collective(
+			spec, alt_m, mass, agl_m, horiz_air, tilt_cos, cable_down_n
+		)
+		var vsi_err := target_vsi - linear_velocity.y
+		var desired_col := clampf(hover_col + vsi_err * 0.11, 0.05, 1.0)
+		if agl_m < 0.35 and throttle_cmd <= 0.0 and (horiz_air < 8.0 or throttle_cmd < -0.05):
+			desired_col = 0.08
+		collective = lerpf(collective, desired_col, clampf(delta * 8.0, 0.0, 1.0))
 
 	# Main rotor thrust vector tilted by cyclic in helicopter local frame.
 	var thrust_mag := Aerodynamics.compute_thrust_n(
@@ -103,17 +143,16 @@ func _physics_process(delta: float) -> void:
 		thrust_mag *= 0.15
 	torque_pct = Aerodynamics.compute_torque_pct(collective, alt_m, mass, spec)
 
-	var disc_basis := (
-		Basis(Vector3.RIGHT, -_disc_tilt.y) * Basis(Vector3.BACK, -_disc_tilt.x)
-	)
-	var local_thrust := disc_basis * Vector3.UP * thrust_mag
-	var world_thrust := global_basis * local_thrust
-	apply_central_force(world_thrust)
+	apply_central_force(world_thrust_dir * thrust_mag)
 
-	# Parasitic aerodynamic drag in local airflow frame.
+	# Parasitic aerodynamic drag and rotor H-force in yaw-aligned airflow frame.
 	var rho := Aerodynamics.isa_air_density(alt_m)
-	var local_drag := Aerodynamics.compute_parasitic_drag(local_vel, rho, spec)
+	var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
+	var yaw_vel := yaw_basis.inverse() * rel_vel
+	var local_drag := Aerodynamics.compute_parasitic_drag(local_vel, rho, spec, global_basis)
 	apply_central_force(global_basis * local_drag)
+	var h_force := Aerodynamics.compute_rotor_h_force(yaw_vel, rho, spec)
+	apply_central_force(yaw_basis * h_force)
 
 	# Rotational torques (cyclic, yaw, weathervane, SAS, VRS buffet).
 	var local_torque := _compute_rotational_torque(local_vel)
@@ -122,6 +161,8 @@ func _physics_process(delta: float) -> void:
 	# Apply any pending M2 external winch/sling forces.
 	cable_tension_n = _last_cable_tension
 	_last_cable_tension = 0.0
+	_last_cable_vertical_load_n = _pending_cable_down_n
+	_pending_cable_down_n = 0.0
 	for item in _pending_cable_forces:
 		var wf: Vector3 = item["force"]
 		var wp: Vector3 = item["point"]
@@ -134,44 +175,71 @@ func _physics_process(delta: float) -> void:
 
 func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 	var torque := Vector3.ZERO
-	# Cyclic pitch & roll moments.
-	torque.x += -cyclic_input.y * spec.cyclic_authority
-	torque.z += -cyclic_input.x * spec.roll_authority
 
 	# Manual yaw pedal torque (Q left -> +Y, E right -> -Y).
 	torque.y += -yaw_input * spec.yaw_authority
 
-	# Collective anti-torque reaction (stronger in SAS OFF Pro Mode).
+	# Collective anti-torque reaction (compensated by SAS tail-rotor governor when SAS ON).
 	var reaction := -collective * spec.yaw_authority * 0.42
-	torque.y += reaction * (0.08 if sas_enabled else 0.72)
+	torque.y += reaction * (0.0 if sas_enabled else 0.72)
 
 	# Weathervane directional stability at forward airspeed.
 	var fwd_speed := maxf(-local_vel.z, 0.0)
 	var weathervane := clampf(local_vel.x * 0.08 * fwd_speed, -1.0, 1.0)
 	torque.y += -weathervane * spec.yaw_authority * 0.55
 
-	# Stability Augmentation System vs Pro Mode damping.
+	# Stability Augmentation System (PD Attitude-Command) vs Pro Mode (Rate + Guard).
 	var local_ang := global_basis.inverse() * angular_velocity
+	var local_up := global_basis.inverse() * Vector3.UP
 	if sas_enabled:
-		torque.x += -local_ang.x * spec.sas_pitch_gain
-		torque.y += -local_ang.y * spec.sas_yaw_gain
-		torque.z += -local_ang.z * spec.sas_roll_gain
+		var target_pitch := (
+			-deg_to_rad(30.0) * cyclic_input.y
+			if cyclic_input.y >= 0.0
+			else -deg_to_rad(26.0) * cyclic_input.y
+		)
+		var target_roll := deg_to_rad(36.0) * cyclic_input.x
+		var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
+		var target_basis := (
+			yaw_basis
+			* Basis(Vector3.RIGHT, target_pitch)
+			* Basis(Vector3.BACK, -target_roll)
+		)
+		var err_basis := global_basis.inverse() * target_basis
+		var err_q := err_basis.get_rotation_quaternion()
+		if err_q.w < 0.0:
+			err_q = -err_q
+		var err_angle := 2.0 * acos(clampf(err_q.w, -1.0, 1.0))
+		var err_axis := Vector3.ZERO
+		if err_angle > 1e-5:
+			err_axis = Vector3(err_q.x, err_q.y, err_q.z).normalized() * err_angle
 
-		var stick_mag := clampf(cyclic_input.length(), 0.0, 1.0)
-		var local_up := global_basis.inverse() * Vector3.UP
-		var level_axis := Vector3.UP.cross(local_up)
-		var level_gain := spec.sas_level_gain * (1.0 - 0.85 * stick_mag)
-		torque.x += level_axis.x * level_gain
-		torque.z += level_axis.z * level_gain
+		torque.x += err_axis.x * 60800.0 - local_ang.x * 31920.0
+		torque.z += err_axis.z * 81312.0 - local_ang.z * 38808.0
+		torque.y += -local_ang.y * spec.sas_yaw_gain
 
 		# Cruise turn coordination when banked at forward speed.
 		if fwd_speed > 6.0 and absf(yaw_input) < 0.05:
 			var bank_sin := clampf(local_up.x, -0.7, 0.7)
 			torque.y += bank_sin * spec.yaw_authority * 0.35
 	else:
-		torque.x += -local_ang.x * (spec.sas_pitch_gain * 0.20)
-		torque.y += -local_ang.y * (spec.sas_yaw_gain * 0.28)
-		torque.z += -local_ang.z * (spec.sas_roll_gain * 0.20)
+		torque.x += -cyclic_input.y * spec.cyclic_authority
+		torque.z += -cyclic_input.x * spec.roll_authority
+		torque.x += -local_ang.x * (spec.sas_pitch_gain * 0.45)
+		torque.y += -local_ang.y * (spec.sas_yaw_gain * 0.35)
+		torque.z += -local_ang.z * (spec.sas_roll_gain * 0.45)
+
+		# Progressive restoring protection past 55 deg tilt so it cannot get stuck inverted.
+		var tilt_angle := acos(clampf(global_basis.y.y, -1.0, 1.0))
+		var guard_start := deg_to_rad(55.0)
+		if tilt_angle > guard_start:
+			var excess := clampf((tilt_angle - guard_start) / deg_to_rad(35.0), 0.0, 2.0)
+			var level_axis := Vector3.UP.cross(local_up)
+			if level_axis.length_squared() < 1e-4:
+				torque.z += 28000.0
+			else:
+				var damp_scale := clampf(excess, 0.0, 1.0)
+				torque.x += level_axis.x * 36000.0 * excess - local_ang.x * 8500.0 * damp_scale
+				torque.z += level_axis.z * 36000.0 * excess - local_ang.z * 8500.0 * damp_scale
 
 	# Soft Vortex Ring State buffet torque.
 	if vrs_intensity > 0.01:
@@ -183,7 +251,7 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 	return torque
 
 
-func _poll_inputs(delta: float) -> void:
+func _poll_inputs(_delta: float) -> void:
 	var cyc_x := Input.get_axis("cyclic_left", "cyclic_right")
 	var cyc_y := Input.get_axis("cyclic_back", "cyclic_forward")
 	cyclic_input = Vector2(cyc_x, cyc_y)
@@ -191,10 +259,8 @@ func _poll_inputs(delta: float) -> void:
 		cyclic_input = cyclic_input.normalized()
 
 	yaw_input = Input.get_axis("yaw_left", "yaw_right")
-
-	var col_up := Input.get_action_strength("collective_up")
-	var col_down := Input.get_action_strength("collective_down")
-	collective = clampf(collective + (col_up - col_down) * 0.48 * delta, 0.0, 1.0)
+	throttle_cmd = Input.get_axis("collective_down", "collective_up")
+	_manual_collective_override = false
 
 	if Input.is_action_just_pressed("sas_toggle"):
 		toggle_sas()
@@ -213,10 +279,16 @@ func set_sas_enabled(enabled: bool) -> void:
 		sas_changed.emit(sas_enabled)
 
 
+func set_throttle_command(cmd: float) -> void:
+	throttle_cmd = clampf(cmd, -1.0, 1.0)
+	_manual_collective_override = false
+
+
 func set_control_inputs(cyc: Vector2, yaw: float, col: float) -> void:
 	cyclic_input = Vector2(clampf(cyc.x, -1.0, 1.0), clampf(cyc.y, -1.0, 1.0))
 	yaw_input = clampf(yaw, -1.0, 1.0)
 	collective = clampf(col, 0.0, 1.0)
+	_manual_collective_override = true
 
 
 func set_wind_field(wf: WindField) -> void:
@@ -233,12 +305,17 @@ func reset_to_pad() -> void:
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	collective = 0.0
+	throttle_cmd = 0.0
+	_manual_collective_override = false
 	cyclic_input = Vector2.ZERO
 	yaw_input = 0.0
 	_disc_tilt = Vector2.ZERO
 	vrs_intensity = 0.0
 	fuel_kg = spec.fuel_capacity_kg * 0.65
 	_pending_cable_forces.clear()
+	_last_cable_tension = 0.0
+	_pending_cable_down_n = 0.0
+	_last_cable_vertical_load_n = 0.0
 	heli_reset.emit()
 
 
@@ -248,6 +325,7 @@ func apply_external_cable_force(world_force: Vector3, world_point: Vector3) -> v
 		return
 	_pending_cable_forces.append({"force": world_force, "point": world_point})
 	_last_cable_tension += world_force.length()
+	_pending_cable_down_n += maxf(-world_force.y, 0.0)
 
 
 ## Clean socket lookup hook for M2 SlingRig & SideHoistRig.
@@ -298,13 +376,27 @@ func _measure_agl() -> float:
 
 
 func _update_rotor_visuals(delta: float) -> void:
-	var omega := (spec.main_rotor_rpm / 60.0) * TAU * rotor_rpm_pct
+	var rpm := maxf(rotor_rpm_pct, 0.0)
+	var omega := (spec.main_rotor_rpm / 60.0) * TAU * rpm
 	var main_sock := get_node_or_null("MainRotorSocket") as Node3D
 	if main_sock != null:
 		main_sock.rotate_y(omega * delta)
 	var tail_sock := get_node_or_null("TailRotorSocket") as Node3D
 	if tail_sock != null:
-		tail_sock.rotate_x(omega * 4.8 * delta)
+		# Non-aliasing 22.7 rad/s (~21.7 deg/frame at 60 FPS) prevents 180 deg wagon-wheel stall.
+		tail_sock.rotate_x(22.7 * rpm * delta)
+		var tail_blades := tail_sock.get_node_or_null("TailRotorBlades") as MeshInstance3D
+		if tail_blades != null and tail_blades.mesh != null and tail_blades.mesh.get_surface_count() > 0:
+			var tmat := tail_blades.mesh.surface_get_material(0) as StandardMaterial3D
+			if tmat != null:
+				tmat.albedo_color.a = lerpf(1.0, 0.38, clampf(rpm, 0.0, 1.0))
+		var tail_disc := tail_sock.get_node_or_null("TailRotorBlurDisc") as MeshInstance3D
+		if tail_disc != null:
+			tail_disc.visible = rpm > 0.2
+			if tail_disc.mesh != null and tail_disc.mesh.get_surface_count() > 0:
+				var dmat := tail_disc.mesh.surface_get_material(0) as StandardMaterial3D
+				if dmat != null:
+					dmat.albedo_color.a = clampf((rpm - 0.2) / 0.8, 0.0, 1.0)
 
 
 func _update_rotor_wash() -> void:

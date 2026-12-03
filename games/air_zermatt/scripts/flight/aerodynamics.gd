@@ -107,14 +107,74 @@ static func compute_torque_pct(
 	return clampf(power_demand * density_penalty * 92.0, 0.0, 125.0)
 
 
+static func compute_hover_collective(
+	spec: HeliSpec,
+	altitude_m: float,
+	total_mass_kg: float,
+	agl_m: float,
+	horiz_airspeed_mps: float,
+	tilt_cos: float = 1.0,
+	extra_vertical_load_n: float = 0.0
+) -> float:
+	var weight_n := total_mass_kg * GRAVITY_MPS2 + maxf(extra_vertical_load_n, 0.0)
+	var eff_cos := maxf(tilt_cos, 0.25)
+	var required_thrust_n := weight_n / eff_cos
+	var alt_scale := altitude_thrust_scale(altitude_m, spec.service_ceiling_m)
+	var ige := ige_multiplier(agl_m, spec.get_rotor_diameter_m())
+	var etl := etl_multiplier(horiz_airspeed_mps)
+	var full_thrust_n := maxf(spec.sea_level_max_thrust_n * alt_scale * ige * etl, 1.0)
+	var pitch_fraction := required_thrust_n / full_thrust_n
+	return clampf((pitch_fraction - 0.08) / 0.92, 0.05, 1.0)
+
+
+static func yaw_aligned_basis(body_basis: Basis) -> Basis:
+	var fwd := Vector3(-body_basis.z.x, 0.0, -body_basis.z.z)
+	if fwd.length_squared() < 1e-6:
+		fwd = Vector3(-body_basis.y.x, 0.0, -body_basis.y.z)
+	if fwd.length_squared() < 1e-6:
+		return Basis.IDENTITY
+	fwd = fwd.normalized()
+	var right := fwd.cross(Vector3.UP).normalized()
+	return Basis(right, Vector3.UP, -fwd)
+
+
 static func compute_parasitic_drag(
 	rel_vel_local: Vector3,
 	air_density: float,
-	spec: HeliSpec
+	spec: HeliSpec,
+	body_basis: Basis = Basis.IDENTITY
 ) -> Vector3:
 	var areas := Vector3(spec.drag_area_side_m2, spec.drag_area_vert_m2, spec.drag_area_front_m2)
-	var drag := Vector3.ZERO
-	drag.x = -0.5 * air_density * areas.x * absf(rel_vel_local.x) * rel_vel_local.x
-	drag.y = -0.5 * air_density * areas.y * absf(rel_vel_local.y) * rel_vel_local.y
-	drag.z = -0.5 * air_density * areas.z * absf(rel_vel_local.z) * rel_vel_local.z
-	return drag
+	if body_basis == Basis.IDENTITY:
+		return Vector3(
+			-0.5 * air_density * areas.x * absf(rel_vel_local.x) * rel_vel_local.x,
+			-0.5 * air_density * areas.y * absf(rel_vel_local.y) * rel_vel_local.y,
+			-0.5 * air_density * areas.z * absf(rel_vel_local.z) * rel_vel_local.z
+		)
+	var yaw_basis := yaw_aligned_basis(body_basis)
+	var world_vel := body_basis * rel_vel_local
+	var yaw_vel := yaw_basis.inverse() * world_vel
+	var yaw_drag := Vector3(
+		-0.5 * air_density * areas.x * absf(yaw_vel.x) * yaw_vel.x,
+		-0.5 * air_density * areas.y * absf(yaw_vel.y) * yaw_vel.y,
+		-0.5 * air_density * areas.z * absf(yaw_vel.z) * yaw_vel.z
+	)
+	return body_basis.inverse() * (yaw_basis * yaw_drag)
+
+
+static func compute_rotor_h_force(
+	yaw_vel: Vector3,
+	air_density: float,
+	spec: HeliSpec
+) -> Vector3:
+	var horiz := Vector2(yaw_vel.x, yaw_vel.z)
+	var horiz_speed := horiz.length()
+	if horiz_speed < 1e-4:
+		return Vector3.ZERO
+	var drag_rise_start_mps := (maxf(spec.vne_kmh, 120.0) * 0.53) / 3.6
+	var excess := maxf(horiz_speed - drag_rise_start_mps, 0.0)
+	var rho_ratio := air_density / ISA_SEA_LEVEL_RHO
+	var rotor_scale := maxf(spec.sea_level_max_thrust_n / 29500.0, 0.5)
+	var f_mag := rho_ratio * rotor_scale * (24.0 * horiz_speed + 9.2 * excess * excess)
+	var dir := horiz / horiz_speed
+	return Vector3(-dir.x * f_mag, 0.0, -dir.y * f_mag)
