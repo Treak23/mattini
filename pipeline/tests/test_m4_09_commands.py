@@ -122,6 +122,7 @@ PIPELINE_ORDER = [
     "manifest",
     "source",
     "derive",
+    "stylized",
 ]
 
 

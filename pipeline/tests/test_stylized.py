@@ -1,0 +1,491 @@
+"""Tests for `mattini.stylized`: deterministic stylized low-poly map emitter."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from mattini import __main__ as cli
+from mattini import boundaries, stylized
+from mattini.world import World, parse_world
+
+_TEST_WORLD_JSON = {
+    "schema": 1,
+    "crs": {"horizontal": "EPSG:2056", "vertical": "EPSG:5728"},
+    "origin_lv95": {"e": 2623000.0, "n": 1096000.0},
+    "height_offset_m": 100.0,
+    "axes": {"x": "+e", "y": "+h", "z": "-n"},
+    "areas": {
+        "village": {
+            "e_min": 2623000.0,
+            "e_max": 2625000.0,
+            "n_min": 1095000.0,
+            "n_max": 1098000.0,
+        }
+    },
+}
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_world(path: Path, payload: dict) -> tuple[Path, World, str]:
+    raw = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    path.write_bytes(raw)
+    return path, parse_world(raw, path), _sha(raw)
+
+
+def _make_synthetic_source(
+    tmp_path: Path,
+    world_payload: dict | None = None,
+) -> tuple[Path, Path, Path, World, str]:
+    """Create a 2-tile fixture: 1 valley tile (2621-1095) + 1 outer tile (2620-1095)."""
+    w_path, world, w_sha = _write_world(
+        tmp_path / "world.json", world_payload or _TEST_WORLD_JSON
+    )
+    src = tmp_path / "source"
+    valley_tile = "2621-1095"  # in VALLEY_FLOOR_TILES
+    outer_tile = "2620-1095"  # outer alpine tile sharing west boundary e=2621000
+    assert valley_tile in boundaries.VALLEY_FLOOR_TILES
+    assert outer_tile not in boundaries.VALLEY_FLOOR_TILES
+
+    for sub in ("terrain", "surfaces", "buildings", "bridges", "infrastructure", "trees"):
+        (src / sub).mkdir(parents=True, exist_ok=True)
+
+    # 1. Terrain: 2621-1095 at 0.5 m (2001x2001) and 2620-1095 at 2.0 m (501x501)
+    # Shared edge at e = 2621000 has smooth curved height h(n) so 10 m midpoints differ from chord
+    e_val = 2621000.0 + np.arange(2001, dtype=np.float64) * 0.5
+    n_val = 1096000.0 - np.arange(2001, dtype=np.float64) * 0.5
+    ev, nv = np.meshgrid(e_val, n_val)
+    h_val = (
+        1700.0 + 0.08 * (ev - 2621000.0) + 15.0 * np.sin((nv - 1095000.0) * 0.015)
+    ).astype(np.float32)
+
+    e_out = 2620000.0 + np.arange(501, dtype=np.float64) * 2.0
+    n_out = 1096000.0 - np.arange(501, dtype=np.float64) * 2.0
+    eo, no = np.meshgrid(e_out, n_out)
+    h_out = (
+        1700.0
+        + 0.08 * (eo - 2621000.0)
+        + 15.0 * np.sin((no - 1095000.0) * 0.015)
+        + 1400.0 * np.maximum(0.0, (2620500.0 - eo) / 500.0)  # rises > 3000 m to the west
+    ).astype(np.float32)
+
+    for tile, arr, spacing in (
+        (valley_tile, h_val, 0.5),
+        (outer_tile, h_out, 2.0),
+    ):
+        raw_f32 = arr.astype("<f4").tobytes()
+        (src / "terrain" / f"{tile}.f32").write_bytes(raw_f32)
+        e_km, n_km = (int(p) for p in tile.split("-"))
+        side = arr.shape[0]
+        meta = {
+            "columns": side,
+            "entry_sha256": "0" * 64,
+            "lv95_box": {
+                "e_max": float((e_km + 1) * 1000),
+                "e_min": float(e_km * 1000),
+                "n_max": float((n_km + 1) * 1000),
+                "n_min": float(n_km * 1000),
+            },
+            "rows": side,
+            "sha256": _sha(raw_f32),
+            "source": "swissalti3d",
+            "spacing_m": spacing,
+            "tile": tile,
+            "world_sha256": w_sha,
+        }
+        (src / "terrain" / f"{tile}.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    # 2. Surfaces: 500x500 at 2.0 m cell_m for compact fast test (still exact 1000 m coverage)
+    for tile in (valley_tile, outer_tile):
+        grid = np.zeros((500, 500), dtype=np.uint8)
+        grid[10:20, :] = 4  # road
+        grid[50:60, :] = 2  # water
+        grid[100:150, 100:150] = 5  # glacier
+        grid[200:250, 200:250] = 1  # rock
+        png_path = src / "surfaces" / f"{tile}_classes.png"
+        Image.fromarray(grid, mode="L").save(png_path)
+        c_sha = _sha(png_path.read_bytes())
+        s_meta = {
+            "cell_m": 2.0,
+            "classes_file": f"{tile}_classes.png",
+            "classes_sha256": c_sha,
+            "columns": 500,
+            "rows": 500,
+            "tile": tile,
+            "world_sha256": w_sha,
+        }
+        (src / "surfaces" / f"{tile}.json").write_text(json.dumps(s_meta), encoding="utf-8")
+
+    # 3. Buildings on valley_tile: 1 unit cube (8 verts, 12 outward CCW tris)
+    p0 = world.to_local(2621500.25, 1095500.25, 1700.0)
+    dx, dy, dz = 10.0, 8.0, 10.0
+    cube_v = np.asarray(
+        [
+            [p0[0], p0[1], p0[2]],
+            [p0[0] + dx, p0[1], p0[2]],
+            [p0[0] + dx, p0[1], p0[2] - dz],
+            [p0[0], p0[1], p0[2] - dz],
+            [p0[0], p0[1] + dy, p0[2]],
+            [p0[0] + dx, p0[1] + dy, p0[2]],
+            [p0[0] + dx, p0[1] + dy, p0[2] - dz],
+            [p0[0], p0[1] + dy, p0[2] - dz],
+        ],
+        dtype="<f4",
+    )
+    # Outward CCW triangles (right-handed +Y up, -Z north, +X east)
+    cube_t = np.asarray(
+        [
+            [4, 5, 6],
+            [4, 6, 7],  # top (+Y roof)
+            [0, 2, 1],
+            [0, 3, 2],  # bottom (-Y)
+            [0, 1, 5],
+            [0, 5, 4],  # south (+Z)
+            [1, 2, 6],
+            [1, 6, 5],  # east (+X)
+            [2, 3, 7],
+            [2, 7, 6],  # north (-Z)
+            [3, 0, 4],
+            [3, 4, 7],  # west (-X)
+        ],
+        dtype="<u4",
+    )
+    b_bin = cube_v.tobytes() + cube_t.tobytes()
+    (src / "buildings" / f"{valley_tile}.bin").write_bytes(b_bin)
+    (src / "buildings" / f"{valley_tile}.json").write_text(
+        json.dumps(
+            {
+                "building_count": 1,
+                "sha256": _sha(b_bin),
+                "tile": valley_tile,
+                "triangle_count": len(cube_t),
+                "vertex_count": len(cube_v),
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 4. Bridges on valley_tile: reuse same closed box shifted +20 m in x
+    br_v = cube_v.copy()
+    br_v[:, 0] += 20.0
+    br_bin = br_v.tobytes() + cube_t.tobytes()
+    (src / "bridges" / f"{valley_tile}.bin").write_bytes(br_bin)
+    (src / "bridges" / f"{valley_tile}.json").write_text(
+        json.dumps(
+            {
+                "bridges": 1,
+                "sha256": _sha(br_bin),
+                "tile": valley_tile,
+                "triangles": len(cube_t),
+                "vertices": len(br_v),
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 5. Infrastructure on valley_tile: 2 parallel cable runs (3-ring segments spanning 120 m)
+    # plus 2 landmarks (heliport + hut)
+    inf_dtype = stylized.VERTEX_DTYPE
+    inf_verts = np.zeros(12, dtype=inf_dtype)
+    for ring_idx, (rx, ry, rz) in enumerate(
+        [
+            (-1500.0, 1800.0, 500.0),
+            (-1380.0, 1850.0, 500.0),  # 130 m span (run 1)
+            (-1500.0, 1800.0, 502.5),
+            (-1380.0, 1850.0, 502.5),  # parallel cable 2.5 m away (should deduplicate)
+        ]
+    ):
+        base = ring_idx * 3
+        for k, (ox, oy) in enumerate(((-0.05, -0.05), (0.05, -0.05), (0.0, 0.05))):
+            inf_verts[base + k] = (rx + ox, ry + oy, rz, 88, 94, 100, 1)
+    inf_tris = np.asarray([[0, 1, 4], [0, 4, 3], [6, 7, 10], [6, 10, 9]], dtype="<u4")
+    inf_bin = inf_verts.tobytes() + inf_tris.tobytes()
+    (src / "infrastructure" / f"{valley_tile}.bin").write_bytes(inf_bin)
+    (src / "infrastructure" / f"{valley_tile}.json").write_text(
+        json.dumps(
+            {
+                "landmarks": [
+                    {
+                        "elevation_m": 1620,
+                        "kind": "heliport",
+                        "local": [1371.77, 1620.55, -1574.69],
+                        "name": "Heliport Zermatt",
+                    },
+                    {
+                        "elevation_m": 2800,
+                        "kind": "hut",
+                        "local": [-1500.0, 2800.0, 500.0],
+                        "name": "Test Alpine Hut",
+                    },
+                ],
+                "sha256": _sha(inf_bin),
+                "tile": valley_tile,
+                "triangles": len(inf_tris),
+                "vertices": len(inf_verts),
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 6. Trees on valley_tile: 4 trees (2 inside same 24 m cell -> thinned to tallest)
+    t_loc1 = world.to_local(2621210.0, 1095510.0, 1750.0)
+    t_loc2 = world.to_local(2621215.0, 1095515.0, 1750.0)  # same 24 m cell
+    t_loc3 = world.to_local(2621410.0, 1095510.0, 1950.0)  # timberline larch zone
+    trees_arr = np.asarray(
+        [
+            [t_loc1[0], t_loc1[1], t_loc1[2], 12.0, 2.5],
+            [t_loc2[0], t_loc2[1], t_loc2[2], 24.0, 3.0],
+            [t_loc3[0], t_loc3[1], t_loc3[2], 16.0, 2.0],
+        ],
+        dtype="<f4",
+    )
+    t_bin = trees_arr.tobytes()
+    (src / "trees" / f"{valley_tile}.bin").write_bytes(t_bin)
+    (src / "trees" / f"{valley_tile}.json").write_text(
+        json.dumps(
+            {
+                "sha256": _sha(t_bin),
+                "tile": valley_tile,
+                "tree_count": len(trees_arr),
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 7. Surroundings: 21x21 @ 50 m (5x5 after stride 4 = 200 m) with central NaN cutout
+    sur_dir = tmp_path / "surroundings"
+    sur_dir.mkdir()
+    sur_arr = np.full((21, 21), 2400.0, dtype=np.float32)
+    sur_arr[8:13, 8:13] = np.nan
+    sur_bytes = sur_arr.astype("<f4").tobytes()
+    (sur_dir / "municipality.f32").write_bytes(sur_bytes)
+    (sur_dir / "municipality.json").write_text(
+        json.dumps(
+            {
+                "columns": 21,
+                "file": "surroundings/municipality.f32",
+                "lv95_box": {
+                    "e_max": 2623000.0,
+                    "e_min": 2622000.0,
+                    "n_max": 1097000.0,
+                    "n_min": 1096000.0,
+                },
+                "rows": 21,
+                "sha256": _sha(sur_bytes),
+                "spacing_m": 50.0,
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    return w_path, src, sur_dir, world, w_sha
+
+
+def test_stylized_deterministic_and_cli(tmp_path: Path):
+    """Re-running `stylized` produces byte-identical binaries and manifest.json."""
+    w_path, src, sur_dir, _, w_sha = _make_synthetic_source(tmp_path)
+    out_a = tmp_path / "out_a"
+    out_b = tmp_path / "out_b"
+
+    # Seed stale files to verify pruning
+    (out_a / "terrain").mkdir(parents=True)
+    (out_a / "terrain" / "stale.bin").write_bytes(b"stale")
+    (out_a / "terrain" / "stale.bin.123.part").write_bytes(b"part")
+
+    rc = cli.main(
+        [
+            "stylized",
+            "--profile",
+            "stylized_lowpoly",
+            "--source-root",
+            str(src),
+            "--surroundings-dir",
+            str(sur_dir),
+            "--world",
+            str(w_path),
+            "--out",
+            str(out_a),
+            "--workers",
+            "1",
+        ]
+    )
+    assert rc == 0
+    assert not (out_a / "terrain" / "stale.bin").exists()
+    assert not (out_a / "terrain" / "stale.bin.123.part").exists()
+
+    stylized.build_stylized(
+        world_path=w_path,
+        source_root=src,
+        surroundings_dir=sur_dir,
+        out_dir=out_b,
+        workers=1,
+    )
+
+    files_a = sorted(p.relative_to(out_a).as_posix() for p in out_a.rglob("*") if p.is_file())
+    files_b = sorted(p.relative_to(out_b).as_posix() for p in out_b.rglob("*") if p.is_file())
+    assert files_a == files_b
+    for rel in files_a:
+        assert (out_a / rel).read_bytes() == (out_b / rel).read_bytes(), rel
+
+    manifest = json.loads((out_a / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == 1
+    assert manifest["profile"] == "stylized_lowpoly"
+    assert manifest["world_sha256"] == w_sha
+    assert manifest["world"] == _TEST_WORLD_JSON
+    assert manifest["surroundings"] is not None
+    assert (out_a / manifest["surroundings"]["file"]).is_file()
+
+
+def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
+    """10 m valley and 20 m outer tiles share bit-identical boundary & midpoint vertices."""
+    w_path, src, sur_dir, world, _ = _make_synthetic_source(tmp_path)
+    out = tmp_path / "out"
+    stylized.build_stylized(
+        world_path=w_path,
+        source_root=src,
+        surroundings_dir=sur_dir,
+        out_dir=out,
+        workers=1,
+    )
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    t_chunks = manifest["terrain"]["chunks"]
+    assert len(t_chunks) == 1  # both 2620-1095 and 2621-1095 lie in r_2620_1095
+    c_meta = t_chunks[0]
+    raw = (out / c_meta["file"]).read_bytes()
+    assert _sha(raw) == c_meta["sha256"]
+    vc = c_meta["vertices"]
+    tc = c_meta["triangles"]
+    assert len(raw) == vc * 16 + tc * 12
+
+    verts = np.frombuffer(raw[: vc * 16], dtype=stylized.VERTEX_DTYPE)
+    tris = np.frombuffer(raw[vc * 16 :], dtype="<u4").reshape(tc, 3)
+
+    # Check shared x = 2621000 - 2623000 = -2000.0 boundary vertices on top terrain triangles
+    a = np.column_stack([verts["x"][tris[:, 0]], verts["y"][tris[:, 0]], verts["z"][tris[:, 0]]])
+    b = np.column_stack([verts["x"][tris[:, 1]], verts["y"][tris[:, 1]], verts["z"][tris[:, 1]]])
+    c = np.column_stack([verts["x"][tris[:, 2]], verts["y"][tris[:, 2]], verts["z"][tris[:, 2]]])
+    norms = np.cross(b - a, c - a)
+    assert np.all(norms[:, 1] >= -1e-4)  # horizontal & upward faces have ny >= 0 (skirts ny ~ 0)
+    top_v_ids = np.unique(tris[norms[:, 1] > 1e-3].ravel())
+    top_verts = verts[top_v_ids]
+
+    on_seam = np.isclose(top_verts["x"], -2000.0, atol=1e-4)
+    seam_z = top_verts["z"][on_seam]
+    seam_y = top_verts["y"][on_seam]
+    # Every z step along seam at 10 m resolution should have matching y across both tiles
+    z_to_ys: dict[float, set[float]] = {}
+    for z_val, y_val in zip(seam_z.tolist(), seam_y.tolist(), strict=True):
+        z_to_ys.setdefault(round(z_val, 3), set()).add(y_val)
+    assert len(z_to_ys) == 101  # 0..1000 m every 10 m (51 20m verts + 50 stitched midpoints)
+    for z_key, ys in z_to_ys.items():
+        assert len(ys) == 1, f"boundary mismatch at z={z_key}: {ys}"
+
+    # Verify curated colors exist: road/glacier/water/meadow
+    mats = set(verts["a"].tolist())
+    assert stylized.MAT_TERRAIN_MATTE in mats
+    assert stylized.MAT_TERRAIN_GLACIER in mats
+    assert stylized.MAT_TERRAIN_WATER in mats
+    assert stylized.MAT_TERRAIN_ROAD in mats
+    _ = world
+
+
+def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
+    """Buildings distinguish roofs/walls, cables emit deduped markers, trees snap cleanly."""
+    w_path, src, sur_dir, _, _ = _make_synthetic_source(tmp_path)
+    out = tmp_path / "out"
+    stylized.build_stylized(
+        world_path=w_path,
+        source_root=src,
+        surroundings_dir=sur_dir,
+        out_dir=out,
+        workers=1,
+    )
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+
+    # Buildings: roof triangles use dark slate (a == MAT_TERRAIN_ROAD), walls use timber/stone
+    b_meta = manifest["buildings"]["chunks"][0]
+    b_raw = (out / b_meta["file"]).read_bytes()
+    b_verts = np.frombuffer(b_raw[: b_meta["vertices"] * 16], dtype=stylized.VERTEX_DTYPE)
+    assert set(b_verts["a"].tolist()) == {stylized.MAT_TERRAIN_MATTE, stylized.MAT_TERRAIN_ROAD}
+
+    # Bridges
+    br_meta = manifest["bridges"]["chunks"][0]
+    assert br_meta["bridges"] == 1
+
+    # Cable markers: 2 parallel 130 m spans 2.5 m apart deduplicate into one line of markers
+    markers = manifest["infrastructure"]["cable_marker_positions"]
+    assert 1 <= len(markers) <= 3
+    for m in markers:
+        assert -1500.0 < m[0] < -1380.0
+        assert 1800.0 < m[1] < 1850.0
+
+    # Landmarks
+    assert [lm["name"] for lm in manifest["landmarks"]] == [
+        "Heliport Zermatt",
+        "Test Alpine Hut",
+    ]
+
+    # Trees: 2 trees in same 24 m cell thinned to tallest (24 m) + 1 timberline tree = 2 trees
+    t_meta = manifest["trees"]
+    assert t_meta["format"] == "stylized-trees-f32x4-le"
+    assert t_meta["count"] == 2
+    t_raw = (out / t_meta["file"]).read_bytes()
+    t_arr = np.frombuffer(t_raw, dtype="<f4").reshape(-1, 4)
+    heights_encoded = sorted(int(np.floor(val)) for val in t_arr[:, 3])
+    assert heights_encoded == [16, 24]
+    # Tree y snapped to terrain (~1700 - 100 height_offset - 0.35 embed = ~1600)
+    assert np.all((t_arr[:, 1] > 1580.0) & (t_arr[:, 1] < 1660.0))
+
+
+def test_stylized_refusals(tmp_path: Path):
+    """Bad world axes, unsupported profile, or SHA-256 mismatch refuse cleanly."""
+    bad_world = dict(_TEST_WORLD_JSON)
+    bad_world["axes"] = {"x": "-e", "y": "+h", "z": "-n"}  # mirrored -> ValueError in parse_world
+    w_path, src, sur_dir, _, _ = _make_synthetic_source(tmp_path)
+    bad_w = tmp_path / "bad_world.json"
+    bad_w.write_text(json.dumps(bad_world), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        stylized.build_stylized(world_path=bad_w, source_root=src, surroundings_dir=sur_dir)
+
+    with pytest.raises(stylized.StylizedError, match="unsupported profile"):
+        stylized.build_stylized(
+            world_path=w_path,
+            source_root=src,
+            surroundings_dir=sur_dir,
+            out_dir=tmp_path / "out_bad",
+            profile="realistic",
+        )
+
+    # Corrupt terrain .f32 -> StylizedError naming file
+    f32 = src / "terrain" / "2621-1095.f32"
+    f32.write_bytes(b"\x00" * f32.stat().st_size)
+    rc = cli.main(
+        [
+            "stylized",
+            "--world",
+            str(w_path),
+            "--source-root",
+            str(src),
+            "--surroundings-dir",
+            str(sur_dir),
+            "--out",
+            str(tmp_path / "out_corrupt"),
+            "--workers",
+            "1",
+        ]
+    )
+    assert rc == 1
