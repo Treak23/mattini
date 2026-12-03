@@ -249,14 +249,26 @@ func step_rig(dt: float, wind_vel: Vector3 = Vector3.ZERO) -> Dictionary:
 	var heli_ang := _read_vec3_prop(heli_body, "angular_velocity", Vector3.ZERO)
 	var heli_xform := heli_body.global_transform if heli_body != null else Transform3D.IDENTITY
 
+	# Keep visual VerletCable anchored at true SideHoistSocket (+1.18 m), while
+	# clamping the physics lever arm in SIDE_HOIST mode to mimic hydraulic roll trim.
+	var raw_local := get_mount_local_offset()
+	var physics_attach_local := raw_local
+	if rig_type == RigType.SIDE_HOIST:
+		physics_attach_local = Vector3(
+			clampf(raw_local.x, -0.18, 0.18),
+			0.0,
+			raw_local.z * 0.25
+		)
+	var physics_mount_world := heli_xform.origin + heli_xform.basis * physics_attach_local
+
 	var heli_params := {
 		"pos": heli_xform.origin,
 		"vel": heli_vel,
 		"basis": heli_xform.basis,
 		"ang_vel": heli_ang,
-		"attach_local": get_mount_local_offset(),
+		"attach_local": physics_attach_local,
 		"mass_kg": heli_mass,
-		"inertia_local": Vector3(3600.0, 5200.0, 4400.0),
+		"inertia_local": Vector3(3800.0, 5400.0, 4200.0),
 	}
 	var load_params := {
 		"pos": active_load.global_position,
@@ -274,11 +286,11 @@ func step_rig(dt: float, wind_vel: Vector3 = Vector3.ZERO) -> Dictionary:
 	var load_drag_force: Vector3 = res["load_drag_force_n"]
 
 	if heli_body != null and heli_body.has_method("apply_external_cable_force"):
-		heli_body.apply_external_cable_force(heli_force, mount_world)
+		heli_body.apply_external_cable_force(heli_force, physics_mount_world)
 	elif heli_body is RigidBody3D:
 		(heli_body as RigidBody3D).apply_force(
 			heli_force,
-			mount_world - heli_body.global_position
+			physics_mount_world - heli_body.global_position
 		)
 
 	var load_attach := active_load.get_hook_global_position()
