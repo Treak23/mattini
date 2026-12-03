@@ -3,6 +3,7 @@ extends CanvasLayer
 ## Holdable diegetic kneeboard tablet + job dispatcher + 1-line radio subtitle (SPEC §8).
 
 signal job_dispatch_requested(job_id: int)
+signal world_switch_requested
 
 var target_heli: HeliBody
 var brand: BrandCatalog
@@ -20,6 +21,7 @@ var _subtitle_timer: float = 0.0
 var _forced_open: bool = false
 var _job_state: Dictionary = {}
 var _dispatch_buttons: Array[Button] = []
+var _world_switch_button: Button = null
 
 
 func _ready() -> void:
@@ -64,6 +66,29 @@ func set_job_state(state: Dictionary) -> void:
 
 func get_dispatch_buttons() -> Array[Button]:
 	return _dispatch_buttons
+
+
+func get_world_switch_button() -> Button:
+	return _world_switch_button
+
+
+func set_world_switch_state(world_name: String, can_switch_to_stylized: bool) -> void:
+	if world_name == "stylized_zermatt":
+		world_label_text = "Stylized Zermatt Valley"
+		if _world_switch_button != null:
+			_world_switch_button.disabled = false
+			_world_switch_button.text = "F2: Switch to Alpine Proving Ground"
+	else:
+		world_label_text = "Alpine Proving Ground"
+		if _world_switch_button != null:
+			_world_switch_button.disabled = not can_switch_to_stylized
+			_world_switch_button.text = (
+				"F2: Switch to Stylized Zermatt Valley"
+				if can_switch_to_stylized
+				else "F2: Stylized Zermatt (No Manifest)"
+			)
+	if _tablet_panel != null and _tablet_panel.visible:
+		_refresh_tablet()
 
 
 func _refresh_job_label() -> void:
@@ -111,15 +136,32 @@ func _refresh_tablet() -> void:
 
 	var nav_lines := PackedStringArray(["LANDMARKS & PADS:"])
 	var hpos := target_heli.global_position
+	var entries: Array[Dictionary] = []
 	for lm in landmarks:
-		var lpos: Vector3 = lm["pos"]
+		var pos_v: Variant = lm.get("pos", lm.get("local", Vector3.ZERO))
+		if not (pos_v is Vector3):
+			continue
+		var lpos: Vector3 = pos_v
 		var dist_m := Vector2(lpos.x - hpos.x, lpos.z - hpos.z).length()
+		var alt_val: float = float(lm.get("alt_m", lm.get("elevation_m", lpos.y)))
+		entries.append({
+			"name": str(lm.get("name", "Site")),
+			"pos": lpos,
+			"alt_m": alt_val,
+			"dist_m": dist_m,
+		})
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist_m"]) < float(b["dist_m"])
+	)
+	for entry in entries.slice(0, 6):
+		var lpos: Vector3 = entry["pos"]
+		var dist_m := float(entry["dist_m"])
 		var brg := rad_to_deg(atan2(lpos.x - hpos.x, -(lpos.z - hpos.z)))
 		if brg < 0.0:
 			brg += 360.0
 		nav_lines.append(
 			"- %s (%dm): %.1f km @ %03d deg"
-			% [lm["name"], roundi(float(lm["alt_m"])), dist_m / 1000.0, roundi(brg)]
+			% [entry["name"], roundi(float(entry["alt_m"])), dist_m / 1000.0, roundi(brg)]
 		)
 	_nav_label.text = "\n".join(nav_lines)
 
@@ -183,6 +225,12 @@ func _build_ui() -> void:
 		btn.pressed.connect(func() -> void: job_dispatch_requested.emit(job_num))
 		btn_row.add_child(btn)
 		_dispatch_buttons.append(btn)
+
+	_world_switch_button = Button.new()
+	_world_switch_button.name = "WorldSwitchButton"
+	_world_switch_button.text = "F2: Switch World"
+	_world_switch_button.pressed.connect(func() -> void: world_switch_requested.emit())
+	vbox.add_child(_world_switch_button)
 
 	_nav_label = Label.new()
 	_nav_label.add_theme_font_size_override("font_size", 14)

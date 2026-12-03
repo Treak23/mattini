@@ -27,10 +27,11 @@ func test_main_wires_winch_controller_and_kneeboard_dispatchers() -> void:
 	assert_almost_eq(tower.mass, 800.0, 0.1)
 
 	# Hook tower onto belly sling at taut 25 m length and step Jolt physics
+	var pad_pos := main.heli.spawn_transform.origin
 	main.heli.read_player_input = false
-	main.heli.global_position = Vector3(0.0, 1652.0, 0.0)
+	main.heli.global_position = pad_pos + Vector3(0.0, 32.0, 0.0)
 	main.heli.set_control_inputs(Vector2.ZERO, 0.0, 0.65)
-	tower.global_position = Vector3(0.0, 1624.8, 0.0)
+	tower.global_position = pad_pos + Vector3(0.0, 4.8, 0.0)
 	main.winch_controller.active_rig.hook_load(tower, 25.0)
 
 	for _i in range(20):

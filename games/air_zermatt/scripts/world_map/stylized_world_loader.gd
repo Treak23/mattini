@@ -161,6 +161,7 @@ var manifest: StylizedWorldManifest = null
 var focus_target: Node3D = null
 var heliport_position := DEFAULT_HELIPORT_POS
 var hut_pads: Array = []
+var wind_field: WindField = WindField.new()
 
 var _terrain_material: ShaderMaterial = null
 var _infra_material: ShaderMaterial = null
@@ -178,6 +179,27 @@ var _collidable_chunks: Array = []
 
 func _ready() -> void:
 	set_process(true)
+	wind_field.set_terrain_sampler(Callable(self, "sample_height_at"))
+
+
+## Queries stylized terrain/pad elevation at (x, z) via Jolt Physics raycast.
+func sample_height_at(x: float, z: float) -> float:
+	if is_inside_tree() and get_world_3d() != null:
+		var space := get_world_3d().direct_space_state
+		if space != null:
+			var params := PhysicsRayQueryParameters3D.create(
+				Vector3(x, 5000.0, z),
+				Vector3(x, -100.0, z)
+			)
+			var res := space.intersect_ray(params)
+			if not res.is_empty():
+				return float((res["position"] as Vector3).y)
+	return heliport_position.y
+
+
+## Vector3 wrapper for `sample_height_at` compatible with WinchController/CargoLoad.
+func sample_height_at_pos(pos: Vector3) -> float:
+	return sample_height_at(pos.x, pos.z)
 
 
 func _process(delta: float) -> void:

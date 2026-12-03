@@ -134,6 +134,26 @@ func start_job(job_type: JobType) -> void:
 	job_started.emit(job_type, get_job_title(job_type))
 
 
+func reset_job() -> void:
+	damage_tracker.reset()
+	active_job = 0
+	status = JobStatus.IDLE
+	stage = "IDLE"
+	instruction = ""
+	elapsed_s = 0.0
+	comfort_score = 100.0
+	current_waypoint_idx = 0
+	viewpoint_dwell_s = 0.0
+	board_timer_s = 0.0
+	load_hooked = false
+	load_delivered = false
+	patient_boarded = false
+	active_rig_required = "none"
+	required_cable_length_m = 0.0
+	base_payout_chf = 0
+	_comfort_warn_cooldown_s = 0.0
+
+
 func get_job_title(job_type: int) -> String:
 	match job_type:
 		JobType.VIP_SIGHTSEEING:

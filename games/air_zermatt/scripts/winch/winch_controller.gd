@@ -61,6 +61,26 @@ func setup(
 	_initialized = true
 
 
+func set_terrain_height_query(p_height_query: Callable) -> void:
+	_ensure_children()
+	terrain_height_query = p_height_query
+	sling_rig.terrain_height_query = terrain_height_query
+	hoist_rig.terrain_height_query = terrain_height_query
+	mission_spawner.terrain_height_query = terrain_height_query
+
+
+func reset_active_job() -> void:
+	_ensure_children()
+	sling_rig.unhook_load()
+	hoist_rig.unhook_load()
+	mission_spawner.reset_jobs()
+	if camera_rig != null:
+		camera_rig.set_winch_focus(false, 0.0, Vector3.ZERO)
+	if heli != null:
+		heli.set_cable_readout(0.0, 0.0)
+	_sync_kneeboard_job()
+
+
 func configure_from_landmarks(landmarks: Array, heliport_pos: Vector3) -> void:
 	_ensure_children()
 	mission_spawner.configure_from_landmarks(landmarks, heliport_pos)

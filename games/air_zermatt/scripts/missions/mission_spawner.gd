@@ -48,15 +48,26 @@ func configure_from_landmarks(landmarks: Array, heliport_pos: Vector3) -> void:
 		if not (lm is Dictionary):
 			continue
 		var kind := str(lm.get("kind", ""))
-		var pos_val: Variant = lm.get("position", Vector3.ZERO)
+		var pos_val: Variant = lm.get("local", lm.get("position", lm.get("pos", Vector3.ZERO)))
 		var pos: Vector3 = pos_val if pos_val is Vector3 else Vector3.ZERO
-		var entry := {"name": str(lm.get("name", "Alpine Site")), "pos": pos}
-		if kind == "hut":
+		var dist_h := Vector2(pos.x - heliport_pos.x, pos.z - heliport_pos.z).length()
+		var entry := {
+			"name": str(lm.get("name", "Alpine Site")),
+			"pos": pos,
+			"dist": dist_h,
+		}
+		if kind == "hut" and dist_h >= 600.0:
 			huts.append(entry)
-		elif kind == "peak":
+		elif kind == "peak" and dist_h >= 600.0:
 			peaks.append(entry)
-		elif kind == "pass":
+		elif kind == "pass" and dist_h >= 800.0:
 			passes.append(entry)
+
+	var by_dist := func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist"]) < float(b["dist"])
+	huts.sort_custom(by_dist)
+	peaks.sort_custom(by_dist)
+	passes.sort_custom(by_dist)
 
 	var hut_pos: Vector3 = (
 		huts[0]["pos"] as Vector3
@@ -68,7 +79,8 @@ func configure_from_landmarks(landmarks: Array, heliport_pos: Vector3) -> void:
 		if not passes.is_empty()
 		else heliport_pos + Vector3(-850.0, 1180.0, -950.0)
 	)
-	var collar_pos: Vector3 = hut_pos + Vector3(24.0, 0.0, 18.0)
+	# Keep construction collar cleanly on the 12 m x 12 m hut pad surface (+0.05 m).
+	var collar_pos: Vector3 = hut_pos + Vector3(3.2, 0.05, 2.8)
 
 	var vps: Array[Dictionary] = []
 	for p in peaks.slice(0, 3):
@@ -88,7 +100,7 @@ func configure_from_landmarks(landmarks: Array, heliport_pos: Vector3) -> void:
 
 	configure_world_sites({
 		"valley_pad": heliport_pos,
-		"construction_pickup": heliport_pos + Vector3(22.0, 0.0, 14.0),
+		"construction_pickup": heliport_pos + Vector3(7.5, 0.05, 7.5),
 		"hut_pad": hut_pos,
 		"construction_collar": collar_pos,
 		"rescue_cliff": rescue_pos,
@@ -188,6 +200,16 @@ func clear_props() -> void:
 	_valley_marshaller = null
 	_site_marshaller = null
 	_collar_prop = null
+
+
+func reset_jobs() -> void:
+	_ensure_core()
+	clear_props()
+	pickup_zone.reset()
+	drop_zone.reset()
+	pickup_zone.set_active(false)
+	drop_zone.set_active(false)
+	jobs.reset_job()
 
 
 func _spawn_cargo(type: LoadMeshBuilder.LoadType, pos: Vector3) -> CargoLoad:
