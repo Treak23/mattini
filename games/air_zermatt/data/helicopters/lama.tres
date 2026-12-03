@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="HeliSpec" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/flight/heli_spec.gd" id="1_spec"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "lama"
+role_label = "Starter Classic"
+mass_empty_kg = 1020.0
+max_takeoff_weight_kg = 1950.0
+rotor_radius_m = 5.51
+blade_count = 3
+main_rotor_rpm = 358.0
+max_power_kw = 404.0
+service_ceiling_m = 5400.0
+sea_level_max_thrust_n = 24800.0
+cyclic_authority = 5900.0
+roll_authority = 4800.0
+yaw_authority = 5400.0
+sas_pitch_gain = 2400.0
+sas_roll_gain = 2000.0
+sas_yaw_gain = 3000.0
+sas_level_gain = 1900.0
+fuel_capacity_kg = 450.0
+fuel_burn_kg_per_min = 2.4
+vne_kmh = 210.0
+drag_area_front_m2 = 1.85
+drag_area_side_m2 = 4.5
+drag_area_vert_m2 = 6.2
+skid_height_m = 0.0
+cockpit_seat_offset = Vector3(0.32, 1.52, -1.05)

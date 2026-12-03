@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="HeliSpec" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/flight/heli_spec.gd" id="1_spec"]
+
+[resource]
+script = ExtResource("1_spec")
+id = "bell429"
+role_label = "Twin-Engine Flagship"
+mass_empty_kg = 1925.0
+max_takeoff_weight_kg = 3175.0
+rotor_radius_m = 5.486
+blade_count = 4
+main_rotor_rpm = 395.0
+max_power_kw = 820.0
+service_ceiling_m = 6100.0
+sea_level_max_thrust_n = 41500.0
+cyclic_authority = 8200.0
+roll_authority = 6800.0
+yaw_authority = 7600.0
+sas_pitch_gain = 3800.0
+sas_roll_gain = 3400.0
+sas_yaw_gain = 4200.0
+sas_level_gain = 3200.0
+fuel_capacity_kg = 650.0
+fuel_burn_kg_per_min = 3.6
+vne_kmh = 287.0
+drag_area_front_m2 = 2.2
+drag_area_side_m2 = 6.4
+drag_area_vert_m2 = 8.4
+skid_height_m = 0.0
+cockpit_seat_offset = Vector3(0.38, 1.6, -1.1)

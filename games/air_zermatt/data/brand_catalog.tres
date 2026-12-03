@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="BrandCatalog" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/brand_catalog.gd" id="1_brand"]
+
+[resource]
+script = ExtResource("1_brand")
+company_name = "Air Zermatt"
+home_base_name = "Zermatt Heliport"
+default_registration = "HB-ZAZ"
+primary_red = Color(0.839216, 0.121569, 0.14902, 1)
+secondary_white = Color(0.956863, 0.964706, 0.972549, 1)
+slate_dark = Color(0.117647, 0.141176, 0.168627, 1)
+canopy_tint = Color(0.16, 0.25, 0.33, 0.22)
+attribution_text = "© swisstopo"
+aircraft_names = {
+"bell429": "Bell 429",
+"h125": "Airbus H125",
+"h130": "Airbus H130",
+"lama": "SA 315B Lama"
+}
+aircraft_registrations = {
+"bell429": "HB-ZRM",
+"h125": "HB-ZAZ",
+"h130": "HB-ZSU",
+"lama": "HB-XSA"
+}

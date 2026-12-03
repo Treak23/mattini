@@ -1,0 +1,406 @@
+class_name HeliBody
+extends RigidBody3D
+## Sim-cade helicopter RigidBody3D under Jolt Physics (SPEC §5).
+
+signal sas_changed(enabled: bool)
+signal heli_reset
+
+@export var spec: HeliSpec
+@export var brand: BrandCatalog
+@export var sas_enabled: bool = true
+@export var read_player_input: bool = true
+
+var collective: float = 0.0
+var cyclic_input: Vector2 = Vector2.ZERO
+var yaw_input: float = 0.0
+var fuel_kg: float = 0.0
+var rotor_rpm_pct: float = 1.0
+var cable_length_m: float = 0.0
+var cable_tension_n: float = 0.0
+var vrs_intensity: float = 0.0
+var torque_pct: float = 0.0
+var agl_m: float = 0.0
+var asl_m: float = 0.0
+var airspeed_kmh: float = 0.0
+var vario_mps: float = 0.0
+var current_wind: Vector3 = Vector3.ZERO
+var spawn_transform: Transform3D = Transform3D.IDENTITY
+
+var _disc_tilt: Vector2 = Vector2.ZERO
+var _wind_field: WindField = WindField.new()
+var _sim_time: float = 0.0
+var _visuals: Dictionary = {}
+var _ige_ray: RayCast3D
+var _rotor_wash: GPUParticles3D
+var _pending_cable_forces: Array[Dictionary] = []
+var _last_cable_tension: float = 0.0
+
+
+func _ready() -> void:
+	if spec == null:
+		spec = ResourceLoader.load("res://data/helicopters/h125.tres") as HeliSpec
+	if spec == null:
+		spec = HeliSpec.new()
+	if brand == null:
+		brand = BrandCatalog.load_default()
+
+	mass = spec.get_default_payload_mass_kg(0.65)
+	fuel_kg = spec.fuel_capacity_kg * 0.65
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3(0.0, 0.85, 0.0)
+	linear_damp = 0.0
+	angular_damp = 0.0
+	can_sleep = false
+
+	if physics_material_override == null:
+		var pmat := PhysicsMaterial.new()
+		pmat.friction = 0.85
+		pmat.bounce = 0.04
+		physics_material_override = pmat
+
+	spawn_transform = global_transform
+	_ensure_colliders()
+	_ensure_sockets()
+	_visuals = H125MeshBuilder.build_h125_visuals(self, brand, spec)
+	_ensure_ige_ray()
+	_ensure_rotor_wash()
+
+
+func _physics_process(delta: float) -> void:
+	_sim_time += delta
+	if read_player_input:
+		_poll_inputs(delta)
+
+	var alt_m := global_position.y
+	asl_m = alt_m
+	current_wind = _wind_field.sample_wind(global_position, _sim_time)
+	var rel_vel := linear_velocity - current_wind
+	var local_vel := global_basis.inverse() * rel_vel
+	airspeed_kmh = rel_vel.length() * 3.6
+	vario_mps = linear_velocity.y
+
+	agl_m = _measure_agl()
+	var horiz_air := Vector2(rel_vel.x, rel_vel.z).length()
+	vrs_intensity = Aerodynamics.vrs_intensity(linear_velocity.y, horiz_air)
+
+	# Burn fuel gently with collective power.
+	var burn_rate := (spec.fuel_burn_kg_per_min / 60.0) * (0.35 + 0.65 * collective)
+	fuel_kg = maxf(fuel_kg - burn_rate * delta, 0.0)
+	var active_mass := spec.mass_empty_kg + 85.0 + fuel_kg
+	if absf(mass - active_mass) > 2.0:
+		mass = active_mass
+
+	# Smooth rotor disc tilt.
+	var max_tilt := 0.24
+	var target_tilt := cyclic_input * max_tilt
+	_disc_tilt = _disc_tilt.lerp(target_tilt, clampf(delta * 9.0, 0.0, 1.0))
+
+	# Main rotor thrust vector tilted by cyclic in helicopter local frame.
+	var thrust_mag := Aerodynamics.compute_thrust_n(
+		spec, alt_m, collective, agl_m, horiz_air, vrs_intensity
+	)
+	if fuel_kg <= 0.01:
+		thrust_mag *= 0.15
+	torque_pct = Aerodynamics.compute_torque_pct(collective, alt_m, mass, spec)
+
+	var disc_basis := (
+		Basis(Vector3.RIGHT, -_disc_tilt.y) * Basis(Vector3.BACK, -_disc_tilt.x)
+	)
+	var local_thrust := disc_basis * Vector3.UP * thrust_mag
+	var world_thrust := global_basis * local_thrust
+	apply_central_force(world_thrust)
+
+	# Parasitic aerodynamic drag in local airflow frame.
+	var rho := Aerodynamics.isa_air_density(alt_m)
+	var local_drag := Aerodynamics.compute_parasitic_drag(local_vel, rho, spec)
+	apply_central_force(global_basis * local_drag)
+
+	# Rotational torques (cyclic, yaw, weathervane, SAS, VRS buffet).
+	var local_torque := _compute_rotational_torque(local_vel)
+	apply_torque(global_basis * local_torque)
+
+	# Apply any pending M2 external winch/sling forces.
+	cable_tension_n = _last_cable_tension
+	_last_cable_tension = 0.0
+	for item in _pending_cable_forces:
+		var wf: Vector3 = item["force"]
+		var wp: Vector3 = item["point"]
+		apply_force(wf, wp - global_position)
+	_pending_cable_forces.clear()
+
+	_update_rotor_visuals(delta)
+	_update_rotor_wash()
+
+
+func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
+	var torque := Vector3.ZERO
+	# Cyclic pitch & roll moments.
+	torque.x += -cyclic_input.y * spec.cyclic_authority
+	torque.z += -cyclic_input.x * spec.roll_authority
+
+	# Manual yaw pedal torque (Q left -> +Y, E right -> -Y).
+	torque.y += -yaw_input * spec.yaw_authority
+
+	# Collective anti-torque reaction (stronger in SAS OFF Pro Mode).
+	var reaction := -collective * spec.yaw_authority * 0.42
+	torque.y += reaction * (0.08 if sas_enabled else 0.72)
+
+	# Weathervane directional stability at forward airspeed.
+	var fwd_speed := maxf(-local_vel.z, 0.0)
+	var weathervane := clampf(local_vel.x * 0.08 * fwd_speed, -1.0, 1.0)
+	torque.y += -weathervane * spec.yaw_authority * 0.55
+
+	# Stability Augmentation System vs Pro Mode damping.
+	var local_ang := global_basis.inverse() * angular_velocity
+	if sas_enabled:
+		torque.x += -local_ang.x * spec.sas_pitch_gain
+		torque.y += -local_ang.y * spec.sas_yaw_gain
+		torque.z += -local_ang.z * spec.sas_roll_gain
+
+		var stick_mag := clampf(cyclic_input.length(), 0.0, 1.0)
+		var local_up := global_basis.inverse() * Vector3.UP
+		var level_axis := Vector3.UP.cross(local_up)
+		var level_gain := spec.sas_level_gain * (1.0 - 0.85 * stick_mag)
+		torque.x += level_axis.x * level_gain
+		torque.z += level_axis.z * level_gain
+
+		# Cruise turn coordination when banked at forward speed.
+		if fwd_speed > 6.0 and absf(yaw_input) < 0.05:
+			var bank_sin := clampf(local_up.x, -0.7, 0.7)
+			torque.y += bank_sin * spec.yaw_authority * 0.35
+	else:
+		torque.x += -local_ang.x * (spec.sas_pitch_gain * 0.20)
+		torque.y += -local_ang.y * (spec.sas_yaw_gain * 0.28)
+		torque.z += -local_ang.z * (spec.sas_roll_gain * 0.20)
+
+	# Soft Vortex Ring State buffet torque.
+	if vrs_intensity > 0.01:
+		var buffet_x := sin(_sim_time * 19.0) * 1450.0 * vrs_intensity
+		var buffet_z := cos(_sim_time * 23.0) * 1850.0 * vrs_intensity
+		torque.x += buffet_x
+		torque.z += buffet_z
+
+	return torque
+
+
+func _poll_inputs(delta: float) -> void:
+	var cyc_x := Input.get_axis("cyclic_left", "cyclic_right")
+	var cyc_y := Input.get_axis("cyclic_back", "cyclic_forward")
+	cyclic_input = Vector2(cyc_x, cyc_y)
+	if cyclic_input.length() > 1.0:
+		cyclic_input = cyclic_input.normalized()
+
+	yaw_input = Input.get_axis("yaw_left", "yaw_right")
+
+	var col_up := Input.get_action_strength("collective_up")
+	var col_down := Input.get_action_strength("collective_down")
+	collective = clampf(collective + (col_up - col_down) * 0.48 * delta, 0.0, 1.0)
+
+	if Input.is_action_just_pressed("sas_toggle"):
+		toggle_sas()
+	if Input.is_action_just_pressed("reset_heli"):
+		reset_to_pad()
+
+
+func toggle_sas() -> void:
+	sas_enabled = not sas_enabled
+	sas_changed.emit(sas_enabled)
+
+
+func set_sas_enabled(enabled: bool) -> void:
+	if sas_enabled != enabled:
+		sas_enabled = enabled
+		sas_changed.emit(sas_enabled)
+
+
+func set_control_inputs(cyc: Vector2, yaw: float, col: float) -> void:
+	cyclic_input = Vector2(clampf(cyc.x, -1.0, 1.0), clampf(cyc.y, -1.0, 1.0))
+	yaw_input = clampf(yaw, -1.0, 1.0)
+	collective = clampf(col, 0.0, 1.0)
+
+
+func set_wind_field(wf: WindField) -> void:
+	if wf != null:
+		_wind_field = wf
+
+
+func set_spawn_pad(xf: Transform3D) -> void:
+	spawn_transform = xf
+
+
+func reset_to_pad() -> void:
+	global_transform = spawn_transform
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	collective = 0.0
+	cyclic_input = Vector2.ZERO
+	yaw_input = 0.0
+	_disc_tilt = Vector2.ZERO
+	vrs_intensity = 0.0
+	fuel_kg = spec.fuel_capacity_kg * 0.65
+	_pending_cable_forces.clear()
+	heli_reset.emit()
+
+
+## Clean external force hook for M2 Winch / Longline coupled pendulum solver.
+func apply_external_cable_force(world_force: Vector3, world_point: Vector3) -> void:
+	if not world_force.is_finite() or not world_point.is_finite():
+		return
+	_pending_cable_forces.append({"force": world_force, "point": world_point})
+	_last_cable_tension += world_force.length()
+
+
+## Clean socket lookup hook for M2 SlingRig & SideHoistRig.
+func get_mount_global_position(rig_type: String) -> Vector3:
+	var key := rig_type.to_lower()
+	if key in ["side", "hoist", "side_hoist"]:
+		var side := get_node_or_null("SideHoistSocket") as Node3D
+		if side != null:
+			return side.global_position
+	var belly := get_node_or_null("BellyHookSocket") as Node3D
+	if belly != null:
+		return belly.global_position
+	return global_position
+
+
+func set_cable_readout(length_m: float, tension_n: float) -> void:
+	cable_length_m = maxf(length_m, 0.0)
+	cable_tension_n = maxf(tension_n, 0.0)
+
+
+func get_telemetry() -> Dictionary:
+	return {
+		"airspeed_kmh": airspeed_kmh,
+		"asl_m": asl_m,
+		"agl_m": agl_m,
+		"vario_mps": vario_mps,
+		"torque_pct": torque_pct,
+		"fuel_kg": fuel_kg,
+		"fuel_pct": (fuel_kg / maxf(spec.fuel_capacity_kg, 1.0)) * 100.0,
+		"sas_enabled": sas_enabled,
+		"vrs_active": vrs_intensity > 0.05,
+		"vrs_intensity": vrs_intensity,
+		"collective": collective,
+		"rotor_rpm_pct": rotor_rpm_pct,
+		"cable_length_m": cable_length_m,
+		"cable_tension_n": cable_tension_n,
+	}
+
+
+func _measure_agl() -> float:
+	if _ige_ray == null or not is_inside_tree():
+		return 300.0
+	_ige_ray.force_raycast_update()
+	if _ige_ray.is_colliding():
+		var hit_y := _ige_ray.get_collision_point().y
+		return maxf(global_position.y - hit_y, 0.0)
+	return 300.0
+
+
+func _update_rotor_visuals(delta: float) -> void:
+	var omega := (spec.main_rotor_rpm / 60.0) * TAU * rotor_rpm_pct
+	var main_sock := get_node_or_null("MainRotorSocket") as Node3D
+	if main_sock != null:
+		main_sock.rotate_y(omega * delta)
+	var tail_sock := get_node_or_null("TailRotorSocket") as Node3D
+	if tail_sock != null:
+		tail_sock.rotate_x(omega * 4.8 * delta)
+
+
+func _update_rotor_wash() -> void:
+	if _rotor_wash == null or not is_inside_tree():
+		return
+	var active := agl_m < 14.0 and collective > 0.12 and _ige_ray != null and _ige_ray.is_colliding()
+	_rotor_wash.emitting = active
+	if active:
+		var hit_pos := _ige_ray.get_collision_point()
+		_rotor_wash.global_position = hit_pos + Vector3(0.0, 0.15, 0.0)
+
+
+func _ensure_colliders() -> void:
+	if get_node_or_null("SkidLeftCollider") != null:
+		return
+	_add_box_collider("SkidLeftCollider", Vector3(-0.98, 0.08, -0.35), Vector3(0.18, 0.16, 3.9))
+	_add_box_collider("SkidRightCollider", Vector3(0.98, 0.08, -0.35), Vector3(0.18, 0.16, 3.9))
+	_add_box_collider("CabinCollider", Vector3(0.0, 1.18, -0.45), Vector3(1.65, 1.25, 3.2))
+	_add_box_collider("TailCollider", Vector3(0.0, 1.35, 3.85), Vector3(0.65, 0.65, 5.2))
+
+
+func _add_box_collider(col_name: String, pos: Vector3, size: Vector3) -> void:
+	var shape := CollisionShape3D.new()
+	shape.name = col_name
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	shape.position = pos
+	add_child(shape)
+
+
+func _ensure_sockets() -> void:
+	var sockets := {
+		"MainRotorSocket": Vector3(0.0, 2.55, 0.0),
+		"TailRotorSocket": Vector3(-0.22, 1.38, 6.95),
+		"BellyHookSocket": Vector3(0.0, 0.42, 0.0),
+		"SideHoistSocket": Vector3(1.18, 1.50, -0.35),
+		"CockpitCameraSocket": spec.cockpit_seat_offset,
+		"CockpitInstrumentsSocket": Vector3(0.28, 1.20, -1.56),
+		"BellyMirrorSocket": Vector3(0.58, 1.68, -1.48),
+	}
+	for sock_name in sockets:
+		if get_node_or_null(sock_name) == null:
+			var n := Node3D.new()
+			n.name = sock_name
+			n.position = sockets[sock_name]
+			add_child(n)
+
+
+func _ensure_ige_ray() -> void:
+	_ige_ray = get_node_or_null("IgeRayCast") as RayCast3D
+	if _ige_ray == null:
+		_ige_ray = RayCast3D.new()
+		_ige_ray.name = "IgeRayCast"
+		_ige_ray.position = Vector3(0.0, 0.45, 0.0)
+		_ige_ray.target_position = Vector3(0.0, -300.0, 0.0)
+		_ige_ray.exclude_parent = true
+		add_child(_ige_ray)
+
+
+func _ensure_rotor_wash() -> void:
+	_rotor_wash = get_node_or_null("RotorWashParticles") as GPUParticles3D
+	if _rotor_wash != null:
+		return
+	_rotor_wash = GPUParticles3D.new()
+	_rotor_wash.name = "RotorWashParticles"
+	_rotor_wash.amount = 36
+	_rotor_wash.lifetime = 0.85
+	_rotor_wash.emitting = false
+	_rotor_wash.top_level = true
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+	pmat.emission_ring_radius = 4.2
+	pmat.emission_ring_inner_radius = 2.0
+	pmat.emission_ring_height = 0.2
+	pmat.emission_ring_axis = Vector3.UP
+	pmat.direction = Vector3(0.0, 0.2, 0.0)
+	pmat.spread = 85.0
+	pmat.initial_velocity_min = 4.5
+	pmat.initial_velocity_max = 8.5
+	pmat.gravity = Vector3(0.0, -2.5, 0.0)
+	pmat.scale_min = 0.45
+	pmat.scale_max = 1.1
+	pmat.color = Color(0.88, 0.90, 0.92, 0.45)
+	_rotor_wash.process_material = pmat
+
+	var puff := SphereMesh.new()
+	puff.radius = 0.35
+	puff.height = 0.55
+	puff.radial_segments = 6
+	puff.rings = 3
+	var puff_mat := StandardMaterial3D.new()
+	puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mat.albedo_color = Color(0.88, 0.90, 0.93, 0.32)
+	puff.material = puff_mat
+	_rotor_wash.draw_pass_1 = puff
+	add_child(_rotor_wash)
