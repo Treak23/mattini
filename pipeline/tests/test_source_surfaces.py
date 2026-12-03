@@ -278,6 +278,30 @@ def test_full_2x2_tile_parity_with_surfaces_py(tmp_path):
     """
     layers = {
         "TLM_BODENBEDECKUNG": [
+            # Glacier polygon (OBJEKTART 9) spanning all 4 tiles underneath rock, water, path, road
+            _polygon(
+                "{glacier-big}",
+                9,
+                [
+                    (2700700.0, 1199700.0),
+                    (2701300.0, 1199700.0),
+                    (2701300.0, 1200300.0),
+                    (2700700.0, 1200300.0),
+                    (2700700.0, 1199700.0),
+                ],
+            ),
+            # Snowfield / dead ice (OBJEKTART 15) in SW tile
+            _polygon(
+                "{snowfield-sw}",
+                15,
+                [
+                    (2700100.0, 1199100.0),
+                    (2700200.0, 1199100.0),
+                    (2700200.0, 1199200.0),
+                    (2700100.0, 1199200.0),
+                    (2700100.0, 1199100.0),
+                ],
+            ),
             # Rock polygon spanning all 4 tiles with a hole crossing the border
             _polygon(
                 "{rock-big}",
@@ -398,8 +422,8 @@ def test_full_2x2_tile_parity_with_surfaces_py(tmp_path):
 
     assert np.array_equal(mosaic_classes, ref_classes)
     assert np.array_equal(mosaic_flow, ref_flow)
-    # Sanity: non-trivial pixels exist on both classes and flow
-    assert set(np.unique(mosaic_classes)) == {0, 1, 2, 3, 4}
+    # Sanity: non-trivial pixels exist on both classes (all 0..5 including glacier) and flow
+    assert set(np.unique(mosaic_classes)) == {0, 1, 2, 3, 4, 5}
     assert (mosaic_flow > 0).any()
 
 

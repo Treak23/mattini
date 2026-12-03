@@ -577,11 +577,11 @@ def test_a_png_of_another_size_or_with_a_class_beyond_road_is_refused(tmp_path):
     with pytest.raises(SurfacesError, match="199 × 150"):
         _check(out)
     pixels = np.zeros((150, 200), dtype=np.uint8)
-    pixels[3, 3] = 5
+    pixels[3, 3] = 6
     beyond = _lines_png(pixels)
     (out / "surfaces" / "fixture.png").write_bytes(beyond)
     _edit_description(out, sha256=_sha(beyond))
-    with pytest.raises(SurfacesError, match="the class 5"):
+    with pytest.raises(SurfacesError, match="the class 6"):
         _check(out)
 
 

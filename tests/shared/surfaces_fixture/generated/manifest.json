@@ -15,7 +15,8 @@
       "1": "rock",
       "2": "water",
       "3": "path",
-      "4": "road"
+      "4": "road",
+      "5": "glacier"
     },
     "columns": 200,
     "file": "surfaces/fixture.png",

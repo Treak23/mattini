@@ -2,7 +2,8 @@
 
 Builds deterministic 1 km LV95 tile surface assets under `<source_root>/surfaces/`:
 - `<tile>_classes.png`: 5000 × 5000 0.2 m 8-bit grey PNG of surface classes (`0` none, `1` rock,
-  `2` water, `3` path, `4` road), matching `mattini.surfaces.class_grid` and `png_l8` byte-for-byte.
+  `2` water, `3` path, `4` road, `5` glacier), matching `mattini.surfaces.class_grid` and
+  `png_l8` byte-for-byte.
 - `<tile>_flow.png`: 500 × 500 2.0 m 8-bit grey PNG of downstream watercourse bearings (`0` none,
   `1..240` in 1.5° steps), computed with a 12 m LV95 halo (`HALO_M = 12`) around
   `[E, E + 1000] × [N, N + 1000]` so river flow vectors and edge distances match `surfaces.flow_grid`
@@ -38,6 +39,7 @@ DATASET = surfaces.DATASET
 LAYERS = surfaces.LAYERS
 CLASSES = surfaces.CLASSES
 ROAD = surfaces.ROAD
+MAX_CLASS = surfaces.MAX_CLASS
 FLOW_CODES = surfaces.FLOW_CODES
 FLOW_ENCODING = surfaces.FLOW_ENCODING
 
@@ -426,7 +428,7 @@ def _rasterize_and_write_tile(job: tuple) -> dict:
     tile, tile_features, surfaces_dir_str, source, world_sha256, tlm_entry_sha256 = job
     folder = Path(surfaces_dir_str)
     classes_grid, flow_grid = tile_surface_grids(tile_features, tile)
-    classes_png = surfaces.png_l8(classes_grid, ROAD, what="classes")
+    classes_png = surfaces.png_l8(classes_grid, MAX_CLASS, what="classes")
     flow_png = surfaces.png_l8(flow_grid, FLOW_CODES, what="flow codes")
     sidecar = _build_sidecar(
         tile,
@@ -573,7 +575,7 @@ def verify_tile_surfaces(
     _verify_png_asset(
         folder / sidecar["classes_file"],
         expected_shape=(CLASSES_PIXELS, CLASSES_PIXELS),
-        max_code=ROAD,
+        max_code=MAX_CLASS,
         expected_png_sha=sidecar["classes_sha256"],
         expected_pixels_sha=sidecar["classes_pixels_sha256"],
         label="classes",

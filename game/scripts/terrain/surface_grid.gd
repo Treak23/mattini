@@ -6,10 +6,10 @@ extends RefCounted
 ## Texel (c, r) is the cell_m square whose north-west corner lies c·cell_m east and
 ## r·cell_m south of the box's north-west corner, as the photo's: columns run west to east
 ## (+x), rows north to south (+z), image row 0 is the north edge. Its value is the class of
-## that square: 0 none, 1 rock, 2 water, 3 path, 4 road. The rectangle is placed through the
-## WorldConfig it is given (to_local of the box's north-west corner), never by subtracting
-## an origin here. Every problem is refused with one push_error naming the manifest and a
-## null result, never a plausible grid.
+## that square: 0 none, 1 rock, 2 water, 3 path, 4 road, 5 glacier. The rectangle is placed
+## through the WorldConfig it is given (to_local of the box's north-west corner), never by
+## subtracting an origin here. Every problem is refused with one push_error naming the manifest and
+## a null result, never a plausible grid.
 ##
 ## The PNG is 8-bit greyscale, which Godot decodes natively to L8; the decoded bytes are the
 ## classes, kept here for class_at and made into an ImageTexture (single-image) or
@@ -19,7 +19,7 @@ extends RefCounted
 const FORMAT := "png-l8"
 const TILED_FORMAT := "tiled-png-l8"
 const CELLS := [0.2, 0.5, 1.0]
-const CLASSES := {"0": "none", "1": "rock", "2": "water", "3": "path", "4": "road"}
+const CLASSES := {"0": "none", "1": "rock", "2": "water", "3": "path", "4": "road", "5": "glacier"}
 const DATASET := "swisstlm3d"
 const DOWNLOAD_COMMAND := "python -m mattini download tlm"
 const SURFACES_COMMAND := "python -m mattini surfaces"
@@ -154,7 +154,7 @@ func shader_params() -> Dictionary:
 	}
 
 
-## The class (0 to 4) of the texel holding ([param x], [param z]); -1 outside coverage.
+## The class (0 to 5) of the texel holding ([param x], [param z]); -1 outside coverage.
 func class_at(x: float, z: float) -> int:
 	if is_tiled:
 		return _tiled_class_at(x, z)
