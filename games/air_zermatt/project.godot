@@ -11,11 +11,15 @@ config_version=5
 [application]
 
 config/name="air_zermatt"
-config/version="0.3.0"
+config/version="0.4.0"
 run/main_scene="res://scenes/main.tscn"
-run/max_fps=60
+run/max_fps=0
 run/flush_stdout_on_print=true
 config/features=PackedStringArray("4.6", "Forward Plus")
+
+[autoload]
+
+SteamControllerBootstrap="*res://scripts/input/steam_controller_mapper.gd"
 
 [display]
 
@@ -188,11 +192,14 @@ cockpit_interact={
 
 [physics]
 
+common/physics_interpolation=true
 3d/physics_engine="Jolt Physics"
 
 [rendering]
 
-anti_aliasing/quality/msaa_3d=2
-anti_aliasing/quality/use_taa=true
+anti_aliasing/quality/msaa_3d=1
+anti_aliasing/quality/use_taa=false
+environment/ssao/half_size=true
+environment/ssil/half_size=true
 lights_and_shadows/directional_shadow/size=8192
 lights_and_shadows/directional_shadow/16_bits=false

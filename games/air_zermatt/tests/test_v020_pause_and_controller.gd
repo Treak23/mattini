@@ -3,7 +3,7 @@ extends GutTest
 
 
 func test_v020_project_settings_and_input_map() -> void:
-	assert_eq(str(ProjectSettings.get_setting("application/config/version")), "0.3.0")
+	assert_eq(str(ProjectSettings.get_setting("application/config/version")), "0.4.0")
 	assert_eq(
 		int(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size")),
 		8192
@@ -55,7 +55,10 @@ func test_pause_menu_toggles_cleanly_without_locking_input() -> void:
 		"ResetButton",
 		"SwitchWorldButton",
 		"SasToggleButton",
-		"MuteAudioButton",
+		"MusicToggleButton",
+		"MusicVolumeSlider",
+		"SfxToggleButton",
+		"SfxVolumeSlider",
 		"QuitButton",
 	]
 	for btn_name in required_buttons:
@@ -118,11 +121,27 @@ func test_pause_menu_buttons_emit_signals_and_restore_flight() -> void:
 	sas_btn.pressed.emit()
 	assert_signal_emitted(menu, "sas_toggle_requested")
 
-	var mute_btn := menu.find_child("MuteAudioButton", true, false) as Button
-	mute_btn.pressed.emit()
+	var music_btn := menu.find_child("MusicToggleButton", true, false) as Button
+	music_btn.pressed.emit()
+	assert_signal_emitted_with_parameters(menu, "music_enabled_changed", [false])
+	music_btn.pressed.emit()
+	assert_signal_emitted_with_parameters(menu, "music_enabled_changed", [true])
+
+	var music_slider := menu.find_child("MusicVolumeSlider", true, false) as HSlider
+	music_slider.value = 45.0
+	assert_signal_emitted_with_parameters(menu, "music_volume_changed", [0.45])
+
+	var sfx_btn := menu.find_child("SfxToggleButton", true, false) as Button
+	sfx_btn.pressed.emit()
+	assert_signal_emitted_with_parameters(menu, "sfx_enabled_changed", [false])
 	assert_signal_emitted_with_parameters(menu, "audio_muted_changed", [true])
-	mute_btn.pressed.emit()
+	sfx_btn.pressed.emit()
+	assert_signal_emitted_with_parameters(menu, "sfx_enabled_changed", [true])
 	assert_signal_emitted_with_parameters(menu, "audio_muted_changed", [false])
+
+	var sfx_slider := menu.find_child("SfxVolumeSlider", true, false) as HSlider
+	sfx_slider.value = 60.0
+	assert_signal_emitted_with_parameters(menu, "sfx_volume_changed", [0.60])
 	menu.set_audio_muted(false)
 
 	var quit_btn := menu.find_child("QuitButton", true, false) as Button
@@ -207,10 +226,10 @@ func test_main_wires_pause_menu_and_alpine_environment() -> void:
 	assert_false(get_tree().paused)
 
 	# Mute and SAS signals from PauseMenu reach audio_synth and heli
-	var mute_btn := main.pause_menu.find_child("MuteAudioButton", true, false) as Button
-	mute_btn.pressed.emit()
+	var sfx_btn := main.pause_menu.find_child("SfxToggleButton", true, false) as Button
+	sfx_btn.pressed.emit()
 	assert_true(main.audio_synth.muted)
-	mute_btn.pressed.emit()
+	sfx_btn.pressed.emit()
 	assert_false(main.audio_synth.muted)
 
 	var sas_before := main.heli.sas_enabled

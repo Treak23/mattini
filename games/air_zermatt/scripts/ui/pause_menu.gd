@@ -1,13 +1,17 @@
 class_name PauseMenu
 extends CanvasLayer
-## Always-active pause overlay (Esc / Joypad Start) with Day/Night, Camera/HUD,
-## Graphics Quality, and live Steam Controller diagnostic strip (v0.3.0).
+## Always-active pause overlay (Esc / Joypad Start) with Audio Sliders, Day/Night,
+## Camera/HUD, Graphics Quality, and live Steam Controller diagnostic strip (v0.4.0).
 
 signal resume_requested
 signal reset_requested
 signal world_switch_requested
 signal sas_toggle_requested
 signal audio_muted_changed(muted: bool)
+signal music_enabled_changed(enabled: bool)
+signal music_volume_changed(linear: float)
+signal sfx_enabled_changed(enabled: bool)
+signal sfx_volume_changed(linear: float)
 signal quit_requested
 
 signal time_passing_changed(enabled: bool)
@@ -38,6 +42,10 @@ const GRAPHICS_QUALITIES := [
 
 var is_paused: bool = false
 var is_muted: bool = false
+var music_enabled: bool = true
+var music_volume: float = 0.70
+var sfx_enabled: bool = true
+var sfx_volume: float = 0.85
 var sas_enabled: bool = true
 var world_name: String = "stylized_zermatt"
 
@@ -45,7 +53,7 @@ var time_passing_enabled: bool = true
 var time_scale_value: float = 60.0
 var external_fov_deg: float = 72.0
 var follow_cam_altimeter_enabled: bool = true
-var graphics_quality: String = "Ultra RTX"
+var graphics_quality: String = "High"
 
 var day_night_controller: Node = null
 var world_loader: Node = null
@@ -61,7 +69,12 @@ var _resume_button: Button
 var _reset_button: Button
 var _switch_world_button: Button
 var _sas_toggle_button: Button
-var _mute_audio_button: Button
+var _music_toggle_button: Button
+var _music_volume_label: Label
+var _music_volume_slider: HSlider
+var _sfx_toggle_button: Button
+var _sfx_volume_label: Label
+var _sfx_volume_slider: HSlider
 var _quit_button: Button
 
 var _time_passing_button: Button
@@ -81,6 +94,7 @@ func _init() -> void:
 func _ready() -> void:
 	layer = 20
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	HeliAudioSynth.ensure_audio_buses()
 	_build_ui()
 	_backdrop.visible = false
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -154,7 +168,57 @@ func set_world_name(active_world: String) -> void:
 
 func set_audio_muted(muted: bool) -> void:
 	is_muted = muted
-	_apply_master_mute(muted)
+	sfx_enabled = not muted
+	_apply_bus_state(HeliAudioSynth.BUS_SFX, sfx_enabled, sfx_volume)
+	_refresh_button_labels()
+
+
+func set_music_enabled(enabled: bool) -> void:
+	music_enabled = enabled
+	_apply_bus_state(HeliAudioSynth.BUS_MUSIC, music_enabled, music_volume)
+	_refresh_button_labels()
+
+
+func set_music_volume(linear: float) -> void:
+	music_volume = clampf(linear, 0.0, 1.0)
+	if _music_volume_slider != null:
+		_music_volume_slider.set_value_no_signal(roundf(music_volume * 100.0))
+	_apply_bus_state(HeliAudioSynth.BUS_MUSIC, music_enabled, music_volume)
+	_refresh_button_labels()
+
+
+func set_sfx_enabled(enabled: bool) -> void:
+	sfx_enabled = enabled
+	is_muted = not enabled
+	_apply_bus_state(HeliAudioSynth.BUS_SFX, sfx_enabled, sfx_volume)
+	_refresh_button_labels()
+
+
+func set_sfx_volume(linear: float) -> void:
+	sfx_volume = clampf(linear, 0.0, 1.0)
+	if _sfx_volume_slider != null:
+		_sfx_volume_slider.set_value_no_signal(roundf(sfx_volume * 100.0))
+	_apply_bus_state(HeliAudioSynth.BUS_SFX, sfx_enabled, sfx_volume)
+	_refresh_button_labels()
+
+
+func sync_audio_settings(
+	music_on: bool,
+	music_vol: float,
+	sfx_on: bool,
+	sfx_vol: float,
+) -> void:
+	music_enabled = music_on
+	music_volume = clampf(music_vol, 0.0, 1.0)
+	sfx_enabled = sfx_on
+	is_muted = not sfx_on
+	sfx_volume = clampf(sfx_vol, 0.0, 1.0)
+	if _music_volume_slider != null:
+		_music_volume_slider.set_value_no_signal(roundf(music_volume * 100.0))
+	if _sfx_volume_slider != null:
+		_sfx_volume_slider.set_value_no_signal(roundf(sfx_volume * 100.0))
+	_apply_bus_state(HeliAudioSynth.BUS_MUSIC, music_enabled, music_volume)
+	_apply_bus_state(HeliAudioSynth.BUS_SFX, sfx_enabled, sfx_volume)
 	_refresh_button_labels()
 
 
@@ -202,7 +266,10 @@ func refresh_joypad_status() -> void:
 			% [count, int(diag.get("device_id", 0)), dev_name, steam_tag, mapped_txt, guid]
 		)
 	if _controller_live_label != null:
-		_controller_live_label.text = str(diag.get("summary_text", ""))
+		var summary_txt := str(diag.get("summary_text", ""))
+		if SteamControllerMapper.needs_lizard_mode_switch_hint():
+			summary_txt += "\n" + SteamControllerMapper.get_lizard_mode_hint_text()
+		_controller_live_label.text = summary_txt
 
 
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
@@ -230,11 +297,34 @@ func _on_sas_toggle_pressed() -> void:
 	sas_toggle_requested.emit()
 
 
-func _on_mute_audio_pressed() -> void:
-	is_muted = not is_muted
-	_apply_master_mute(is_muted)
+func _on_music_toggle_pressed() -> void:
+	music_enabled = not music_enabled
+	_apply_bus_state(HeliAudioSynth.BUS_MUSIC, music_enabled, music_volume)
 	_refresh_button_labels()
+	music_enabled_changed.emit(music_enabled)
+
+
+func _on_music_volume_slider_changed(new_value: float) -> void:
+	music_volume = clampf(new_value / 100.0, 0.0, 1.0)
+	_apply_bus_state(HeliAudioSynth.BUS_MUSIC, music_enabled, music_volume)
+	_refresh_button_labels()
+	music_volume_changed.emit(music_volume)
+
+
+func _on_sfx_toggle_pressed() -> void:
+	sfx_enabled = not sfx_enabled
+	is_muted = not sfx_enabled
+	_apply_bus_state(HeliAudioSynth.BUS_SFX, sfx_enabled, sfx_volume)
+	_refresh_button_labels()
+	sfx_enabled_changed.emit(sfx_enabled)
 	audio_muted_changed.emit(is_muted)
+
+
+func _on_sfx_volume_slider_changed(new_value: float) -> void:
+	sfx_volume = clampf(new_value / 100.0, 0.0, 1.0)
+	_apply_bus_state(HeliAudioSynth.BUS_SFX, sfx_enabled, sfx_volume)
+	_refresh_button_labels()
+	sfx_volume_changed.emit(sfx_volume)
 
 
 func _on_quit_pressed() -> void:
@@ -287,9 +377,14 @@ func _on_graphics_quality_pressed(quality_name: String) -> void:
 	graphics_quality_changed.emit(quality_name)
 
 
-func _apply_master_mute(muted: bool) -> void:
-	if AudioServer.get_bus_count() > 0:
-		AudioServer.set_bus_mute(0, muted)
+func _apply_bus_state(bus_name: StringName, enabled_val: bool, linear_vol: float) -> void:
+	HeliAudioSynth.ensure_audio_buses()
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx == -1:
+		return
+	var clamped_vol := clampf(linear_vol, 0.0, 1.0)
+	AudioServer.set_bus_mute(idx, not enabled_val or clamped_vol <= 0.0001)
+	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(clamped_vol, 0.0001)))
 
 
 func _refresh_button_labels() -> void:
@@ -297,8 +392,14 @@ func _refresh_button_labels() -> void:
 		_sas_toggle_button.text = (
 			"SAS Flight Mode: ASSISTED (ON)" if sas_enabled else "SAS Flight Mode: PRO (OFF)"
 		)
-	if _mute_audio_button != null:
-		_mute_audio_button.text = "Audio: MUTED" if is_muted else "Audio: ON"
+	if _music_toggle_button != null:
+		_music_toggle_button.text = "Music: ON" if music_enabled else "Music: OFF"
+	if _music_volume_label != null:
+		_music_volume_label.text = "Music Volume: %d%%" % roundi(music_volume * 100.0)
+	if _sfx_toggle_button != null:
+		_sfx_toggle_button.text = "Sound (SFX): ON" if sfx_enabled else "Sound (SFX): OFF"
+	if _sfx_volume_label != null:
+		_sfx_volume_label.text = "Sound Volume: %d%%" % roundi(sfx_volume * 100.0)
 	if _switch_world_button != null:
 		if world_name == "stylized_zermatt":
 			_switch_world_button.text = "Switch World (to Proving Ground)"
@@ -411,7 +512,7 @@ func _build_header(parent: VBoxContainer) -> void:
 
 	_title_label = Label.new()
 	_title_label.name = "PauseTitleLabel"
-	_title_label.text = "AIR ZERMATT v0.3.0  —  FLIGHT PAUSED"
+	_title_label.text = "AIR ZERMATT v0.4.0  —  FLIGHT PAUSED"
 	_title_label.add_theme_font_size_override("font_size", 20)
 	_title_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98))
 	header_row.add_child(_title_label)
@@ -467,16 +568,72 @@ func _build_flight_actions(parent: VBoxContainer) -> void:
 	_sas_toggle_button.pressed.connect(_on_sas_toggle_pressed)
 	parent.add_child(_sas_toggle_button)
 
-	_mute_audio_button = _make_button("MuteAudioButton", "Audio: ON")
-	_mute_audio_button.pressed.connect(_on_mute_audio_pressed)
-	parent.add_child(_mute_audio_button)
-
 	_quit_button = _make_button("QuitButton", "Quit to Desktop")
 	_quit_button.pressed.connect(_on_quit_pressed)
 	parent.add_child(_quit_button)
 
-	_resume_button.focus_neighbor_top = _quit_button.get_path()
-	_quit_button.focus_neighbor_bottom = _resume_button.get_path()
+	parent.add_child(_make_section_label("AUDIO (MUSIC & SFX)"))
+
+	var music_row := HBoxContainer.new()
+	music_row.name = "MusicAudioRow"
+	music_row.add_theme_constant_override("separation", 8)
+	parent.add_child(music_row)
+
+	_music_toggle_button = _make_button("MusicToggleButton", "Music: ON")
+	_music_toggle_button.custom_minimum_size = Vector2(145, 32)
+	_music_toggle_button.pressed.connect(_on_music_toggle_pressed)
+	music_row.add_child(_music_toggle_button)
+
+	_music_volume_label = Label.new()
+	_music_volume_label.name = "MusicVolumeLabel"
+	_music_volume_label.text = "Music Volume: 70%"
+	_music_volume_label.custom_minimum_size = Vector2(140, 0)
+	_music_volume_label.add_theme_font_size_override("font_size", 13)
+	_music_volume_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
+	music_row.add_child(_music_volume_label)
+
+	_music_volume_slider = HSlider.new()
+	_music_volume_slider.name = "MusicVolumeSlider"
+	_music_volume_slider.min_value = 0.0
+	_music_volume_slider.max_value = 100.0
+	_music_volume_slider.step = 1.0
+	_music_volume_slider.value = roundf(music_volume * 100.0)
+	_music_volume_slider.focus_mode = Control.FOCUS_ALL
+	_music_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_music_volume_slider.value_changed.connect(_on_music_volume_slider_changed)
+	music_row.add_child(_music_volume_slider)
+
+	var sfx_row := HBoxContainer.new()
+	sfx_row.name = "SfxAudioRow"
+	sfx_row.add_theme_constant_override("separation", 8)
+	parent.add_child(sfx_row)
+
+	_sfx_toggle_button = _make_button("SfxToggleButton", "Sound (SFX): ON")
+	_sfx_toggle_button.custom_minimum_size = Vector2(145, 32)
+	_sfx_toggle_button.pressed.connect(_on_sfx_toggle_pressed)
+	sfx_row.add_child(_sfx_toggle_button)
+
+	_sfx_volume_label = Label.new()
+	_sfx_volume_label.name = "SfxVolumeLabel"
+	_sfx_volume_label.text = "Sound Volume: 85%"
+	_sfx_volume_label.custom_minimum_size = Vector2(140, 0)
+	_sfx_volume_label.add_theme_font_size_override("font_size", 13)
+	_sfx_volume_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
+	sfx_row.add_child(_sfx_volume_label)
+
+	_sfx_volume_slider = HSlider.new()
+	_sfx_volume_slider.name = "SfxVolumeSlider"
+	_sfx_volume_slider.min_value = 0.0
+	_sfx_volume_slider.max_value = 100.0
+	_sfx_volume_slider.step = 1.0
+	_sfx_volume_slider.value = roundf(sfx_volume * 100.0)
+	_sfx_volume_slider.focus_mode = Control.FOCUS_ALL
+	_sfx_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sfx_volume_slider.value_changed.connect(_on_sfx_volume_slider_changed)
+	sfx_row.add_child(_sfx_volume_slider)
+
+	_resume_button.focus_neighbor_top = _sfx_volume_slider.get_path()
+	_sfx_volume_slider.focus_neighbor_bottom = _resume_button.get_path()
 
 
 func _build_settings_sections(parent: VBoxContainer) -> void:

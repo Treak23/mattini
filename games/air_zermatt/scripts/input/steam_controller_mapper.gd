@@ -1,6 +1,8 @@
 class_name SteamControllerMapper
-extends RefCounted
-## Wireless Steam Controller (28de:1304) SDL mapping & live diagnostic helper.
+extends Node
+## Wireless Steam Controller (28de:1304) SDL mapping, autoload & Linux lizard-mode detector.
+
+signal lizard_mode_hint_changed(needs_hint: bool, hint_text: String)
 
 const STEAM_CONTROLLER_GUID_PRIMARY := "030095bade2800000413000011010000"
 const STEAM_CONTROLLER_GUID_ALT := "03000000de2800000413000011010000"
@@ -12,9 +14,142 @@ const STEAM_DECK_LAYOUT := (
 	+ "leftx:a0,lefty:a1,rightx:a2,righty:a3,"
 	+ "righttrigger:a8,lefttrigger:a9,platform:Linux,"
 )
+const HID_STEAM_LIZARD_MODE_PATH := "/sys/module/hid_steam/parameters/lizard_mode"
+const LIZARD_MODE_HINT_TEXT := (
+	"Steam Controller in Linux Desktop Mode: Hold Menu (≡) for 2 s until it buzzes "
+	+ "to switch to Gamepad Mode!"
+)
 
 static var _installed: bool = false
 static var _mapped_guids: Dictionary = {}
+static var _instance: SteamControllerMapper = null
+static var _has_received_joypad_input: bool = false
+static var _last_lizard_hint_active: bool = false
+static var _lizard_mode_path_override: String = ""
+static var _test_lizard_mode_value: Variant = null
+static var _test_steam_connected: Variant = null
+
+
+func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+
+func _enter_tree() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_instance = self
+	install()
+	_refresh_lizard_mode_status()
+
+
+func _exit_tree() -> void:
+	if _instance == self:
+		_instance = null
+
+
+func _input(event: InputEvent) -> void:
+	process_input_event(event)
+
+
+static func get_instance() -> SteamControllerMapper:
+	return _instance
+
+
+static func has_received_joypad_input() -> bool:
+	return _has_received_joypad_input
+
+
+static func process_input_event(event: InputEvent) -> void:
+	if event is InputEventJoypadButton:
+		var jb := event as InputEventJoypadButton
+		if not is_ignored_device(jb.device):
+			_mark_joypad_input_received()
+	elif event is InputEventJoypadMotion:
+		var jm := event as InputEventJoypadMotion
+		if absf(jm.axis_value) > 0.2 and not is_ignored_device(jm.device):
+			_mark_joypad_input_received()
+
+
+static func read_hid_steam_lizard_mode(path: String = "") -> String:
+	if _test_lizard_mode_value != null:
+		return str(_test_lizard_mode_value).strip_edges()
+	var check_path := path
+	if check_path.is_empty():
+		check_path = (
+			_lizard_mode_path_override
+			if not _lizard_mode_path_override.is_empty()
+			else HID_STEAM_LIZARD_MODE_PATH
+		)
+	if OS.get_name() != "Linux" and _lizard_mode_path_override.is_empty() and path.is_empty():
+		return ""
+	if not FileAccess.file_exists(check_path):
+		return ""
+	var f := FileAccess.open(check_path, FileAccess.READ)
+	if f == null:
+		return ""
+	# Sysfs parameters report st_size=4096 while returning 2 bytes ("Y\n");
+	# reading via get_line() avoids Godot's get_as_text() r != len error.
+	return f.get_line().strip_edges()
+
+
+static func is_steam_controller_connected() -> bool:
+	if _test_steam_connected != null:
+		return bool(_test_steam_connected)
+	for device_id in Input.get_connected_joypads():
+		if is_ignored_device(device_id):
+			continue
+		var jname := Input.get_joy_name(device_id)
+		var guid := Input.get_joy_guid(device_id)
+		var info := Input.get_joy_info(device_id)
+		if is_steam_controller_match(jname, guid, info):
+			return true
+	return false
+
+
+static func needs_lizard_mode_switch_hint() -> bool:
+	if _has_received_joypad_input:
+		return false
+	if read_hid_steam_lizard_mode().to_upper() != "Y":
+		return false
+	return is_steam_controller_connected()
+
+
+static func get_lizard_mode_hint_text() -> String:
+	return LIZARD_MODE_HINT_TEXT if needs_lizard_mode_switch_hint() else ""
+
+
+static func set_test_lizard_overrides(
+	lizard_val: Variant,
+	steam_connected: Variant,
+	received_input: bool = false,
+	path_override: String = "",
+) -> void:
+	_test_lizard_mode_value = lizard_val
+	_test_steam_connected = steam_connected
+	_has_received_joypad_input = received_input
+	_lizard_mode_path_override = path_override
+	_refresh_lizard_mode_status()
+
+
+static func clear_test_lizard_overrides() -> void:
+	_test_lizard_mode_value = null
+	_test_steam_connected = null
+	_has_received_joypad_input = false
+	_lizard_mode_path_override = ""
+	_last_lizard_hint_active = needs_lizard_mode_switch_hint()
+
+
+static func _mark_joypad_input_received() -> void:
+	if not _has_received_joypad_input:
+		_has_received_joypad_input = true
+		_refresh_lizard_mode_status()
+
+
+static func _refresh_lizard_mode_status() -> void:
+	var active := needs_lizard_mode_switch_hint()
+	if active != _last_lizard_hint_active:
+		_last_lizard_hint_active = active
+		if _instance != null and is_instance_valid(_instance):
+			_instance.lizard_mode_hint_changed.emit(active, get_lizard_mode_hint_text())
 
 
 static func install() -> void:
@@ -169,6 +304,7 @@ static func get_active_diagnostic_summary() -> Dictionary:
 static func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
 	if connected:
 		_maybe_map_device(device_id)
+	_refresh_lizard_mode_status()
 
 
 static func _maybe_map_device(device_id: int) -> void:
