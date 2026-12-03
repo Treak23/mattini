@@ -13,17 +13,17 @@ func _spawn_h125(sas_on: bool = true) -> HeliBody:
 	return heli
 
 
-func test_input_smoothing_exponential_tau_085() -> void:
-	var alpha := Aerodynamics.compute_input_smoothing_alpha(0.085, 0.085)
+func test_input_smoothing_exponential_tau_045() -> void:
+	var alpha := Aerodynamics.compute_input_smoothing_alpha(0.045, 0.045)
 	assert_almost_eq(alpha, 1.0 - exp(-1.0), 0.0001)
 
 	var heli := _spawn_h125(true)
 	await get_tree().physics_frame
 	heli.set_control_inputs(Vector2(0.0, 1.0), 0.0, 0.58)
-	for _i in range(5):
+	for _i in range(3):
 		await get_tree().physics_frame
 	var mid_val := float(heli.get_telemetry()["cyclic_input"].y)
-	assert_gt(mid_val, 0.35, "Smoothed cyclic should rise cleanly within 5 frames")
+	assert_gt(mid_val, 0.35, "Smoothed cyclic should rise cleanly within 3 frames")
 	assert_lt(mid_val, 0.85, "Smoothed cyclic must not snap as a step input")
 
 	for _i in range(25):
@@ -46,11 +46,11 @@ func test_smooth_sideslip_weathervane_no_bang_bang() -> void:
 
 
 func test_200kmh_lateral_perturbation_decays_without_whipping() -> void:
-	assert_almost_eq(HeliBody.SAS_KD_YAW, 25000.0, 0.1)
-	assert_almost_eq(HeliBody.SAS_KP_ROLL, 33000.0, 0.1)
-	assert_almost_eq(HeliBody.SAS_KD_ROLL, 24500.0, 0.1)
-	assert_almost_eq(HeliBody.SAS_KP_PITCH, 30000.0, 0.1)
-	assert_almost_eq(HeliBody.SAS_KD_PITCH, 22000.0, 0.1)
+	assert_almost_eq(HeliBody.SAS_KD_YAW, 26000.0, 0.1)
+	assert_almost_eq(HeliBody.SAS_KP_ROLL, 54000.0, 0.1)
+	assert_almost_eq(HeliBody.SAS_KD_ROLL, 31500.0, 0.1)
+	assert_almost_eq(HeliBody.SAS_KP_PITCH, 42000.0, 0.1)
+	assert_almost_eq(HeliBody.SAS_KD_PITCH, 27500.0, 0.1)
 
 	var heli := _spawn_h125(true)
 	await get_tree().physics_frame

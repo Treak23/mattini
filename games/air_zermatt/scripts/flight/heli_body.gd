@@ -10,13 +10,22 @@ signal hoist_power_changed(enabled: bool)
 signal jettison_triggered
 signal systems_changed
 signal heli_reset
+signal heli_crashed(world_pos: Vector3, reason: String)
+signal hull_damaged(integrity_pct: float, delta_v: float)
 
-const INPUT_SMOOTH_TAU_S := 0.085
-const SAS_KP_PITCH := 30000.0
-const SAS_KD_PITCH := 22000.0
-const SAS_KP_ROLL := 33000.0
-const SAS_KD_ROLL := 24500.0
-const SAS_KD_YAW := 25000.0
+const INPUT_SMOOTH_TAU_S := 0.045
+const SAS_KP_PITCH := 42000.0
+const SAS_KD_PITCH := 27500.0
+const SAS_KP_ROLL := 54000.0
+const SAS_KD_ROLL := 31500.0
+const SAS_KD_YAW := 26000.0
+
+const CRASH_DELTA_V_MPS := 13.5
+const DAMAGE_DELTA_V_MIN_MPS := 5.5
+const GENTLE_TOUCHDOWN_MAX_MPS := 4.2
+const ROTOR_STRIKE_AGL_M := 1.8
+const ROTOR_STRIKE_TILT_DEG := 68.0
+const ROTOR_STRIKE_MIN_UP_Y := 0.35
 
 @export var spec: HeliSpec
 @export var brand: BrandCatalog
@@ -43,6 +52,9 @@ var airspeed_kmh: float = 0.0
 var vario_mps: float = 0.0
 var current_wind: Vector3 = Vector3.ZERO
 var spawn_transform: Transform3D = Transform3D.IDENTITY
+var hull_integrity: float = 100.0
+var is_crashed: bool = false
+var g_load: float = 1.0
 
 var _eff_cyclic: Vector2 = Vector2.ZERO
 var _eff_yaw: float = 0.0
@@ -58,6 +70,12 @@ var _last_cable_tension: float = 0.0
 var _pending_cable_down_n: float = 0.0
 var _last_cable_vertical_load_n: float = 0.0
 var _manual_collective_override: bool = false
+var _prev_vel: Vector3 = Vector3.ZERO
+var _prev_pos: Vector3 = Vector3.ZERO
+var _has_prev_pos: bool = false
+var _impact_cooldown_s: float = 0.0
+var _intro_spool_active: bool = false
+var _crash_fx: CrashExplosionFx = null
 
 
 func _ready() -> void:
@@ -78,6 +96,8 @@ func _ready() -> void:
 	linear_damp = 0.0
 	angular_damp = 0.0
 	can_sleep = false
+	contact_monitor = true
+	max_contacts_reported = 6
 
 	if physics_material_override == null:
 		var pmat := PhysicsMaterial.new()
@@ -93,10 +113,65 @@ func _ready() -> void:
 	_ensure_rotor_wash()
 	_update_lights_visuals()
 	_update_cockpit_controls()
+	_prev_vel = linear_velocity
+	_prev_pos = global_position
+	_has_prev_pos = true
 
 
 func _physics_process(delta: float) -> void:
 	_sim_time += delta
+	var alt_m := global_position.y
+	asl_m = alt_m
+	current_wind = _wind_field.sample_wind(global_position, _sim_time)
+	agl_m = _measure_agl()
+
+	var dt := maxf(delta, 0.001)
+	var teleported := _has_prev_pos and global_position.distance_to(_prev_pos) > 15.0
+	if teleported:
+		_prev_vel = linear_velocity
+	var dv_vec := linear_velocity - _prev_vel
+	var delta_v := dv_vec.length()
+	var accel_g := (dv_vec / dt + Vector3(0.0, Aerodynamics.GRAVITY_MPS2, 0.0)).length()
+	var raw_g := accel_g / Aerodynamics.GRAVITY_MPS2
+	g_load = 1.0 if teleported else clampf(raw_g, 0.0, 16.0)
+	if _impact_cooldown_s > 0.0:
+		_impact_cooldown_s = maxf(_impact_cooldown_s - delta, 0.0)
+	if not is_crashed and not teleported and not _intro_spool_active:
+		_check_crash_and_hull_damage(delta_v)
+	_prev_vel = linear_velocity
+	_prev_pos = global_position
+	_has_prev_pos = true
+
+	var rel_vel := linear_velocity - current_wind
+	var local_vel := global_basis.inverse() * rel_vel
+	airspeed_kmh = rel_vel.length() * 3.6
+	vario_mps = linear_velocity.y
+
+	if is_crashed:
+		collective = 0.0
+		torque_pct = 0.0
+		vrs_intensity = 0.0
+		rotor_rpm_pct = 0.0
+		_pending_cable_forces.clear()
+		_last_cable_tension = 0.0
+		_pending_cable_down_n = 0.0
+		if _rotor_wash != null:
+			_rotor_wash.emitting = false
+		return
+
+	if _intro_spool_active:
+		collective = 0.0
+		torque_pct = 12.0 * clampf(rotor_rpm_pct, 0.0, 1.0)
+		vrs_intensity = 0.0
+		_pending_cable_forces.clear()
+		_last_cable_tension = 0.0
+		_pending_cable_down_n = 0.0
+		_update_rotor_visuals(delta)
+		_update_cockpit_controls()
+		_update_lights_visuals()
+		_update_rotor_wash()
+		return
+
 	if read_player_input:
 		_poll_inputs(delta)
 		_eff_cyclic = cyclic_input
@@ -106,15 +181,6 @@ func _physics_process(delta: float) -> void:
 		_eff_cyclic = _eff_cyclic.lerp(cyclic_input, alpha)
 		_eff_yaw = lerpf(_eff_yaw, yaw_input, alpha)
 
-	var alt_m := global_position.y
-	asl_m = alt_m
-	current_wind = _wind_field.sample_wind(global_position, _sim_time)
-	var rel_vel := linear_velocity - current_wind
-	var local_vel := global_basis.inverse() * rel_vel
-	airspeed_kmh = rel_vel.length() * 3.6
-	vario_mps = linear_velocity.y
-
-	agl_m = _measure_agl()
 	var horiz_air := Vector2(rel_vel.x, rel_vel.z).length()
 	vrs_intensity = Aerodynamics.vrs_intensity(linear_velocity.y, horiz_air)
 
@@ -125,17 +191,17 @@ func _physics_process(delta: float) -> void:
 	if absf(mass - active_mass) > 2.0:
 		mass = active_mass
 
-	# Smooth rotor disc tilt driven by smoothed cyclic.
-	var max_tilt := 0.42
+	# Fast, responsive rotor disc tilt driven by smoothed cyclic.
+	var max_tilt := 0.56
 	var target_tilt := _eff_cyclic * max_tilt
-	_disc_tilt = _disc_tilt.lerp(target_tilt, clampf(delta * 9.0, 0.0, 1.0))
+	_disc_tilt = _disc_tilt.lerp(target_tilt, clampf(delta * 16.0, 0.0, 1.0))
 
 	var disc_basis := (
 		Basis(Vector3.RIGHT, -_disc_tilt.y) * Basis(Vector3.BACK, -_disc_tilt.x)
 	)
 	var world_thrust_dir := (global_basis * (disc_basis * Vector3.UP)).normalized()
 	if sas_enabled:
-		var max_world_tilt := 0.58
+		var max_world_tilt := 0.78
 		var world_tilt := acos(clampf(world_thrust_dir.y, -1.0, 1.0))
 		if world_tilt > max_world_tilt:
 			var horiz_dir := Vector3(world_thrust_dir.x, 0.0, world_thrust_dir.z)
@@ -145,9 +211,9 @@ func _physics_process(delta: float) -> void:
 					+ horiz_dir.normalized() * sin(max_world_tilt)
 				).normalized()
 
-	# Spring-centered Auto-Hover Collective unless manual test override is active.
+	# Spring-centered Auto-Hover Collective & Rapid Collective-Dump Descent.
 	if not _manual_collective_override:
-		var target_vsi := throttle_cmd * (11.5 if throttle_cmd >= 0.0 else 10.5)
+		var target_vsi := Aerodynamics.compute_target_vsi(throttle_cmd)
 		var tilt_cos := maxf(world_thrust_dir.y, 0.25)
 		var cable_down_n := (
 			_pending_cable_down_n
@@ -158,10 +224,20 @@ func _physics_process(delta: float) -> void:
 			spec, alt_m, mass, agl_m, horiz_air, tilt_cos, cable_down_n
 		)
 		var vsi_err := target_vsi - linear_velocity.y
-		var desired_col := clampf(hover_col + vsi_err * 0.11, 0.05, 1.0)
-		if agl_m < 0.35 and throttle_cmd <= 0.0 and (horiz_air < 8.0 or throttle_cmd < -0.05):
+		var desired_col := clampf(hover_col + vsi_err * 0.11, 0.02, 1.0)
+		var blend_rate := 8.0
+		if throttle_cmd < 0.0:
+			var dump_col := lerpf(hover_col, 0.02, -throttle_cmd)
+			desired_col = maxf(dump_col, desired_col)
+			blend_rate = 12.0
+		var ground_settle := (
+			agl_m < 0.16
+			and absf(linear_velocity.y) < 1.5
+			and (throttle_cmd <= -0.05 or (throttle_cmd <= 0.0 and horiz_air < 6.0))
+		)
+		if ground_settle:
 			desired_col = 0.08
-		collective = lerpf(collective, desired_col, clampf(delta * 8.0, 0.0, 1.0))
+		collective = lerpf(collective, desired_col, clampf(delta * blend_rate, 0.0, 1.0))
 
 	# Main rotor thrust vector tilted by cyclic in helicopter local frame.
 	var thrust_mag := Aerodynamics.compute_thrust_n(
@@ -173,7 +249,7 @@ func _physics_process(delta: float) -> void:
 
 	apply_central_force(world_thrust_dir * thrust_mag)
 
-	# Parasitic aerodynamic drag and rotor H-force in yaw-aligned airflow frame.
+	# Parasitic aerodynamic drag, rotor H-force, and low-speed lateral cyclic assist.
 	var rho := Aerodynamics.isa_air_density(alt_m)
 	var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
 	var yaw_vel := yaw_basis.inverse() * rel_vel
@@ -181,6 +257,11 @@ func _physics_process(delta: float) -> void:
 	apply_central_force(global_basis * local_drag)
 	var h_force := Aerodynamics.compute_rotor_h_force(yaw_vel, rho, spec)
 	apply_central_force(yaw_basis * h_force)
+	var lat_assist := Aerodynamics.compute_lateral_cyclic_assist_force(
+		_eff_cyclic.x, horiz_air, mass, collective, rotor_rpm_pct, yaw_basis
+	)
+	if lat_assist.length_squared() > 1e-4:
+		apply_central_force(lat_assist)
 
 	# Rotational torques (cyclic, yaw, smooth weathervane, critically damped SAS, VRS buffet).
 	var local_torque := _compute_rotational_torque(local_vel)
@@ -222,11 +303,11 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 	var local_up := global_basis.inverse() * Vector3.UP
 	if sas_enabled:
 		var target_pitch := (
-			-deg_to_rad(30.0) * _eff_cyclic.y
+			-deg_to_rad(32.0) * _eff_cyclic.y
 			if _eff_cyclic.y >= 0.0
-			else -deg_to_rad(26.0) * _eff_cyclic.y
+			else -deg_to_rad(28.0) * _eff_cyclic.y
 		)
-		var target_roll := deg_to_rad(36.0) * _eff_cyclic.x
+		var target_roll := deg_to_rad(46.0) * _eff_cyclic.x
 		var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
 		var target_basis := (
 			yaw_basis
@@ -246,8 +327,8 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 		torque.z += err_axis.z * SAS_KP_ROLL - local_ang.z * SAS_KD_ROLL
 		torque.y += -local_ang.y * SAS_KD_YAW
 
-		# Cruise turn coordination when banked at forward speed.
-		if fwd_speed > 6.0 and absf(_eff_yaw) < 0.05:
+		# Cruise turn coordination only above 14 m/s (50 km/h) so low-speed lateral strafes stay crisp.
+		if fwd_speed > Aerodynamics.TURN_COORD_MIN_FWD_MPS and absf(_eff_yaw) < 0.05:
 			var bank_sin := clampf(local_up.x, -0.7, 0.7)
 			torque.y += bank_sin * spec.yaw_authority * 0.35
 	else:
@@ -298,6 +379,8 @@ func _poll_inputs(delta: float) -> void:
 	yaw_input = lerpf(yaw_input, raw_yaw, alpha)
 
 	throttle_cmd = Input.get_axis("collective_down", "collective_up")
+	if is_zero_approx(throttle_cmd):
+		throttle_cmd = _poll_steam_controller_trigger_fallback()
 	_manual_collective_override = false
 
 	if Input.is_action_just_pressed("sas_toggle"):
@@ -326,10 +409,10 @@ func set_sas_enabled(enabled: bool) -> void:
 
 
 func toggle_searchlight() -> void:
-	set_searchlight_enabled(not searchlight_enabled)
+	_set_searchlight_enabled(not searchlight_enabled)
 
 
-func set_searchlight_enabled(enabled: bool) -> void:
+func _set_searchlight_enabled(enabled: bool) -> void:
 	if searchlight_enabled != enabled:
 		searchlight_enabled = enabled
 		_update_lights_visuals()
@@ -338,10 +421,10 @@ func set_searchlight_enabled(enabled: bool) -> void:
 
 
 func toggle_strobes() -> void:
-	set_strobes_enabled(not strobes_enabled)
+	_set_strobes_enabled(not strobes_enabled)
 
 
-func set_strobes_enabled(enabled: bool) -> void:
+func _set_strobes_enabled(enabled: bool) -> void:
 	if strobes_enabled != enabled:
 		strobes_enabled = enabled
 		_update_lights_visuals()
@@ -350,10 +433,10 @@ func set_strobes_enabled(enabled: bool) -> void:
 
 
 func toggle_nvg() -> void:
-	set_nvg_enabled(not nvg_enabled)
+	_set_nvg_enabled(not nvg_enabled)
 
 
-func set_nvg_enabled(enabled: bool) -> void:
+func _set_nvg_enabled(enabled: bool) -> void:
 	if nvg_enabled != enabled:
 		nvg_enabled = enabled
 		nvg_changed.emit(nvg_enabled)
@@ -361,10 +444,10 @@ func set_nvg_enabled(enabled: bool) -> void:
 
 
 func toggle_hoist_power() -> void:
-	set_hoist_enabled(not hoist_enabled)
+	_set_hoist_enabled(not hoist_enabled)
 
 
-func set_hoist_enabled(enabled: bool) -> void:
+func _set_hoist_enabled(enabled: bool) -> void:
 	if hoist_enabled != enabled:
 		hoist_enabled = enabled
 		hoist_power_changed.emit(hoist_enabled)
@@ -374,6 +457,15 @@ func set_hoist_enabled(enabled: bool) -> void:
 func trigger_jettison() -> void:
 	jettison_triggered.emit()
 	systems_changed.emit()
+
+
+func set_intro_spool(active: bool, rpm_pct: float = 1.0) -> void:
+	_intro_spool_active = active
+	rotor_rpm_pct = clampf(rpm_pct, 0.0, 1.0)
+	if active:
+		collective = 0.0
+		throttle_cmd = 0.0
+	_update_rotor_visuals(0.0)
 
 
 func set_throttle_command(cmd: float) -> void:
@@ -410,13 +502,54 @@ func reset_to_pad() -> void:
 	_eff_yaw = 0.0
 	_disc_tilt = Vector2.ZERO
 	vrs_intensity = 0.0
+	hull_integrity = 100.0
+	is_crashed = false
+	rotor_rpm_pct = 1.0
+	g_load = 1.0
+	_intro_spool_active = false
+	_impact_cooldown_s = 0.0
+	_prev_vel = Vector3.ZERO
+	_prev_pos = spawn_transform.origin
+	_has_prev_pos = true
 	fuel_kg = spec.fuel_capacity_kg * 0.65
 	_pending_cable_forces.clear()
 	_last_cable_tension = 0.0
 	_pending_cable_down_n = 0.0
 	_last_cable_vertical_load_n = 0.0
+	if _crash_fx != null and is_instance_valid(_crash_fx):
+		if _crash_fx.get_parent() != null:
+			_crash_fx.get_parent().remove_child(_crash_fx)
+		_crash_fx.queue_free()
+	_crash_fx = null
+	_apply_crashed_hull_tint(false)
+	_set_rotors_intact_visible(true)
+	_update_rotor_visuals(0.0)
 	_update_cockpit_controls()
 	heli_reset.emit()
+
+
+func trigger_crash(reason: String = "Impact crash") -> void:
+	if is_crashed:
+		return
+	is_crashed = true
+	hull_integrity = 0.0
+	rotor_rpm_pct = 0.0
+	collective = 0.0
+	torque_pct = 0.0
+	vrs_intensity = 0.0
+	_intro_spool_active = false
+	_set_rotors_intact_visible(false)
+	_apply_crashed_hull_tint(true)
+	if _rotor_wash != null:
+		_rotor_wash.emitting = false
+
+	if _crash_fx != null and is_instance_valid(_crash_fx):
+		_crash_fx.queue_free()
+	_crash_fx = CrashExplosionFx.new()
+	add_child(_crash_fx)
+	var crash_pos := global_position if is_inside_tree() else position
+	_crash_fx.setup_at(crash_pos)
+	heli_crashed.emit(crash_pos, reason)
 
 
 ## Clean external force hook for M2 Winch / Longline coupled pendulum solver.
@@ -478,7 +611,100 @@ func get_telemetry() -> Dictionary:
 		"position": global_position,
 		"cyclic_input": _eff_cyclic,
 		"yaw_input": _eff_yaw,
+		"hull_integrity": hull_integrity,
+		"is_crashed": is_crashed,
+		"g_load": g_load,
 	}
+
+
+func _poll_steam_controller_trigger_fallback() -> float:
+	for device_id in Input.get_connected_joypads():
+		var jname := Input.get_joy_name(device_id)
+		if SteamControllerMapper.is_ignored_device_name(jname):
+			continue
+		var guid := Input.get_joy_guid(device_id)
+		var info := Input.get_joy_info(device_id)
+		if not SteamControllerMapper.is_steam_controller_match(jname, guid, info):
+			continue
+		var rt := maxf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_RIGHT), 0.0)
+		var lt := maxf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_LEFT), 0.0)
+		if rt < 0.05 and lt < 0.05:
+			rt = maxf(Input.get_joy_axis(device_id, 8 as JoyAxis), 0.0)
+			lt = maxf(Input.get_joy_axis(device_id, 9 as JoyAxis), 0.0)
+		if rt > 0.08 or lt > 0.08:
+			return clampf(rt - lt, -1.0, 1.0)
+	return 0.0
+
+
+func _check_crash_and_hull_damage(delta_v: float) -> void:
+	var tilt_angle := acos(clampf(global_basis.y.y, -1.0, 1.0))
+	if agl_m < ROTOR_STRIKE_AGL_M and (
+		tilt_angle > deg_to_rad(ROTOR_STRIKE_TILT_DEG)
+		or global_basis.y.y < ROTOR_STRIKE_MIN_UP_Y
+	):
+		trigger_crash("Rotor strike")
+		return
+
+	var has_ground_contact := get_contact_count() > 0 or agl_m <= 0.25
+	if not has_ground_contact or delta_v < GENTLE_TOUCHDOWN_MAX_MPS:
+		return
+
+	if delta_v >= CRASH_DELTA_V_MPS:
+		trigger_crash("High-energy impact (%.1f m/s)" % delta_v)
+		return
+
+	if delta_v > DAMAGE_DELTA_V_MIN_MPS and _impact_cooldown_s <= 0.0:
+		var dmg := (delta_v - DAMAGE_DELTA_V_MIN_MPS) * 12.5
+		hull_integrity = maxf(hull_integrity - dmg, 0.0)
+		_impact_cooldown_s = 0.20
+		hull_damaged.emit(hull_integrity, delta_v)
+		if hull_integrity <= 0.0:
+			trigger_crash("Hull structural failure")
+
+
+func _set_rotors_intact_visible(visible_flag: bool) -> void:
+	var main_sock := get_node_or_null("MainRotorSocket") as Node3D
+	if main_sock != null:
+		var main_blades := main_sock.get_node_or_null("MainRotorBlades") as Node3D
+		if main_blades != null:
+			main_blades.visible = visible_flag
+		var main_disc := main_sock.get_node_or_null("MainRotorBlurDisc") as Node3D
+		if main_disc != null:
+			main_disc.visible = visible_flag and rotor_rpm_pct > 0.2
+	var tail_sock := get_node_or_null("TailRotorSocket") as Node3D
+	if tail_sock != null:
+		var tail_blades := tail_sock.get_node_or_null("TailRotorBlades") as Node3D
+		if tail_blades != null:
+			tail_blades.visible = visible_flag
+		var tail_disc := tail_sock.get_node_or_null("TailRotorBlurDisc") as Node3D
+		if tail_disc != null:
+			tail_disc.visible = visible_flag and rotor_rpm_pct > 0.2
+
+
+func _apply_crashed_hull_tint(charred: bool) -> void:
+	var fuse := get_node_or_null("FuselageMesh") as MeshInstance3D
+	if fuse != null:
+		if charred:
+			var fmat := StandardMaterial3D.new()
+			fmat.vertex_color_use_as_albedo = true
+			fmat.vertex_color_is_srgb = true
+			fmat.albedo_color = Color(0.18, 0.16, 0.15, 1.0)
+			fmat.roughness = 0.94
+			fmat.metallic = 0.05
+			fuse.material_override = fmat
+		else:
+			fuse.material_override = null
+
+	var canopy := get_node_or_null("CanopyMesh") as MeshInstance3D
+	if canopy != null:
+		if charred:
+			var cmat := StandardMaterial3D.new()
+			cmat.albedo_color = Color(0.08, 0.08, 0.09, 0.85)
+			cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			cmat.roughness = 0.88
+			canopy.material_override = cmat
+		else:
+			canopy.material_override = null
 
 
 func _measure_agl() -> float:
@@ -492,11 +718,21 @@ func _measure_agl() -> float:
 
 
 func _update_rotor_visuals(delta: float) -> void:
-	var rpm := maxf(rotor_rpm_pct, 0.0)
+	var rpm := 0.0 if is_crashed else maxf(rotor_rpm_pct, 0.0)
 	var omega := (spec.main_rotor_rpm / 60.0) * TAU * rpm
 	var main_sock := get_node_or_null("MainRotorSocket") as Node3D
 	if main_sock != null:
 		main_sock.rotate_y(omega * delta)
+		var main_blades := main_sock.get_node_or_null("MainRotorBlades") as Node3D
+		if main_blades != null:
+			main_blades.visible = not is_crashed
+		var main_disc := main_sock.get_node_or_null("MainRotorBlurDisc") as MeshInstance3D
+		if main_disc != null:
+			main_disc.visible = (not is_crashed) and rpm > 0.2
+			if main_disc.mesh != null and main_disc.mesh.get_surface_count() > 0:
+				var mmat := main_disc.mesh.surface_get_material(0) as StandardMaterial3D
+				if mmat != null:
+					mmat.albedo_color.a = clampf((rpm - 0.2) / 0.8, 0.0, 1.0)
 	var swash := get_node_or_null("SwashplateUpper") as Node3D
 	if swash != null:
 		swash.rotation = Vector3(-_disc_tilt.y * 0.45, 0.0, -_disc_tilt.x * 0.45)
@@ -505,13 +741,15 @@ func _update_rotor_visuals(delta: float) -> void:
 		# Non-aliasing 22.7 rad/s (~21.7 deg/frame at 60 FPS) prevents 180 deg wagon-wheel stall.
 		tail_sock.rotate_x(22.7 * rpm * delta)
 		var tail_blades := tail_sock.get_node_or_null("TailRotorBlades") as MeshInstance3D
-		if tail_blades != null and tail_blades.mesh != null and tail_blades.mesh.get_surface_count() > 0:
-			var tmat := tail_blades.mesh.surface_get_material(0) as StandardMaterial3D
-			if tmat != null:
-				tmat.albedo_color.a = lerpf(1.0, 0.38, clampf(rpm, 0.0, 1.0))
+		if tail_blades != null:
+			tail_blades.visible = not is_crashed
+			if tail_blades.mesh != null and tail_blades.mesh.get_surface_count() > 0:
+				var tmat := tail_blades.mesh.surface_get_material(0) as StandardMaterial3D
+				if tmat != null:
+					tmat.albedo_color.a = lerpf(1.0, 0.38, clampf(rpm, 0.0, 1.0))
 		var tail_disc := tail_sock.get_node_or_null("TailRotorBlurDisc") as MeshInstance3D
 		if tail_disc != null:
-			tail_disc.visible = rpm > 0.2
+			tail_disc.visible = (not is_crashed) and rpm > 0.2
 			if tail_disc.mesh != null and tail_disc.mesh.get_surface_count() > 0:
 				var dmat := tail_disc.mesh.surface_get_material(0) as StandardMaterial3D
 				if dmat != null:

@@ -19,6 +19,7 @@ var mission_spawner: MissionSpawner = null
 var _sim_time: float = 0.0
 var _prev_heli_vel: Vector3 = Vector3.ZERO
 var _prev_agl_m: float = 0.0
+var _touchdown_debounce_s: float = 0.0
 var _hook_hold_s: float = 0.0
 var _jettison_fired: bool = false
 var _wheel_reel_pulse: float = 0.0
@@ -52,6 +53,12 @@ func setup(
 
 	if heli != null and not heli.heli_reset.is_connected(_on_heli_reset):
 		heli.heli_reset.connect(_on_heli_reset)
+	if (
+		heli != null
+		and heli.has_signal("heli_crashed")
+		and not heli.heli_crashed.is_connected(_on_heli_crashed)
+	):
+		heli.heli_crashed.connect(_on_heli_crashed)
 	if kneeboard != null and kneeboard.has_signal("job_dispatch_requested"):
 		if not kneeboard.job_dispatch_requested.is_connected(dispatch_job):
 			kneeboard.job_dispatch_requested.connect(dispatch_job)
@@ -71,6 +78,7 @@ func set_terrain_height_query(p_height_query: Callable) -> void:
 
 func reset_active_job() -> void:
 	_ensure_children()
+	_touchdown_debounce_s = 0.0
 	sling_rig.unhook_load()
 	hoist_rig.unhook_load()
 	mission_spawner.reset_jobs()
@@ -205,14 +213,17 @@ func _physics_process(delta: float) -> void:
 		var focus_on := use_winch and (rig.has_load() or cable_len > 1.0)
 		camera_rig.set_winch_focus(focus_on, cable_len, probe_pos)
 
-	# Compute G-load, bank rate, and skid landing impact delta-V
+	# Compute G-load, bank rate, and forgiving skid landing impact delta-V
+	if _touchdown_debounce_s > 0.0:
+		_touchdown_debounce_s = maxf(_touchdown_debounce_s - delta, 0.0)
 	var accel := (heli.linear_velocity - _prev_heli_vel) / delta
 	var g_load := (accel + Vector3(0.0, 9.81, 0.0)).length() / 9.81
-	if _prev_agl_m > 0.35 and heli.agl_m <= 0.35:
+	if _prev_agl_m > 0.16 and heli.agl_m <= 0.16 and _touchdown_debounce_s <= 0.0:
 		var impact_vy := absf(_prev_heli_vel.y)
-		if impact_vy > 1.8:
+		if impact_vy > 3.8:
 			var horiz_spd := Vector2(_prev_heli_vel.x, _prev_heli_vel.z).length()
 			job.damage_tracker.record_skid_impact(impact_vy, horiz_spd)
+			_touchdown_debounce_s = 1.2
 	_prev_heli_vel = heli.linear_velocity
 	_prev_agl_m = heli.agl_m
 
@@ -341,12 +352,20 @@ func _on_damage_event(_sub: String, _sev: String, msg: String) -> void:
 func _on_heli_reset() -> void:
 	_prev_heli_vel = heli.linear_velocity if heli != null else Vector3.ZERO
 	_prev_agl_m = heli.agl_m if heli != null else 0.0
+	_touchdown_debounce_s = 0.0
 	if sling_rig != null:
 		sling_rig.unhook_load()
 	if hoist_rig != null:
 		hoist_rig.unhook_load()
 	if camera_rig != null:
 		camera_rig.set_winch_focus(false, 0.0, Vector3.ZERO)
+
+
+func _on_heli_crashed(_world_pos: Vector3, _reason: String) -> void:
+	if mission_spawner != null and mission_spawner.jobs.status == ProvingJobs.JobStatus.ACTIVE:
+		var dt := mission_spawner.jobs.damage_tracker
+		if not dt.crashed:
+			dt.record_airframe_impact(14.0)
 
 
 func _sync_kneeboard_job() -> void:

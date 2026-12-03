@@ -18,6 +18,12 @@ const VRS_MAX_SINK_MPS := 10.5
 const VRS_MAX_HORIZ_KMH := 15.0
 const VRS_MAX_LIFT_LOSS := 0.28
 
+const LATERAL_ASSIST_MAX_KMH := 90.0
+const LATERAL_ASSIST_ACCEL_MPS2 := 5.8
+const TURN_COORD_MIN_FWD_MPS := 14.0
+const CLIMB_MAX_VSI_MPS := 8.0
+const DUMP_MAX_VSI_MPS := 23.0
+
 
 static func isa_air_density(altitude_m: float) -> float:
 	var h := clampf(altitude_m, -500.0, 11000.0)
@@ -198,3 +204,28 @@ static func compute_weathervane_torque_y(local_vel: Vector3, spec: HeliSpec) -> 
 	var beta := compute_sideslip_beta(local_vel)
 	var speed_factor := clampf(fwd_speed / 28.0, 0.0, 1.25)
 	return -sin(beta) * spec.yaw_authority * 0.85 * speed_factor
+
+
+static func compute_lateral_cyclic_assist_force(
+	eff_cyclic_x: float,
+	horiz_airspeed_mps: float,
+	total_mass_kg: float,
+	collective: float,
+	rotor_rpm_pct: float,
+	yaw_basis: Basis
+) -> Vector3:
+	## Responsive lateral cyclic translation assist below 90 km/h (25 m/s).
+	var max_mps := LATERAL_ASSIST_MAX_KMH / 3.6
+	if horiz_airspeed_mps >= max_mps or absf(eff_cyclic_x) < 1e-4:
+		return Vector3.ZERO
+	var speed_fade := 1.0 - clampf(horiz_airspeed_mps / max_mps, 0.0, 1.0)
+	var lift_scale := clampf((collective - 0.12) / 0.25, 0.0, 1.0) * clampf(rotor_rpm_pct, 0.0, 1.0)
+	var force_mag := (
+		eff_cyclic_x * total_mass_kg * LATERAL_ASSIST_ACCEL_MPS2 * speed_fade * lift_scale
+	)
+	return yaw_basis.x * force_mag
+
+
+static func compute_target_vsi(throttle_cmd: float) -> float:
+	## Power-restricted climb (+8 m/s) vs rapid collective-dump descent (-23 m/s).
+	return throttle_cmd * (CLIMB_MAX_VSI_MPS if throttle_cmd >= 0.0 else DUMP_MAX_VSI_MPS)
