@@ -86,12 +86,14 @@ from mattini import (
     source_shadows,
     source_surfaces,
     source_terrain,
+    stylized,
     surfaces,
     surroundings,
     terrain,
 )
 from mattini.datasets import DatasetsConfigError, load_datasets
 from mattini.manifest import DEFAULT_OUT, write_manifest
+from mattini.world import DEFAULT_PATH as WORLD_DEFAULT_PATH
 from mattini.world import World, WorldConfigError, load_world
 
 # the datasets `lock` and `download` serve: (their name in the configs and the lock, what
@@ -255,6 +257,43 @@ def main(argv: list[str] | None = None) -> int:
         help="lock JSON path (default: config/municipality.lock.json for municipality)",
     )
     drv.add_argument("--workers", type=int, default=None, help="worker process count")
+    sty = commands.add_parser(
+        "stylized",
+        help="build stylized low-poly map chunks, trees, and landmarks into manifest.json",
+    )
+    sty.add_argument(
+        "--profile",
+        choices=(stylized.PROFILE,),
+        default=stylized.PROFILE,
+        help="Stylized map profile (default: stylized_lowpoly)",
+    )
+    sty.add_argument(
+        "--source-root",
+        default=stylized.DEFAULT_SOURCE_ROOT,
+        help="per-tile source cache root (default: data/source)",
+    )
+    sty.add_argument(
+        "--surroundings-dir",
+        default=stylized.DEFAULT_SURROUNDINGS_DIR,
+        help="derived surroundings directory (default: game/assets/generated/surroundings)",
+    )
+    sty.add_argument(
+        "--no-surroundings",
+        action="store_true",
+        help="omit 60 x 50 km surroundings decimation",
+    )
+    sty.add_argument(
+        "--out",
+        default=stylized.DEFAULT_OUT,
+        help="output directory (default: games/air_zermatt/assets/generated)",
+    )
+    sty.add_argument(
+        "--world",
+        default=WORLD_DEFAULT_PATH,
+        help="path to config/world.json",
+    )
+    sty.add_argument("--tiles", nargs="*", default=None, help="optional list of 1 km tile IDs")
+    sty.add_argument("--workers", type=int, default=None, help="worker process count")
     args = parser.parse_args(argv)
 
     try:
@@ -302,6 +341,21 @@ def main(argv: list[str] | None = None) -> int:
                     workers=args.workers,
                 )
             )
+        elif args.command == "stylized":
+            print(
+                stylized.build_stylized(
+                    world_path=Path(args.world),
+                    source_root=Path(args.source_root),
+                    surroundings_dir=(
+                        None if args.no_surroundings else Path(args.surroundings_dir)
+                    ),
+                    out_dir=Path(args.out),
+                    profile=args.profile,
+                    tiles=args.tiles,
+                    workers=args.workers,
+                    progress=lambda message: print(message, file=sys.stderr, flush=True),
+                )
+            )
     except KeyboardInterrupt:
         command = f"python -m mattini {args.command}"
         if args.command in ("lock", "download"):
@@ -343,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         source_infrastructure.SourceInfrastructureError,
         derive.DeriveError,
         municipality_manifest.MunicipalityManifestError,
+        stylized.StylizedError,
         OSError,
     ) as exc:
         print(f"mattini: error: {exc}", file=sys.stderr)
