@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://deodio6rtfvu6"
+path="res://.godot/imported/Modern Chill Electronic Loop.mp3-e3cb03d584fc847cae695649aa3643f9.mp3str"
+
+[deps]
+
+source_file="res://assets/audio/music/Modern Chill Electronic Loop.mp3"
+dest_files=["res://.godot/imported/Modern Chill Electronic Loop.mp3-e3cb03d584fc847cae695649aa3643f9.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

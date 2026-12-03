@@ -21,18 +21,14 @@ var _glare_shield: MeshInstance3D
 var _g500_vp: SubViewport
 var _g500_canvas: _G500HCanvas
 var _g500_mesh: MeshInstance3D
-
 var _vemd_vp: SubViewport
 var _vemd_canvas: _VEMDCanvas
 var _vemd_mesh: MeshInstance3D
-
 var _gtn_vp: SubViewport
 var _gtn_canvas: _GTN750Canvas
 var _gtn_mesh: MeshInstance3D
-
 var _switch_panel: Node3D
 var _switches: Dictionary = {}
-
 var _mirror_viewport: SubViewport
 var _mirror_cam: Camera3D
 var _mirror_mesh: MeshInstance3D
@@ -225,10 +221,19 @@ func _update_belly_mirror_camera() -> void:
 	if _mirror_cam == null or _heli == null or not is_instance_valid(_heli):
 		return
 	var belly := _heli.get_node_or_null("BellyHookSocket") as Node3D
-	var origin := belly.global_position if belly != null else _heli.global_position
+	var heli_xf := (
+		_heli.get_global_transform_interpolated() if _heli.is_inside_tree()
+		else _heli.global_transform
+	)
+	var origin := heli_xf.origin
+	if belly != null:
+		origin = (
+			belly.get_global_transform_interpolated().origin if belly.is_inside_tree()
+			else belly.global_position
+		)
 	_mirror_cam.global_position = origin + Vector3(0.0, -0.15, 0.0)
 	var down_target := _mirror_cam.global_position + Vector3(0.0, -10.0, -0.3)
-	var up_hint := -_heli.global_basis.z
+	var up_hint := -heli_xf.basis.z
 	if up_hint.length_squared() < 0.01:
 		up_hint = Vector3.FORWARD
 	_mirror_cam.look_at(down_target, up_hint)
@@ -334,6 +339,7 @@ func _build_switch_panel() -> void:
 		return
 	_switch_panel = Node3D.new()
 	_switch_panel.name = "SwitchPanel3D"
+	_switch_panel.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_switch_panel.position = Vector3(0.135, -0.115, 0.004)
 	_pedestal_root.add_child(_switch_panel)
 
@@ -422,6 +428,8 @@ func _build_switch_panel() -> void:
 
 		var col_area := Area3D.new()
 		col_area.name = "HitArea"
+		col_area.collision_layer = 1 << 7
+		col_area.collision_mask = 0
 		col_area.monitoring = false
 		col_area.monitorable = false
 		col_area.set_meta("switch_id", sid)
@@ -492,6 +500,7 @@ func _build_belly_mirror(heli: HeliBody) -> void:
 
 	_mirror_cam = Camera3D.new()
 	_mirror_cam.name = "BellyMirrorCamera"
+	_mirror_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_mirror_cam.fov = 74.0
 	_mirror_cam.far = 4000.0
 	_mirror_viewport.add_child(_mirror_cam)
@@ -944,15 +953,9 @@ class _GTN750Canvas:
 				nearest_name = lname
 			var pt := _world_to_map(center, delta_xz, hdg_rad, scale_px_per_m)
 			if map_rect.has_point(pt):
-				var lcol := (
-					Color(0.30, 0.90, 0.98) if lkind == "heliport"
-					else Color(0.96, 0.78, 0.35)
-				)
+				var lcol := Color(0.30, 0.90, 0.98) if lkind == "heliport" else Color(0.96, 0.78, 0.35)
 				draw_circle(pt, 4.5, lcol)
-				draw_string(
-					font, pt + Vector2(6, 4), lname.left(14),
-					HORIZONTAL_ALIGNMENT_LEFT, 120, 11, lcol
-				)
+				draw_string(font, pt + Vector2(6, 4), lname.left(14), HORIZONTAL_ALIGNMENT_LEFT, 120, 11, lcol)
 
 		# Active target bearing line.
 		var trg_pos := active_target_pos if has_active_target else nearest_pos
@@ -976,11 +979,11 @@ class _GTN750Canvas:
 
 		# Bottom active target strip.
 		draw_rect(Rect2(12, size.y - 40, size.x - 24, 32), Color(0.08, 0.11, 0.15))
-		var trg_txt := (
-			"TRG %s  %.1f km  BRG %03d°" % [trg_name.left(14), trg_dist_m / 1000.0, roundi(trg_brg_deg)]
-			if has_trg
-			else "HDG %03d°  MAP TRK-UP" % roundi(hdg_deg)
-		)
+		var trg_txt := "HDG %03d°  MAP TRK-UP" % roundi(hdg_deg)
+		if has_trg:
+			trg_txt = "TRG %s  %.1f km  BRG %03d°" % [
+				trg_name.left(14), trg_dist_m / 1000.0, roundi(trg_brg_deg)
+			]
 		draw_string(
 			font, Vector2(20, size.y - 18), trg_txt,
 			HORIZONTAL_ALIGNMENT_LEFT, size.x - 40, 14, Color(0.92, 0.62, 0.98)
@@ -989,9 +992,7 @@ class _GTN750Canvas:
 	func _world_to_map(
 		center: Vector2, delta_xz: Vector2, hdg_rad: float, scale_px: float
 	) -> Vector2:
-		# Rotate world XZ (east=+X, south=+Z) into track-up view where heading is screen up (-Y).
 		var c := cos(hdg_rad)
 		var s := sin(hdg_rad)
-		var rx := delta_xz.x * c + delta_xz.y * s
-		var ry := -delta_xz.x * s + delta_xz.y * c
-		return center + Vector2(rx, ry) * scale_px
+		var mapped := Vector2(delta_xz.x * c + delta_xz.y * s, -delta_xz.x * s + delta_xz.y * c)
+		return center + mapped * scale_px

@@ -69,21 +69,25 @@ func play_track(index: int = 0) -> bool:
 	if _tracks.is_empty():
 		return false
 	_ensure_player()
-	var idx := posmod(index, _tracks.size())
-	var path := _tracks[idx]
-	var stream := _load_audio_stream(path)
-	if stream == null:
-		return false
-	var single_track := _tracks.size() == 1
-	_configure_stream_loop(stream, single_track)
-	_current_index = idx
-	_player.stream = stream
-	_player.bus = HeliAudioSynth.BUS_MUSIC
-	_player.stream_paused = not music_enabled
-	if DisplayServer.get_name() != "headless" and music_enabled:
-		_player.play()
-	track_changed.emit(path)
-	return true
+	var count := _tracks.size()
+	var start_idx := posmod(index, count)
+	var single_track := count == 1
+	for offset in count:
+		var idx := (start_idx + offset) % count
+		var path := _tracks[idx]
+		var stream := _load_audio_stream(path)
+		if stream == null:
+			continue
+		_configure_stream_loop(stream, single_track)
+		_current_index = idx
+		_player.stream = stream
+		_player.bus = HeliAudioSynth.BUS_MUSIC
+		_player.stream_paused = not music_enabled
+		if DisplayServer.get_name() != "headless" and music_enabled:
+			_player.play()
+		track_changed.emit(path)
+		return true
+	return false
 
 
 func next_track() -> bool:
@@ -179,9 +183,22 @@ func save_audio_settings() -> Error:
 
 static func scan_music_tracks(dir_path: String = MUSIC_DIR) -> Array[String]:
 	var found: Dictionary = {}
+	_collect_tracks_from_dir(dir_path, found)
+	if dir_path == MUSIC_DIR and not OS.has_feature("editor"):
+		var exe_music_dir := OS.get_executable_path().get_base_dir().path_join("music")
+		if DirAccess.dir_exists_absolute(exe_music_dir):
+			_collect_tracks_from_dir(exe_music_dir, found)
+	var out: Array[String] = []
+	for key in found.keys():
+		out.append(str(key))
+	out.sort()
+	return out
+
+
+static func _collect_tracks_from_dir(dir_path: String, found: Dictionary) -> void:
 	var files := DirAccess.get_files_at(dir_path)
 	if files.is_empty():
-		return []
+		return
 	var base := dir_path.trim_suffix("/")
 	for raw_name in files:
 		var name_str := str(raw_name)
@@ -196,11 +213,6 @@ static func scan_music_tracks(dir_path: String = MUSIC_DIR) -> Array[String]:
 		if supported:
 			var full_path := "%s/%s" % [base, name_str]
 			found[full_path] = true
-	var out: Array[String] = []
-	for key in found.keys():
-		out.append(str(key))
-	out.sort()
-	return out
 
 
 func _ensure_player() -> void:
@@ -237,9 +249,39 @@ func _apply_buses() -> void:
 
 
 func _load_audio_stream(path: String) -> AudioStream:
+	return load_audio_stream_any(path)
+
+
+## Loads imported audio resources OR raw unimported .mp3/.ogg/.wav files from disk.
+static func load_audio_stream_any(path: String) -> AudioStream:
 	if ResourceLoader.exists(path):
-		return ResourceLoader.load(path) as AudioStream
+		var res := ResourceLoader.load(path) as AudioStream
+		if res != null:
+			return res
+	if not FileAccess.file_exists(path):
+		return null
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return null
+	var lower := path.to_lower()
+	if lower.ends_with(".mp3"):
+		if _has_mp3_header(bytes):
+			return AudioStreamMP3.load_from_buffer(bytes)
+	elif lower.ends_with(".ogg"):
+		if bytes.size() >= 14 and bytes.slice(0, 4).get_string_from_ascii() == "OggS":
+			return AudioStreamOggVorbis.load_from_buffer(bytes)
+	elif lower.ends_with(".wav"):
+		if bytes.size() >= 44 and bytes.slice(0, 4).get_string_from_ascii() == "RIFF":
+			return AudioStreamWAV.load_from_buffer(bytes)
 	return null
+
+
+static func _has_mp3_header(bytes: PackedByteArray) -> bool:
+	if bytes.size() < 16:
+		return false
+	if bytes.slice(0, 3).get_string_from_ascii() == "ID3":
+		return true
+	return bytes[0] == 0xFF and (bytes[1] & 0xE0) == 0xE0
 
 
 static func _configure_stream_loop(stream: AudioStream, should_loop: bool) -> void:

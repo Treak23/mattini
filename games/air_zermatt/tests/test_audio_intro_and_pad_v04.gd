@@ -256,6 +256,30 @@ func test_music_player_scanning_persistence_and_pause_menu_audio_sliders() -> vo
 	var readme := FileAccess.get_file_as_string("res://assets/audio/music/README.md")
 	assert_true(".mp3" in readme and ".m4a" in readme)
 
+	# Verify runtime fallback loads raw unimported audio files without .import sidecars.
+	var raw_dir := "user://test_unimported_music_v04"
+	var wav_path := "%s/raw_tone.wav" % raw_dir
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(raw_dir))
+	var wf := FileAccess.open(wav_path, FileAccess.WRITE)
+	wf.store_buffer(_make_minimal_wav_bytes(22050, 2205))
+	wf.close()
+
+	var decoded := MusicPlayer.load_audio_stream_any(wav_path)
+	assert_not_null(decoded, "Unimported WAV without .import sidecar must load via buffer fallback")
+	var mp_raw := MusicPlayer.new()
+	mp_raw.music_directory = raw_dir
+	mp_raw.settings_path = cfg_path
+	mp_raw.auto_start = true
+	add_child_autofree(mp_raw)
+	await get_tree().process_frame
+	assert_eq(mp_raw.get_current_track_path(), wav_path)
+	assert_not_null(mp_raw.get_player().stream)
+
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(wav_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(raw_dir))
+	if FileAccess.file_exists(cfg_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(cfg_path))
+
 	# Verify PauseMenu High default and Music/SFX sliders.
 	var menu := PauseMenu.new()
 	add_child_autofree(menu)
@@ -340,3 +364,23 @@ func _measure_synth_rms(
 		var s := synth.synthesize_frame(col, rpm, vrs, speed_kmh, torque, yaw_in, g_load)
 		sum_sq += s * s
 	return sqrt(sum_sq / float(samples))
+
+
+static func _make_minimal_wav_bytes(sample_rate: int, num_samples: int) -> PackedByteArray:
+	var data_size := num_samples * 2
+	var buf := PackedByteArray()
+	buf.resize(44 + data_size)
+	buf.encode_u32(0, 0x46464952)  # "RIFF"
+	buf.encode_u32(4, 36 + data_size)
+	buf.encode_u32(8, 0x45564157)  # "WAVE"
+	buf.encode_u32(12, 0x20746D66)  # "fmt "
+	buf.encode_u32(16, 16)
+	buf.encode_u16(20, 1)  # PCM
+	buf.encode_u16(22, 1)  # mono
+	buf.encode_u32(24, sample_rate)
+	buf.encode_u32(28, sample_rate * 2)
+	buf.encode_u16(32, 2)
+	buf.encode_u16(34, 16)
+	buf.encode_u32(36, 0x61746164)  # "data"
+	buf.encode_u32(40, data_size)
+	return buf

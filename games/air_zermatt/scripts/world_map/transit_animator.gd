@@ -94,7 +94,12 @@ var _gondola_colors: Array[Color] = []
 var _pendelbahn_colors: Array[Color] = []
 
 
+func _init() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+
 func _ready() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	set_process(true)
 
 
@@ -320,6 +325,7 @@ func _build_trains() -> void:
 
 	_train_mmi = MultiMeshInstance3D.new()
 	_train_mmi.name = "TrainCarsMultiMesh"
+	_train_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_train_mmi.multimesh = mm
 	_train_mmi.material_override = _train_material
 	add_child(_train_mmi)
@@ -356,6 +362,7 @@ func _build_gondolas() -> void:
 
 	_gondola_mmi = MultiMeshInstance3D.new()
 	_gondola_mmi.name = "GondolasMultiMesh"
+	_gondola_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_gondola_mmi.multimesh = mm
 	_gondola_mmi.material_override = _cable_cabin_material
 	add_child(_gondola_mmi)
@@ -390,6 +397,7 @@ func _build_pendelbahns() -> void:
 
 	_pendelbahn_mmi = MultiMeshInstance3D.new()
 	_pendelbahn_mmi.name = "PendelbahnMultiMesh"
+	_pendelbahn_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_pendelbahn_mmi.multimesh = mm
 	_pendelbahn_mmi.material_override = _cable_cabin_material
 	add_child(_pendelbahn_mmi)

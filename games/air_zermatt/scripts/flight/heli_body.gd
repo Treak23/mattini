@@ -493,6 +493,8 @@ func set_spawn_pad(xf: Transform3D) -> void:
 
 func reset_to_pad() -> void:
 	global_transform = spawn_transform
+	if is_inside_tree():
+		reset_physics_interpolation()
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	collective = 0.0
@@ -893,6 +895,7 @@ func _ensure_rotor_wash() -> void:
 		return
 	_rotor_wash = GPUParticles3D.new()
 	_rotor_wash.name = "RotorWashParticles"
+	_rotor_wash.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_rotor_wash.amount = 36
 	_rotor_wash.lifetime = 0.85
 	_rotor_wash.emitting = false

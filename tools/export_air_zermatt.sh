@@ -155,6 +155,10 @@ CRASHES & LANDINGS
 
 AUDIO & CUSTOM MUSIC
 --------------------
+- Includes the 3-track Air Zermatt original soundtrack ("High Pass",
+  "Modern Chill Electronic Loop", and "Twilight Ridge") playing in a loop.
+- You can also drop additional .mp3, .ogg, or .wav files into a "music" folder
+  next to AirZermatt.exe to include your own tracks automatically.
 - Open Pause Menu (Esc) to adjust Music & Sound (SFX) ON/OFF and volume
   sliders independently (saved automatically).
 - Graphics Quality defaults to "High" for crisp smooth frame rates; switch
@@ -191,7 +195,7 @@ Playable Windows x64 build of **Air Zermatt — Matterhorn Rescue & Flight Opera
 - **Classic Clay Chalets & Crisp ~1.2 m/px Ground Textures:** Per-region 4096×4096 Zermatt ground albedo maps (\`zermatt_terrain.gdshader\`) with crisp roads, trails, plazas, and soft warm dim night glow on classic v0.2.0 chalets (while gondolas stay unlit at night).
 - **Carved Flow-Directed Glacial Rivers & Alpine Lakes:** \`1,257\` river channels carved into the terrain mesh and \`501×501\` collision grids with monotonic downstream elevations and mineral glacial water shaders (\`alpine_water.gdshader\`).
 - **Agile H125 Flight & Crash/Explosion Physics:** Snappier lateral cyclic strafe, rapid collective-dump descent (\`-18 to -22 m/s\`) with smooth hover flare, forgiving skid landings, hull integrity tracking, and fireball/debris crash FX (\`R\` / Reset respawns at helipad).
-- **Authentic H125 Acoustic Synth, Background Music & Intro:** 44.1 kHz 3-blade rotor \`WOP-WOP\` + tail-rotor bark + crash boom on \`SFX\` bus, looping \`MusicPlayer\` with independent Pause Menu Music/SFX sliders, 4.5 s rotor-spool intro sequence, interpolated smooth camera, \`High\` default graphics preset, and Steam Controller Lizard-Mode detection.
+- **Soundtrack, Minimal H125 Audio & Intro:** Bundled 3-track original soundtrack (\`High Pass\`, \`Modern Chill Electronic Loop\`, \`Twilight Ridge\`) + custom \`music/\` folder decoding, softened minimal H125 engine/rotor hum + crash boom on \`SFX\` bus, independent Pause Menu Music/SFX sliders, 4.5 s rotor-spool intro sequence, non-double-interpolated smooth camera, \`High\` default graphics preset, and Steam Controller Lizard-Mode detection.
 
 ## Checksum (\`SHA256SUMS.txt\`)
 \`\`\`

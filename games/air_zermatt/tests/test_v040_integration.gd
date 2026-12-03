@@ -21,11 +21,27 @@ func test_main_v040_high_default_intro_skipped_and_audio_sliders_wired() -> void
 	assert_false(main.intro_sequence.is_active)
 	assert_true(main.intro_sequence.was_skipped)
 	assert_false(main.camera_rig.is_intro_override_active())
+	assert_false(
+		main.camera_rig.is_physics_interpolated(),
+		"CameraRig must disable physics interpolation when driven in _process()",
+	)
+	assert_false(
+		main.camera_rig.camera.is_physics_interpolated(),
+		"Camera3D must disable physics interpolation to avoid 60 Hz sawtooth jitter",
+	)
+	assert_not_null(main.stylized_world.transit_animator)
+	assert_false(
+		main.stylized_world.transit_animator.is_physics_interpolated(),
+		"TransitAnimator must disable physics interpolation when driven in _process()",
+	)
 
 	# MusicPlayer + PauseMenu Music/SFX toggles & sliders + HeliAudioSynth SFX bus.
 	assert_not_null(main.music_player)
 	assert_gt(AudioServer.get_bus_index(HeliAudioSynth.BUS_MUSIC), 0)
 	assert_gt(AudioServer.get_bus_index(HeliAudioSynth.BUS_SFX), 0)
+	if not main.music_player.get_tracks().is_empty():
+		assert_ne(main.music_player.get_current_track_path(), "")
+		assert_not_null(main.music_player.get_player().stream)
 
 	main.pause_menu.set_paused(true)
 	var music_slider := main.pause_menu.find_child("MusicVolumeSlider", true, false) as HSlider

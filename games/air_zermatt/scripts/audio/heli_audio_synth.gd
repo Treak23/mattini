@@ -16,7 +16,7 @@ const STEM_PATHS: Dictionary = {
 
 @export var enabled: bool = true
 @export var muted: bool = false
-@export var master_volume_db: float = -10.0
+@export var master_volume_db: float = -16.5
 @export var target_heli: HeliBody
 
 var _player: AudioStreamPlayer
@@ -28,6 +28,7 @@ var _mix_rate: float = MIX_RATE_HZ
 var _buffer_length: float = BUFFER_LENGTH_S
 var _rotor_phase: float = 0.0
 var _tail_phase: float = 0.0
+var _engine_phase: float = 0.0
 var _noise_seed: int = 1234567
 var _output_gain: float = 1.0
 
@@ -50,25 +51,29 @@ var _res145_x2: float = 0.0
 var _res145_y1: float = 0.0
 var _res145_y2: float = 0.0
 
-# 280-750 Hz blade-slice swish band-pass state.
+# 280-440 Hz blade-slice swish band-pass state (2-pole LP rolloff).
 var _swish_hp_prev_x: float = 0.0
 var _swish_hp_prev_y: float = 0.0
 var _swish_lp_y: float = 0.0
+var _swish_lp_y2: float = 0.0
 
-# 2.2-3.4 kHz soft airy turbine breath band-pass state.
+# 900-1650 Hz soft warm turbine breath band-pass state (2-pole LP rolloff).
 var _breath_hp_prev_x: float = 0.0
 var _breath_hp_prev_y: float = 0.0
 var _breath_lp_y: float = 0.0
+var _breath_lp_y2: float = 0.0
 
-# Cascaded low-pass wind & sub-thump states.
+# Cascaded low-pass wind, tail bark smoothing & sub-thump states.
 var _rotor_lp_155: float = 0.0
 var _slap_lp_240: float = 0.0
+var _tail_lp_y: float = 0.0
 var _wind_lp_420_a: float = 0.0
 var _wind_lp_420_b: float = 0.0
 
 var _alpha_155: float = 0.0
 var _alpha_240: float = 0.0
 var _alpha_420: float = 0.0
+var _alpha_wind_lp_210: float = 0.0
 var _alpha_swish_hp_280: float = 0.0
 var _alpha_swish_lp_750: float = 0.0
 var _alpha_breath_hp_2200: float = 0.0
@@ -160,80 +165,94 @@ func synthesize_frame(
 	g_load: float = 1.0,
 ) -> float:
 	var safe_rpm := maxf(rpm, 0.08)
+	var col_clamped := clampf(col, 0.0, 1.0)
 	var rotor_freq := 19.3 * safe_rpm
 	var tail_freq := 69.5 * safe_rpm
+	var engine_freq := (94.0 + 24.0 * col_clamped) * safe_rpm
 
 	_rotor_phase = fmod(_rotor_phase + rotor_freq / _mix_rate, 1.0)
 	_tail_phase = fmod(_tail_phase + tail_freq / _mix_rate, 1.0)
+	_engine_phase = fmod(_engine_phase + engine_freq / _mix_rate, 1.0)
 
 	var raw_rng := _next_rng()
 
-	# 1) 3-Blade Main Rotor WOP-WOP-WOP (19.3 Hz * rpm):
-	# Asymmetric aerodynamic blade-pass pulse exciting 75 Hz + 145 Hz chesty resonators
-	# + 280-750 Hz blade-slice swish, scaled by collective, G-load turns & VRS descent.
-	var blade_pulse := (
-		pow(maxf(sin(_rotor_phase * TAU), 0.0), 4.0)
-		* exp(-fmod(_rotor_phase, 1.0) * 3.2)
+	# 1) Minimal Warm Engine & Continuous Rotor Hum (smooth, non-flapping baseline):
+	# Gentle +/-12% breathing avoids constant choppy 19.3 Hz PAP-PAP flapping in calm flight.
+	var soft_undulation := 0.88 + 0.12 * sin(_rotor_phase * TAU)
+	var rotor_hum := (
+		sin(_rotor_phase * TAU * 3.0) * 0.55 + sin(_rotor_phase * TAU * 6.0) * 0.18
 	)
-	var g_excess := maxf(g_load - 1.0, 0.0)
-	var load_scale := (
-		0.58
-		+ 0.65 * clampf(col, 0.0, 1.0)
-		+ 0.48 * clampf(g_excess, 0.0, 2.0)
-		+ 0.85 * clampf(vrs, 0.0, 1.0)
-	)
+	var ep := _engine_phase * TAU
+	var engine_purr := sin(ep) * 0.42 + sin(ep * 2.0) * 0.14
+	var base_scale := (0.036 + 0.024 * col_clamped) * clampf(rpm, 0.15, 1.05)
+	var steady_hum := (rotor_hum * soft_undulation + engine_purr * 0.55) * base_scale
 
-	var excite := blade_pulse * (0.85 + 0.35 * raw_rng)
+	# 2) Subtle Maneuver Rotor Thump (minimal in cruise; swells only on climb, high-G turns & VRS):
+	var g_excess := maxf(g_load - 1.0, 0.0)
+	var maneuver_load := (
+		0.04
+		+ 0.30 * clampf(col - 0.45, 0.0, 0.55)
+		+ 0.46 * clampf(g_excess, 0.0, 2.0)
+		+ 0.72 * clampf(vrs, 0.0, 1.0)
+	)
+	var smooth_pulse := 0.5 - 0.5 * cos(_rotor_phase * TAU)
+	var blade_pulse := pow(maxf(sin(_rotor_phase * TAU), 0.0), 3.0) * 0.55
+	var excite := (smooth_pulse * 0.35 + blade_pulse * 0.65) * (0.95 + 0.05 * raw_rng)
 	var res75 := _step_res75(excite)
 	var res145 := _step_res145(excite)
-	_rotor_lp_155 = lerpf(_rotor_lp_155, blade_pulse * (0.4 + 0.6 * raw_rng), _alpha_155)
-	var chesty_thump := (res75 * 1.15 + res145 * 0.70 + _rotor_lp_155 * 0.42) * load_scale
+	_rotor_lp_155 = lerpf(_rotor_lp_155, smooth_pulse * 0.65, _alpha_155)
+	var chesty_thump := (res75 * 1.10 + res145 * 0.55 + _rotor_lp_155 * 0.35) * maneuver_load
 
-	# 280-750 Hz blade-slice air swish.
+	# Steady, ultra-subtle 2-pole (-12 dB/oct) air whisper without rhythmic blade chop.
 	var swish_hp := _alpha_swish_hp_280 * (_swish_hp_prev_y + raw_rng - _swish_hp_prev_x)
 	_swish_hp_prev_x = raw_rng
 	_swish_hp_prev_y = swish_hp
 	_swish_lp_y = lerpf(_swish_lp_y, swish_hp, _alpha_swish_lp_750)
-	var swish_env := 0.22 + 0.78 * blade_pulse
-	var blade_swish := _swish_lp_y * swish_env * (0.09 + 0.14 * clampf(load_scale - 0.5, 0.0, 2.0))
+	_swish_lp_y2 = lerpf(_swish_lp_y2, _swish_lp_y, _alpha_swish_lp_750)
+	var swish_env := 0.90 + 0.10 * smooth_pulse
+	var blade_swish := _swish_lp_y2 * swish_env * (0.006 + 0.012 * clampf(maneuver_load, 0.0, 1.5))
 
-	# VRS / high-speed blade-vortex slap accent.
+	# Minimal VRS / high-speed vortex slap accent (>185 km/h or VRS descent).
 	var slap_gain := clampf(
-		vrs * 0.65 + clampf((speed_kmh - 155.0) / 130.0, 0.0, 0.25),
+		vrs * 0.45 + clampf((speed_kmh - 185.0) / 140.0, 0.0, 0.12),
 		0.0,
-		0.80,
+		0.55,
 	)
-	var slap_pulse := blade_pulse * slap_gain * 0.32
-	_slap_lp_240 = lerpf(_slap_lp_240, slap_pulse, _alpha_240)
+	_slap_lp_240 = lerpf(_slap_lp_240, blade_pulse * slap_gain * 0.24, _alpha_240)
 
-	# 2) 2-Blade Open Tail Rotor Bark (69.5 Hz * rpm):
-	# Crisp odd harmonics (69.5 / 139 / 208 Hz) modulated by abs(yaw_input) & anti-torque load.
+	# 3) Smooth, quiet Tail Rotor Tone (subtle idle purr, rises softly with pedal input):
 	var tp := _tail_phase * TAU
-	var tail_wave := sin(tp) * 0.48 + sin(tp * 2.0) * 0.26 + sin(tp * 3.0) * 0.34
-	var anti_torque := clampf(col * 0.65 + clampf(torque / 100.0, 0.0, 1.2) * 0.35, 0.0, 1.2)
+	var tail_wave := sin(tp) * 0.65 + sin(tp * 2.0) * 0.22
+	_tail_lp_y = lerpf(_tail_lp_y, tail_wave, _alpha_240)
+	var anti_torque := clampf(col_clamped * 0.5 + clampf(torque / 100.0, 0.0, 1.2) * 0.25, 0.0, 1.0)
 	var tail_mod := (
-		0.032 + 0.078 * clampf(absf(yaw_input), 0.0, 1.0) + 0.042 * anti_torque
+		0.008 + 0.052 * clampf(absf(yaw_input), 0.0, 1.0) + 0.010 * anti_torque
 	) * clampf(rpm, 0.15, 1.1)
-	var tail_bark := tail_wave * tail_mod
+	var tail_bark := _tail_lp_y * tail_mod
 
-	# 3) Soft Airy Turbine Breath (2.2-3.4 kHz band-passed noise, <= 0.018 gain, zero whistle).
+	# 4) Whisper-soft Turbine Air & High-Speed Wind:
 	var breath_hp := _alpha_breath_hp_2200 * (_breath_hp_prev_y + raw_rng - _breath_hp_prev_x)
 	_breath_hp_prev_x = raw_rng
 	_breath_hp_prev_y = breath_hp
 	_breath_lp_y = lerpf(_breath_lp_y, breath_hp, _alpha_breath_lp_3400)
-	var breath_gain := minf(
-		0.018,
-		0.015 * clampf(0.45 + 0.55 * rpm, 0.2, 1.1) * (0.65 + 0.35 * clampf(col, 0.0, 1.0)),
+	_breath_lp_y2 = lerpf(_breath_lp_y2, _breath_lp_y, _alpha_breath_lp_3400)
+	var breath_gain := minf(0.0018, 0.0015 * clampf(0.45 + 0.55 * rpm, 0.2, 1.1))
+	var turbine_breath := _breath_lp_y2 * breath_gain
+
+	var wind_gate := clampf((speed_kmh - 95.0) / 180.0, 0.0, 1.0)
+	_wind_lp_420_a = lerpf(_wind_lp_420_a, raw_rng, _alpha_wind_lp_210)
+	_wind_lp_420_b = lerpf(_wind_lp_420_b, _wind_lp_420_a, _alpha_wind_lp_210)
+	var wind_rush := _wind_lp_420_b * wind_gate * 0.030
+
+	var total := (
+		steady_hum
+		+ chesty_thump
+		+ blade_swish
+		+ _slap_lp_240
+		+ tail_bark
+		+ turbine_breath
+		+ wind_rush
 	)
-	var turbine_breath := _breath_lp_y * breath_gain
-
-	# 4) Speed-gated (> 70 km/h) cascaded 420 Hz low-passed wind rush.
-	var wind_gate := clampf((speed_kmh - 70.0) / 160.0, 0.0, 1.0)
-	_wind_lp_420_a = lerpf(_wind_lp_420_a, raw_rng, _alpha_420)
-	_wind_lp_420_b = lerpf(_wind_lp_420_b, _wind_lp_420_a, _alpha_420)
-	var wind_rush := _wind_lp_420_b * wind_gate * 0.22
-
-	var total := chesty_thump + blade_swish + _slap_lp_240 + tail_bark + turbine_breath + wind_rush
 	return clampf(total, -0.85, 0.85)
 
 
@@ -254,7 +273,7 @@ func play_crash_explosion() -> AudioStreamWAV:
 		add_child(_crash_player)
 	_crash_player.bus = BUS_SFX
 	_crash_player.stream = _crash_stream
-	_crash_player.volume_db = minf(master_volume_db + 6.0, 0.0)
+	_crash_player.volume_db = minf(master_volume_db + 12.5, 0.0)
 	_crash_player.play()
 	return _crash_stream
 
@@ -393,10 +412,11 @@ func _recompute_filter_alphas() -> void:
 	_alpha_155 = 1.0 - exp(-TAU * 155.0 / _mix_rate)
 	_alpha_240 = 1.0 - exp(-TAU * 240.0 / _mix_rate)
 	_alpha_420 = 1.0 - exp(-TAU * 420.0 / _mix_rate)
+	_alpha_wind_lp_210 = _alpha_240 * 0.88
 	_alpha_swish_hp_280 = exp(-TAU * 280.0 / _mix_rate)
-	_alpha_swish_lp_750 = 1.0 - exp(-TAU * 750.0 / _mix_rate)
-	_alpha_breath_hp_2200 = exp(-TAU * 2200.0 / _mix_rate)
-	_alpha_breath_lp_3400 = 1.0 - exp(-TAU * 3400.0 / _mix_rate)
+	_alpha_swish_lp_750 = 1.0 - exp(-TAU * 440.0 / _mix_rate)
+	_alpha_breath_hp_2200 = exp(-TAU * 900.0 / _mix_rate)
+	_alpha_breath_lp_3400 = 1.0 - exp(-TAU * 1650.0 / _mix_rate)
 
 	# 75 Hz biquad BPF (Q = 2.6)
 	var w75 := TAU * 75.0 / _mix_rate

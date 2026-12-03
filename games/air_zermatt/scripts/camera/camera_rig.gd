@@ -58,16 +58,23 @@ var _intro_cam_xf: Transform3D = Transform3D.IDENTITY
 var _intro_fov_deg: float = DIORAMA_BASE_FOV
 
 
+func _init() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+
 func _ready() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera = get_node_or_null("Camera3D") as Camera3D
 	if camera == null:
 		camera = Camera3D.new()
 		camera.name = "Camera3D"
 		camera.far = 90000.0
 		camera.near = 0.15
+		camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		add_child(camera)
 	else:
 		camera.far = maxf(camera.far, 90000.0)
+		camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.current = true
 	_apply_mode_fov()
 
