@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "areas": {
+    "village": {
+      "computed_for": {
+        "inputs_sha256": "aa909f98c8abc2653875cf6c8b4857a01f3d095dcaa3d3d5991ccb16b6594ba2",
+        "world_sha256": "d2607d1362f3c7ec26b7e00c38d873b36d29db83aa169eebf60e0dd6f299509b"
+      },
+      "expected_sha256": null
+    }
+  }
+}
