@@ -8,19 +8,20 @@ Builds deterministic, flat-shaded world assets from the per-tile source cache
    - 25 valley tiles (`VALLEY_FLOOR_TILES`) subsampled to `5.0 m` (`200 x 200` cells)
    - Iconic alpine ring + peaks (`ICONIC_ALPINE_TILES`) subsampled to `10.0 m` (`100 x 100` cells)
    - Outer municipality tiles subsampled to `20.0 m` (`50 x 50` cells)
+   - Carved riverbeds depressed into terrain & collision grids before mesh generation
    - Bit-identical boundary vertices, 2:1 T-junction edge stitching at `5 m / 10 m` and
      `10 m / 20 m` tier transitions, and downward perimeter skirts so zero cracks occur
    - Per-chunk `10.0 m` (`501 x 501` float32) Jolt `HeightMapShape3D` collision grids
      (`terrain/r_<e5>_<n5>_col.f32`)
-   - Dry inner-Alpine Valais palette + settlement cobble/gravel settlement mask from
-     `TLM_VERKEHRSAREAL`, `TLM_NUTZUNGSAREAL`, and dilated `swissBUILDINGS3D` footprints
+   - Per-chunk crisp ground albedo PNGs (`terrain/r_<e5>_<n5>_albedo.png`, `4096x4096` for
+     valley regions, `1024x1024` for outer regions) with `.png.import` (`importer="keep"`)
 2. Stylized `60 x 50 km` surroundings (`stylized_surroundings.bin`, `mesh-rgba-f32-u32-le`):
    - `50 m` surroundings heights decimated by stride `2` to `100.0 m` facets outside the
      municipality NaN cutout, plus cutout perimeter skirts
-3. Extended Walliser chalets (`buildings/r_<e5>_<n5>.bin`, `mesh-chalet-f32-u32-le`,
-   24 bytes/vert `<5f4B` with `u_m`, `h_rel_m`, archetype `a` and pitched `Steinplatten`
-   overhanging gable roofs on flat-roofed chalets), `bridges`, `infrastructure`,
-   `roads_rivers`, `stylized_trees.bin` (0 glacier trees), and `transit` 3D splines.
+3. Classic `v0.2.0` buildings (`buildings/r_<e5>_<n5>.bin`, `mesh-rgba-f32-u32-le`),
+   `bridges`, `infrastructure` (sparse `>= 35 m` AGL cable markers), flow-directed
+   rivers & lakes (`roads_rivers/r_<e5>_<n5>.bin`, `mesh-water-f32-u32-le`),
+   `stylized_trees.bin` (0 glacier trees), and `transit` 3D splines.
 4. Deterministic SHA-256 `manifest.json` embedding `config/world.json` (`CLAUDE.md` Hard
    Rules 4 and 5).
 """
@@ -28,6 +29,7 @@ Builds deterministic, flat-shaded world assets from the per-tile source cache
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import os
@@ -49,7 +51,7 @@ from mattini.world import REPO, World, parse_world, read_config_bytes
 SCHEMA = 1
 PROFILE = "stylized_lowpoly"
 MESH_FORMAT = "mesh-rgba-f32-u32-le"
-CHALET_MESH_FORMAT = "mesh-chalet-f32-u32-le"
+WATER_MESH_FORMAT = "mesh-water-f32-u32-le"
 TREES_FORMAT = "stylized-trees-f32x4-le"
 TILE_M = 1000
 REGION_KM = 5
@@ -58,6 +60,9 @@ ICONIC_SPACING_M = 10.0
 OUTER_SPACING_M = 20.0
 COLLISION_SIDE = 501
 COLLISION_SPACING_M = 10.0
+ALBEDO_VALLEY_WIDTH = 4096
+ALBEDO_OUTER_WIDTH = 1024
+ALBEDO_IMPORT_BYTES = b'[remap]\n\nimporter="keep"\n'
 SURROUNDINGS_STRIDE = 2
 SURROUNDINGS_SPACING_M = 100.0
 TERRAIN_SKIRT_DROP_M = 15.0
@@ -70,12 +75,15 @@ TREE_MIN_NORMAL_Y = 0.78
 TREE_PAD_EXCLUSION_M = 38.0
 SETTLEMENT_COBBLE_RADIUS_M = 5.5
 SETTLEMENT_GRAVEL_RADIUS_M = 9.5
-ROAD_RIBBON_STEP_M = 5.0
-ROAD_RIBBON_LIFT_M = 0.16
-WATER_RIBBON_LIFT_M = 0.14
-CABLE_MIN_SPAN_M = 25.0
-CABLE_MARKER_STEP_M = 75.0
-CABLE_DEDUP_RADIUS_M = 6.0
+WATER_BANK_HALO_M = 2.5
+RIVER_RIBBON_STEP_M = 5.0
+WATER_RIBBON_LIFT_M = 0.28
+RIVER_CARVE_BANK_TAPER_M = 2.5
+RIVER_MAX_RAPIDS_SLOPE = 0.22
+CABLE_MIN_SPAN_M = 140.0
+CABLE_MARKER_STEP_M = 180.0
+CABLE_DEDUP_RADIUS_M = 24.0
+CABLE_MIN_AGL_M = 35.0
 DEFAULT_WORKERS = 8
 
 DEFAULT_OUT = REPO / "games" / "air_zermatt" / "assets" / "generated"
@@ -89,22 +97,18 @@ _SUMMER_TREE_TINTS = (0.06, 0.14, 0.22, 0.30, 0.38, 0.44)
 
 TILE_ID = re.compile(r"([0-9]+)-([0-9]+)")
 
-# Material byte `a` in `<3f4B` for terrain & roads
+# Material byte `a` in `<3f4B` for terrain & buildings, and `a` in `<5f4B` for water
 MAT_TERRAIN_MATTE = 0
 MAT_TERRAIN_GLACIER = 1
 MAT_TERRAIN_WATER = 2
 MAT_TERRAIN_ROAD = 3
+MAT_WATER_RIVER = 2
+MAT_WATER_LAKE = 5
 
 # Settlement mask codes
 SETTLEMENT_NONE = 0
 SETTLEMENT_GRAVEL = 1
 SETTLEMENT_COBBLE = 2
-
-# Chalet archetype / roof sentinel byte `a` in `<5f4B` (`mesh-chalet-f32-u32-le`)
-CHALET_ARCH_TIMBER = 0
-CHALET_ARCH_GRAND_HOTEL = 1
-CHALET_ARCH_MAZOT = 2
-CHALET_ROOF_SENTINEL = 10
 
 # Cable RGBA signatures emitted by `mattini.infra_cableways`
 _CABLEWAY_RGBA = (88, 94, 100, 1)
@@ -122,13 +126,13 @@ VERTEX_DTYPE = np.dtype(
     ]
 )
 
-CHALET_VERTEX_DTYPE = np.dtype(
+WATER_VERTEX_DTYPE = np.dtype(
     [
         ("x", "<f4"),
         ("y", "<f4"),
         ("z", "<f4"),
-        ("u_m", "<f4"),
-        ("h_rel_m", "<f4"),
+        ("u_bank", "<f4"),
+        ("v_flow_m", "<f4"),
         ("r", "u1"),
         ("g", "u1"),
         ("b", "u1"),
@@ -245,6 +249,12 @@ def _bounds_dict(verts: np.ndarray) -> dict[str, list[float]]:
 
 def _pack_mesh(verts: np.ndarray, tris: np.ndarray) -> bytes:
     v_arr = np.ascontiguousarray(verts, dtype=VERTEX_DTYPE)
+    t_arr = np.ascontiguousarray(tris, dtype="<u4")
+    return v_arr.tobytes() + t_arr.tobytes()
+
+
+def _pack_water_mesh(verts: np.ndarray, tris: np.ndarray) -> bytes:
+    v_arr = np.ascontiguousarray(verts, dtype=WATER_VERTEX_DTYPE)
     t_arr = np.ascontiguousarray(tris, dtype="<u4")
     return v_arr.tobytes() + t_arr.tobytes()
 
@@ -780,20 +790,30 @@ def _color_terrain_grid(
     normal_x: np.ndarray | None = None,
     normal_z: np.ndarray | None = None,
     settlement: np.ndarray | None = None,
+    *,
+    water_bank: np.ndarray | None = None,
+    paint_roads_trails: bool = False,
+    jitter_cell_m: float = 5.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Compute dry inner-Alpine Valais sRGB vertex colors `(r, g, b, a)` for `(R, C)` grid."""
+    """Compute dry inner-Alpine Valais sRGB colors `(r, g, b, a)` for `(R, C)` grid."""
     rows, cols = heights.shape
     r = np.zeros((rows, cols), dtype=np.float32)
     g = np.zeros((rows, cols), dtype=np.float32)
     b = np.zeros((rows, cols), dtype=np.float32)
     mat = np.full((rows, cols), MAT_TERRAIN_MATTE, dtype=np.uint8)
 
-    # Deterministic subtle facet tone jitter (-3.5..+3.5 RGB) from quantized 5 m world coords
-    cell_hash = (
-        (np.rint(e_coords / 5.0).astype(np.int64) * 73856093)
-        ^ (np.rint(n_coords / 5.0).astype(np.int64) * 19349663)
-    ) & 7
-    jitter = cell_hash.astype(np.float32) - 3.5
+    if jitter_cell_m > 0.0:
+        cell_hash = (
+            (np.rint(e_coords / jitter_cell_m).astype(np.int64) * 73856093)
+            ^ (np.rint(n_coords / jitter_cell_m).astype(np.int64) * 19349663)
+        ) & 7
+        jitter = cell_hash.astype(np.float32) - 3.5
+    else:
+        cell_hash = (
+            (np.rint(e_coords).astype(np.int64) * 73856093)
+            ^ (np.rint(n_coords).astype(np.int64) * 19349663)
+        ) & 7
+        jitter = np.zeros((rows, cols), dtype=np.float32)
 
     # Stratified elevation + aspect granite/gneiss shading (cool slate shadow vs sunlit Valais)
     nx = normal_x if normal_x is not None else np.zeros_like(normal_y)
@@ -873,7 +893,7 @@ def _color_terrain_grid(
     g = np.where(cliff_mask, np.clip(rock_g + cliff_darken, 56.0, 166.0), g)
     b = np.where(cliff_mask, np.clip(rock_b + cliff_darken, 62.0, 176.0), b)
 
-    # 2. Explicit swissTLM3D surface classes (roads/paths & steep creeks live in `roads_rivers`)
+    # 2. Explicit swissTLM3D surface classes
     # Class 1: Rock / scree with stratified gneiss contrast + snow cornices >= 3050 m
     c1 = classes == surfaces.ROCK
     snow_on_rock = c1 & (heights >= 3050.0) & (normal_y >= 0.86)
@@ -893,12 +913,34 @@ def _color_terrain_grid(
     b = np.where(c5, np.where(glacier_steep, 236.0, 252.0), b)
     mat = np.where(c5, MAT_TERRAIN_GLACIER, mat)
 
-    # Class 2: Flat valley water / lake beds only (steep hillside creeks excluded -> `roads_rivers`)
-    c2_flat = (classes == surfaces.WATER) & (normal_y >= 0.92)
-    r = np.where(c2_flat, 46.0, r)
-    g = np.where(c2_flat, 166.0, g)
-    b = np.where(c2_flat, 188.0, b)
-    mat = np.where(c2_flat, MAT_TERRAIN_WATER, mat)
+    # Pale river gravel 2.5 m bank halo around water beds (zero cyan anywhere)
+    if water_bank is not None:
+        bank_m = water_bank & (classes != surfaces.WATER) & (classes != surfaces.GLACIER)
+        if paint_roads_trails:
+            bank_m &= (classes != surfaces.ROAD) & (classes != surfaces.PATH)
+        r = np.where(bank_m, 124.0, r)
+        g = np.where(bank_m, 122.0, g)
+        b = np.where(bank_m, 116.0, b)
+
+    # Class 2: Wet dark glacial river-cobble bed rgb(68, 72, 74)
+    c2 = classes == surfaces.WATER
+    r = np.where(c2, 68.0, r)
+    g = np.where(c2, 72.0, g)
+    b = np.where(c2, 74.0, b)
+    mat = np.where(c2, MAT_TERRAIN_WATER, mat)
+
+    # Crisp roads & hiking trails (used in per-region ground albedo PNGs)
+    if paint_roads_trails:
+        c3 = classes == surfaces.PATH
+        r = np.where(c3, 156.0, r)
+        g = np.where(c3, 136.0, g)
+        b = np.where(c3, 106.0, b)
+
+        c4 = classes == surfaces.ROAD
+        r = np.where(c4, 84.0, r)
+        g = np.where(c4, 88.0, g)
+        b = np.where(c4, 96.0, b)
+        mat = np.where(c4, MAT_TERRAIN_ROAD, mat)
 
     r_u8 = np.clip(np.rint(r + jitter), 0, 255).astype(np.uint8)
     g_u8 = np.clip(np.rint(g + jitter), 0, 255).astype(np.uint8)
@@ -1367,14 +1409,258 @@ def _build_region_collision_grid(
     return col_rel.tobytes(), [float(cx), float(cy), float(cz)]
 
 
+def _compute_dem_normals(
+    h: np.ndarray, spacing_m: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute central-difference surface normals `(nx, ny, nz)` on a `(R, C)` DEM grid."""
+    h64 = h.astype(np.float64)
+    dh_dx = np.empty_like(h64)
+    dh_dz = np.empty_like(h64)
+    dh_dx[:, 1:-1] = (h64[:, 2:] - h64[:, :-2]) / (2.0 * spacing_m)
+    dh_dx[:, 0] = (h64[:, 1] - h64[:, 0]) / spacing_m
+    dh_dx[:, -1] = (h64[:, -1] - h64[:, -2]) / spacing_m
+    dh_dz[1:-1, :] = (h64[2:, :] - h64[:-2, :]) / (2.0 * spacing_m)
+    dh_dz[0, :] = (h64[1, :] - h64[0, :]) / spacing_m
+    dh_dz[-1, :] = (h64[-1, :] - h64[-2, :]) / spacing_m
+    inv_len = 1.0 / np.sqrt(1.0 + dh_dx * dh_dx + dh_dz * dh_dz)
+    return (
+        (-dh_dx * inv_len).astype(np.float32),
+        inv_len.astype(np.float32),
+        (-dh_dz * inv_len).astype(np.float32),
+    )
+
+
+def _bilinear_sample_grid(arr: np.ndarray, fx: np.ndarray, fz: np.ndarray) -> np.ndarray:
+    """Bilinearly sample `(R, C)` array at 1D axis coordinates `fx` (cols) and `fz` (rows)."""
+    rows, cols = arr.shape
+    c0 = np.clip(np.floor(fx).astype(np.int32), 0, cols - 2)
+    r0 = np.clip(np.floor(fz).astype(np.int32), 0, rows - 2)
+    u = np.clip(fx - c0, 0.0, 1.0).astype(np.float32)[None, :]
+    v = np.clip(fz - r0, 0.0, 1.0).astype(np.float32)[:, None]
+    r_idx = r0[:, None]
+    c_idx = c0[None, :]
+    v00 = arr[r_idx, c_idx]
+    v01 = arr[r_idx, c_idx + 1]
+    v10 = arr[r_idx + 1, c_idx]
+    v11 = arr[r_idx + 1, c_idx + 1]
+    return ((1.0 - v) * ((1.0 - u) * v00 + u * v01) + v * ((1.0 - u) * v10 + u * v11)).astype(
+        np.float32
+    )
+
+
+# Priority order matching `surfaces`: 0 none < 5 glacier < 1 rock < 2 water < 3 path < 4 road
+_SURFACE_PRIO_LUT = np.array([0, 3, 4, 5, 6, 2], dtype=np.uint8)
+_SURFACE_INV_LUT = np.array([0, 0, 5, 1, 2, 3, 4], dtype=np.uint8)
+
+
+def _pool_classes_to_grid(
+    c_img: np.ndarray,
+    cell_m: float,
+    e_edges_local: np.ndarray,
+    n_edges_from_north: np.ndarray,
+) -> np.ndarray:
+    """Priority-pool high-res `surfaces` classes onto pixel intervals `[0..1000]`."""
+    h_px, w_px = c_img.shape
+    p = _SURFACE_PRIO_LUT[np.clip(c_img, 0, 5)]
+    c0 = np.clip(np.floor(e_edges_local[:-1] / cell_m).astype(np.int32), 0, w_px - 1)
+    c1 = np.clip(np.ceil(e_edges_local[1:] / cell_m).astype(np.int32), 1, w_px)
+    c1 = np.maximum(c1, c0 + 1)
+    r0 = np.clip(np.floor(n_edges_from_north[:-1] / cell_m).astype(np.int32), 0, h_px - 1)
+    r1 = np.clip(np.ceil(n_edges_from_north[1:] / cell_m).astype(np.int32), 1, h_px)
+    r1 = np.maximum(r1, r0 + 1)
+
+    if len(r0) > 1 and np.all(r0[1:] > r0[:-1]):
+        row_max = np.maximum.reduceat(p, r0, axis=0)
+        row_max = np.maximum(row_max, p[r1 - 1, :])
+    else:
+        row_max = p[r0, :].copy()
+        for off in range(1, int((r1 - r0).max())):
+            row_max = np.maximum(row_max, p[np.minimum(r0 + off, r1 - 1), :])
+
+    if len(c0) > 1 and np.all(c0[1:] > c0[:-1]):
+        col_max = np.maximum.reduceat(row_max, c0, axis=1)
+        col_max = np.maximum(col_max, row_max[:, c1 - 1])
+    else:
+        col_max = row_max[:, c0].copy()
+        for off in range(1, int((c1 - c0).max())):
+            col_max = np.maximum(col_max, row_max[:, np.minimum(c0 + off, c1 - 1)])
+
+    return _SURFACE_INV_LUT[col_max]
+
+
+def _dilate_disk_mask(mask: np.ndarray, radius_px: int) -> np.ndarray:
+    """Binary Euclidean disk dilation of `mask` by `radius_px` pixels."""
+    if radius_px <= 0 or not np.any(mask):
+        return mask.copy()
+    rows, cols = mask.shape
+    out = mask.copy()
+    r2 = radius_px * radius_px
+    for dr in range(-radius_px, radius_px + 1):
+        for dc in range(-radius_px, radius_px + 1):
+            if (dr == 0 and dc == 0) or (dr * dr + dc * dc > r2):
+                continue
+            src_r0 = max(0, -dr)
+            src_r1 = min(rows, rows - dr)
+            dst_r0 = max(0, dr)
+            dst_r1 = min(rows, rows + dr)
+            src_c0 = max(0, -dc)
+            src_c1 = min(cols, cols - dc)
+            dst_c0 = max(0, dc)
+            dst_c1 = min(cols, cols + dc)
+            out[dst_r0:dst_r1, dst_c0:dst_c1] |= mask[src_r0:src_r1, src_c0:src_c1]
+    return out
+
+
+def _build_region_albedo_png(
+    region: str,
+    tiles: Sequence[str],
+    sampled: dict[str, _TileSampled],
+    source_root: Path,
+    world: World,
+    world_sha256: str,
+) -> tuple[bytes, int, list[float]]:
+    """Generate seamless per-region crisp RGB ground albedo PNG (`4096` valley / `1024` outer)."""
+    _prefix, re_s, rn_s = region.split("_")
+    re_km, rn_km = int(re_s), int(rn_s)
+    is_valley = any(t in boundaries.VALLEY_FLOOR_TILES for t in tiles)
+    width = ALBEDO_VALLEY_WIDTH if is_valley else ALBEDO_OUTER_WIDTH
+    px_m = (REGION_KM * TILE_M) / float(width)
+
+    reg_h = np.zeros((width, width), dtype=np.float32)
+    reg_nx = np.zeros((width, width), dtype=np.float32)
+    reg_ny = np.ones((width, width), dtype=np.float32)
+    reg_nz = np.zeros((width, width), dtype=np.float32)
+    reg_cls = np.zeros((width, width), dtype=np.uint8)
+    reg_forest = np.zeros((width, width), dtype=bool)
+    reg_settle = np.zeros((width, width), dtype=np.uint8)
+    reg_valid = np.zeros((width, width), dtype=bool)
+
+    col_idx = np.arange(width, dtype=np.float64)
+    row_idx = np.arange(width, dtype=np.float64)
+    e_vec = re_km * TILE_M + (col_idx + 0.5) * px_m
+    n_vec = (rn_km + REGION_KM) * TILE_M - (row_idx + 0.5) * px_m
+    e_edge_all = np.arange(width + 1, dtype=np.float64) * px_m
+    n_edge_all = np.arange(width + 1, dtype=np.float64) * px_m
+
+    for tile in sorted(tiles):
+        item = sampled[tile]
+        de = item.e_km - re_km
+        dn = item.n_km - rn_km
+        c_ids = np.flatnonzero((e_vec >= item.e_km * TILE_M) & (e_vec < (item.e_km + 1) * TILE_M))
+        r_ids = np.flatnonzero((n_vec >= item.n_km * TILE_M) & (n_vec < (item.n_km + 1) * TILE_M))
+        if len(c_ids) == 0 or len(r_ids) == 0:
+            continue
+        c0, c1 = int(c_ids[0]), int(c_ids[-1]) + 1
+        r0, r1 = int(r_ids[0]), int(r_ids[-1]) + 1
+
+        t_json = _read_json(source_root / "terrain" / f"{tile}.json", f"terrain sidecar {tile}")
+        src_cols = int(t_json["columns"])
+        src_rows = int(t_json["rows"])
+        src_spacing = float(t_json["spacing_m"])
+        dem = np.frombuffer(
+            (source_root / "terrain" / f"{tile}.f32").read_bytes(), dtype="<f4"
+        ).reshape(src_rows, src_cols)
+        if not is_valley and src_spacing < 1.5:
+            dem_stride = max(1, round(2.0 / src_spacing))
+            dem = np.ascontiguousarray(dem[::dem_stride, ::dem_stride])
+            dem_spacing = src_spacing * dem_stride
+        else:
+            dem_spacing = src_spacing
+
+        tnx, tny, tnz = _compute_dem_normals(dem, dem_spacing)
+        fx_dem = (e_vec[c0:c1] - item.e_km * TILE_M) / dem_spacing
+        fz_dem = ((item.n_km + 1) * TILE_M - n_vec[r0:r1]) / dem_spacing
+        reg_h[r0:r1, c0:c1] = _bilinear_sample_grid(dem, fx_dem, fz_dem)
+        reg_nx[r0:r1, c0:c1] = _bilinear_sample_grid(tnx, fx_dem, fz_dem)
+        reg_ny[r0:r1, c0:c1] = _bilinear_sample_grid(tny, fx_dem, fz_dem)
+        reg_nz[r0:r1, c0:c1] = _bilinear_sample_grid(tnz, fx_dem, fz_dem)
+
+        raw_surf = _read_raw_surface_classes(source_root, tile, world_sha256)
+        if raw_surf is not None:
+            c_img, cell_m = raw_surf
+            e_edges_tile = np.clip(e_edge_all[c0 : c1 + 1] - de * TILE_M, 0.0, float(TILE_M))
+            dn_north = REGION_KM - 1 - dn
+            n_edges_tile = np.clip(
+                n_edge_all[r0 : r1 + 1] - dn_north * TILE_M, 0.0, float(TILE_M)
+            )
+            reg_cls[r0:r1, c0:c1] = _pool_classes_to_grid(
+                c_img, cell_m, e_edges_tile, n_edges_tile
+            )
+
+        s_side = item.heights.shape[0]
+        fc_s = np.clip(
+            np.rint((e_vec[c0:c1] - item.e_km * TILE_M) / item.spacing_m).astype(np.int32),
+            0,
+            s_side - 1,
+        )
+        fr_s = np.clip(
+            np.rint(((item.n_km + 1) * TILE_M - n_vec[r0:r1]) / item.spacing_m).astype(np.int32),
+            0,
+            s_side - 1,
+        )
+        reg_forest[r0:r1, c0:c1] = item.forest[fr_s[:, None], fc_s[None, :]]
+        reg_settle[r0:r1, c0:c1] = item.settlement[fr_s[:, None], fc_s[None, :]]
+        reg_valid[r0:r1, c0:c1] = True
+
+    bank_radius_px = max(1, round(WATER_BANK_HALO_M / px_m))
+    water_bank = _dilate_disk_mask(reg_cls == surfaces.WATER, bank_radius_px)
+    e_coords, n_coords = np.meshgrid(e_vec, n_vec)
+    r_u8, g_u8, b_u8, _ = _color_terrain_grid(
+        reg_h,
+        reg_cls,
+        reg_forest,
+        reg_ny,
+        e_coords,
+        n_coords,
+        reg_nx,
+        reg_nz,
+        reg_settle,
+        water_bank=water_bank,
+        paint_roads_trails=True,
+        jitter_cell_m=0.0,
+    )
+
+    if not np.all(reg_valid):
+        # Bleed valid tile edge colors outward by 3 px so bilinear filtering never samples black
+        valid_cur = reg_valid.copy()
+        for _ in range(3):
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                sr0, sr1 = max(0, -dr), min(width, width - dr)
+                dr0, dr1 = max(0, dr), min(width, width + dr)
+                sc0, sc1 = max(0, -dc), min(width, width - dc)
+                dc0, dc1 = max(0, dc), min(width, width + dc)
+                fill = (~valid_cur[dr0:dr1, dc0:dc1]) & valid_cur[sr0:sr1, sc0:sc1]
+                if np.any(fill):
+                    r_u8[dr0:dr1, dc0:dc1][fill] = r_u8[sr0:sr1, sc0:sc1][fill]
+                    g_u8[dr0:dr1, dc0:dc1][fill] = g_u8[sr0:sr1, sc0:sc1][fill]
+                    b_u8[dr0:dr1, dc0:dc1][fill] = b_u8[sr0:sr1, sc0:sc1][fill]
+                    valid_cur[dr0:dr1, dc0:dc1] |= fill
+        still_bad = ~valid_cur
+        if np.any(still_bad):
+            r_u8[still_bad] = 114
+            g_u8[still_bad] = 114
+            b_u8[still_bad] = 116
+
+    rgb = np.stack([r_u8, g_u8, b_u8], axis=-1)
+    buf = io.BytesIO()
+    Image.fromarray(rgb, mode="RGB").save(buf, format="PNG", compress_level=3)
+    x_min, _, z_min = world.to_local(
+        re_km * TILE_M, (rn_km + REGION_KM) * TILE_M, world.height_offset
+    )
+    rect_local = [float(x_min), float(z_min), float(REGION_KM * TILE_M), float(REGION_KM * TILE_M)]
+    return buf.getvalue(), width, rect_local
+
+
 def _build_terrain_chunks(
     sampled: dict[str, _TileSampled],
     normals_by_tile: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]],
+    source_root: Path,
     world: World,
+    world_sha256: str,
     out_dir: Path,
     progress: Progress,
 ) -> dict:
-    """Group terrain tiles into regional 5 km x 5 km `mesh-rgba-f32-u32-le` + `10 m` collision chunks."""
+    """Group terrain tiles into regional 5 km x 5 km meshes, `10 m` collision grids, and albedo PNGs."""
     regions: dict[str, list[str]] = {}
     for tile in sorted(sampled):
         e_km, n_km = _parse_tile(tile)
@@ -1385,7 +1671,7 @@ def _build_terrain_chunks(
     expected_files: set[str] = set()
     chunk_entries: list[dict] = []
 
-    progress(f"stylized: writing {len(regions)} regional terrain + collision chunks...")
+    progress(f"stylized: writing {len(regions)} regional terrain + collision + albedo chunks...")
     for region in sorted(regions):
         tiles = sorted(regions[region])
         region_set = set(tiles)
@@ -1411,8 +1697,22 @@ def _build_terrain_chunks(
         expected_files.add(col_filename)
         _replace(terrain_dir / col_filename, col_payload)
 
+        albedo_payload, albedo_width, albedo_rect = _build_region_albedo_png(
+            region, tiles, sampled, source_root, world, world_sha256
+        )
+        albedo_filename = f"{region}_albedo.png"
+        albedo_import_filename = f"{albedo_filename}.import"
+        expected_files.add(albedo_filename)
+        expected_files.add(albedo_import_filename)
+        _replace(terrain_dir / albedo_import_filename, ALBEDO_IMPORT_BYTES)
+        _replace(terrain_dir / albedo_filename, albedo_payload)
+
         chunk_entries.append(
             {
+                "albedo_file": f"terrain/{albedo_filename}",
+                "albedo_rect_local": albedo_rect,
+                "albedo_sha256": _sha256_bytes(albedo_payload),
+                "albedo_width": albedo_width,
                 "bounds_local": _bounds_dict(verts),
                 "col_center_local": col_center,
                 "col_file": f"terrain/{col_filename}",
@@ -1611,33 +1911,17 @@ def _build_surroundings(
 # --------------------------------------------------------------------------- buildings & bridges
 
 
-_CHALET_TIMBER_PALETTE = (
-    (164, 118, 76),  # warm alpine larch timber
-    (148, 102, 66),  # weathered Valais timber
-    (178, 134, 88),  # sunlit larch chalet
+_WALL_PALETTE = (
+    (168, 120, 76, MAT_TERRAIN_MATTE),  # warm alpine larch timber
+    (184, 138, 88, MAT_TERRAIN_MATTE),  # golden weathered chalet wood
+    (132, 94, 62, MAT_TERRAIN_MATTE),   # aged Valais dark timber
+    (212, 204, 190, MAT_TERRAIN_MATTE), # warm Swiss lime plaster / stone
 )
-_CHALET_HOTEL_PALETTE = (
-    (214, 206, 192),  # Bahnhofstrasse Grand Hotel limestone
-    (204, 196, 182),  # warm alpine plaster
-    (222, 214, 200),  # bright stucco hotel
+_ROOF_PALETTE = (
+    (56, 60, 68, MAT_TERRAIN_ROAD),     # dark alpine slate
+    (66, 70, 78, MAT_TERRAIN_ROAD),     # charcoal stone shingle
+    (78, 76, 74, MAT_TERRAIN_ROAD),     # weathered grey slate
 )
-_CHALET_MAZOT_PALETTE = (
-    (94, 68, 48),   # dark sun-burned Hinterdorf larch
-    (82, 58, 42),   # aged dark Valais mazot
-    (108, 78, 54),  # smoked barn timber
-)
-_STEINPLATTEN_ROOF_PALETTE = (
-    (106, 112, 120),  # silver-quartzite Steinplatten
-    (96, 102, 110),   # dark Valais gneiss slab
-    (118, 122, 128),  # bright silver-quartzite
-    (88, 94, 102),    # weathered slate shingle
-)
-
-
-def _pack_chalet_mesh(verts: np.ndarray, tris: np.ndarray) -> bytes:
-    v_arr = np.ascontiguousarray(verts, dtype=CHALET_VERTEX_DTYPE)
-    t_arr = np.ascontiguousarray(tris, dtype="<u4")
-    return v_arr.tobytes() + t_arr.tobytes()
 
 
 def _triangle_normals_y(xyz: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -1681,228 +1965,6 @@ def _split_colored_mesh(
     return verts, new_tris
 
 
-def _connected_building_slices(
-    xyz: np.ndarray, tris: np.ndarray
-) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Split a raw building mesh into per-building `(xyz, tris)` slices when sidecar lacks metadata."""
-    n_v = len(xyz)
-    parent = list(range(n_v))
-
-    def _find(x: int) -> int:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b, c in tris.tolist():
-        ra, rb, rc = _find(a), _find(b), _find(c)
-        if ra != rb:
-            parent[rb] = ra
-        if ra != rc:
-            parent[rc] = ra
-
-    groups: dict[int, list[int]] = {}
-    for t_idx, (a, _, _) in enumerate(tris.tolist()):
-        groups.setdefault(_find(a), []).append(t_idx)
-
-    out: list[tuple[np.ndarray, np.ndarray]] = []
-    for root in sorted(groups):
-        t_sub = tris[groups[root]]
-        u_vids, inv = np.unique(t_sub, return_inverse=True)
-        out.append((xyz[u_vids], inv.reshape(-1, 3).astype(np.uint32)))
-    return out
-
-
-def _add_pitched_gable_roof(
-    b_xyz: np.ndarray, b_tris: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Build an overhanging Steinplatten gable roof + gable infill walls if building is flat-roofed."""
-    ny = _triangle_normals_y(b_xyz, b_tris)
-    roof_mask = ny > 0.2
-    if not np.any(roof_mask) or not np.all(ny[roof_mask] > 0.97):
-        return None
-
-    roof_vids = np.unique(b_tris[roof_mask].ravel())
-    roof_pts = b_xyz[roof_vids].astype(np.float64)
-    xz = roof_pts[:, [0, 2]]
-    if len(xz) < 3:
-        return None
-    y_roof = float(roof_pts[:, 1].max())
-    center = xz.mean(axis=0)
-    rel = xz - center
-    cov = np.cov(rel.T) if len(rel) >= 3 else np.eye(2)
-    eigvals, eigvecs = np.linalg.eigh(cov)
-    major = eigvecs[:, int(np.argmax(eigvals))]
-    ux, uz = float(major[0]), float(major[1])
-    norm_u = math.hypot(ux, uz)
-    if norm_u < 1e-8:
-        ux, uz = 1.0, 0.0
-    else:
-        ux, uz = ux / norm_u, uz / norm_u
-    # w_axis x u_axis == +Y -> wx = -uz, wz = ux
-    wx, wz = -uz, ux
-
-    u_proj = rel[:, 0] * ux + rel[:, 1] * uz
-    w_proj = rel[:, 0] * wx + rel[:, 1] * wz
-    u_min, u_max = float(u_proj.min()), float(u_proj.max())
-    w_min, w_max = float(w_proj.min()), float(w_proj.max())
-    span_u = u_max - u_min
-    span_w = w_max - w_min
-    if span_u < 2.0 or span_w < 2.0:
-        return None
-
-    overhang_m = 0.70
-    slab_t = 0.26
-    ridge_h = max(1.0, min(4.0, span_w * 0.5 * 0.42))
-    u0, u1 = u_min - overhang_m, u_max + overhang_m
-    w0, w1 = w_min - overhang_m, w_max + overhang_m
-    w_mid = 0.5 * (w0 + w1)
-    y_eave = y_roof - 0.16
-    y_ridge = y_roof + ridge_h
-
-    def _pt(u: float, y: float, w: float) -> list[float]:
-        return [
-            float(center[0] + u * ux + w * wx),
-            float(y),
-            float(center[1] + u * uz + w * wz),
-        ]
-
-    # 12 roof slab vertices (0..5 top, 6..11 soffit) + 6 gable infill vertices (12..17)
-    verts_list = [
-        _pt(u0, y_eave, w0),         # 0
-        _pt(u1, y_eave, w0),         # 1
-        _pt(u1, y_ridge, w_mid),     # 2
-        _pt(u0, y_ridge, w_mid),     # 3
-        _pt(u1, y_eave, w1),         # 4
-        _pt(u0, y_eave, w1),         # 5
-        _pt(u0, y_eave - slab_t, w0),     # 6
-        _pt(u1, y_eave - slab_t, w0),     # 7
-        _pt(u1, y_ridge - slab_t, w_mid), # 8
-        _pt(u0, y_ridge - slab_t, w_mid), # 9
-        _pt(u1, y_eave - slab_t, w1),     # 10
-        _pt(u0, y_eave - slab_t, w1),     # 11
-        # Gable infill walls flush with building ends u_min, u_max
-        _pt(u_min, y_roof, w_min),        # 12
-        _pt(u_min, y_roof, w_max),        # 13
-        _pt(u_min, y_ridge - 0.08, w_mid),  # 14
-        _pt(u_max, y_roof, w_min),        # 15
-        _pt(u_max, y_roof, w_max),        # 16
-        _pt(u_max, y_ridge - 0.08, w_mid),  # 17
-    ]
-    roof_tris = [
-        # Top slopes (CCW upward)
-        (0, 3, 2), (0, 2, 1),
-        (3, 5, 4), (3, 4, 2),
-        # Bottom soffits (CCW downward)
-        (6, 8, 9), (6, 7, 8),
-        (9, 10, 11), (9, 8, 10),
-        # Perimeter fascia & bargeboard (CCW outward around 0 -> 3 -> 5 -> 4 -> 2 -> 1 -> 0)
-        (0, 6, 9), (0, 9, 3),
-        (3, 9, 11), (3, 11, 5),
-        (5, 11, 10), (5, 10, 4),
-        (4, 10, 8), (4, 8, 2),
-        (2, 8, 7), (2, 7, 1),
-        (1, 7, 6), (1, 6, 0),
-        # Gable wall infills (CCW outward)
-        (12, 13, 14),
-        (16, 15, 17),
-    ]
-    is_roof_flag = np.asarray([True] * 20 + [False, False], dtype=bool)
-    return (
-        np.asarray(verts_list, dtype="<f4"),
-        np.asarray(roof_tris, dtype="<u4"),
-        is_roof_flag,
-    )
-
-
-def _encode_chalet_building(
-    b_xyz: np.ndarray, b_tris: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Convert one building mesh to `mesh-chalet-f32-u32-le` vertices & triangles."""
-    b_y_min = float(b_xyz[:, 1].min())
-    b_y_max = float(b_xyz[:, 1].max())
-    dx = float(b_xyz[:, 0].max() - b_xyz[:, 0].min())
-    dz = float(b_xyz[:, 2].max() - b_xyz[:, 2].min())
-    dy = b_y_max - b_y_min
-    area_approx = dx * dz
-    b_cx = float(b_xyz[:, 0].mean())
-    b_cz = float(b_xyz[:, 2].mean())
-
-    seed = (
-        (round(b_cx / 4.0) * 73856093) ^ (round(b_cz / 4.0) * 19349663)
-    ) & 0x7FFFFFFF
-
-    if area_approx >= 320.0 or dy >= 14.5:
-        arch = CHALET_ARCH_GRAND_HOTEL
-        wall_rgb = _CHALET_HOTEL_PALETTE[seed % len(_CHALET_HOTEL_PALETTE)]
-    elif (area_approx < 75.0 and dy < 9.0) or (area_approx < 110.0 and (seed % 4 == 0)):
-        arch = CHALET_ARCH_MAZOT
-        wall_rgb = _CHALET_MAZOT_PALETTE[seed % len(_CHALET_MAZOT_PALETTE)]
-    else:
-        arch = CHALET_ARCH_TIMBER
-        wall_rgb = _CHALET_TIMBER_PALETTE[seed % len(_CHALET_TIMBER_PALETTE)]
-
-    roof_rgb = _STEINPLATTEN_ROOF_PALETTE[seed % len(_STEINPLATTEN_ROOF_PALETTE)]
-
-    added = _add_pitched_gable_roof(b_xyz, b_tris)
-    if added is not None:
-        r_xyz, r_tris, r_flag = added
-        base_vc = len(b_xyz)
-        xyz = np.vstack([b_xyz, r_xyz])
-        tris = np.vstack([b_tris, r_tris + base_vc])
-        ny = _triangle_normals_y(xyz, tris)
-        is_roof = np.concatenate([ny[: len(b_tris)] >= 0.45, r_flag])
-    else:
-        xyz = b_xyz
-        tris = b_tris
-        ny = _triangle_normals_y(xyz, tris)
-        is_roof = ny >= 0.45
-
-    a_pts = xyz[tris[:, 0]].astype(np.float64)
-    b_pts = xyz[tris[:, 1]].astype(np.float64)
-    c_pts = xyz[tris[:, 2]].astype(np.float64)
-    cross = np.cross(b_pts - a_pts, c_pts - a_pts)
-    horiz_len = np.hypot(cross[:, 0], cross[:, 2])
-    safe_h = np.where(horiz_len > 1e-6, horiz_len, 1.0)
-    # Tangent along wall face in XZ: (-nz, nx) / hypot(nx, nz)
-    tx = np.where(horiz_len > 1e-6, -cross[:, 2] / safe_h, 0.0)
-    tz = np.where(horiz_len > 1e-6, cross[:, 0] / safe_h, 0.0)
-
-    tc = len(tris)
-    corner_v = np.empty(tc * 3, dtype=CHALET_VERTEX_DTYPE)
-    vids = tris.ravel()
-    vx = xyz[vids, 0]
-    vy = xyz[vids, 1]
-    vz = xyz[vids, 2]
-    corner_v["x"] = vx
-    corner_v["y"] = vy
-    corner_v["z"] = vz
-
-    tri_is_roof = np.repeat(is_roof, 3)
-    tri_tx = np.repeat(tx, 3)
-    tri_tz = np.repeat(tz, 3)
-    u_vals = np.where(
-        tri_is_roof,
-        0.0,
-        (vx.astype(np.float64) - b_cx) * tri_tx + (vz.astype(np.float64) - b_cz) * tri_tz,
-    ).astype(np.float32)
-    h_rel_vals = np.where(
-        tri_is_roof,
-        -1.0,
-        np.maximum(0.0, vy.astype(np.float64) - b_y_min),
-    ).astype(np.float32)
-
-    corner_v["u_m"] = np.round(u_vals, 3)
-    corner_v["h_rel_m"] = np.round(h_rel_vals, 3)
-    corner_v["r"] = np.where(tri_is_roof, roof_rgb[0], wall_rgb[0]).astype(np.uint8)
-    corner_v["g"] = np.where(tri_is_roof, roof_rgb[1], wall_rgb[1]).astype(np.uint8)
-    corner_v["b"] = np.where(tri_is_roof, roof_rgb[2], wall_rgb[2]).astype(np.uint8)
-    corner_v["a"] = np.where(tri_is_roof, CHALET_ROOF_SENTINEL, arch).astype(np.uint8)
-
-    uniq_v, inverse = np.unique(corner_v, return_inverse=True)
-    return uniq_v, inverse.reshape(tc, 3).astype(np.uint32)
-
-
 def _build_buildings(
     source_root: Path,
     selected_tiles: Sequence[str],
@@ -1910,7 +1972,7 @@ def _build_buildings(
     out_dir: Path,
     progress: Progress,
 ) -> dict:
-    """Emit regional stylized Walliser chalet `mesh-chalet-f32-u32-le` chunks."""
+    """Emit regional stylized chalet `mesh-rgba-f32-u32-le` chunks."""
     b_dir = source_root / "buildings"
     regions: dict[str, list[str]] = {}
     for tile in sorted(selected_tiles):
@@ -1929,6 +1991,8 @@ def _build_buildings(
     out_b.mkdir(parents=True, exist_ok=True)
     expected: set[str] = set()
     entries: list[dict] = []
+    wall_pal = np.asarray(_WALL_PALETTE, dtype=np.uint8)
+    roof_pal = np.asarray(_ROOF_PALETTE, dtype=np.uint8)
 
     for region in sorted(regions):
         v_parts: list[np.ndarray] = []
@@ -1947,30 +2011,27 @@ def _build_buildings(
             xyz = np.frombuffer(raw[: vc * 12], dtype="<f4").reshape(vc, 3)
             tris = np.frombuffer(raw[vc * 12 :], dtype="<u4").reshape(tc, 3)
 
-            b_records = meta.get("buildings")
-            if isinstance(b_records, list) and b_records:
-                slices: list[tuple[np.ndarray, np.ndarray]] = []
-                for rec in b_records:
-                    vs = int(rec["vertex_start"])
-                    vc_b = int(rec["vertex_count"])
-                    fs = int(rec["face_start"])
-                    fc_b = int(rec["face_count"])
-                    if vc_b <= 0 or fc_b <= 0:
-                        continue
-                    slices.append((xyz[vs : vs + vc_b], tris[fs : fs + fc_b] - vs))
-            else:
-                slices = _connected_building_slices(xyz, tris)
+            ny = _triangle_normals_y(xyz, tris)
+            is_roof = ny >= 0.5
+            # Deterministic tone hash from triangle first-vertex XZ quantized to 4 m
+            tri_c = xyz[tris[:, 0]]
+            seed = (
+                (np.rint(tri_c[:, 0] / 4.0).astype(np.int64) * 73856093)
+                ^ (np.rint(tri_c[:, 2] / 4.0).astype(np.int64) * 19349663)
+            ) & 0x7FFFFFFF
+            tri_rgba = np.empty((tc, 4), dtype=np.uint8)
+            tri_rgba[~is_roof] = wall_pal[seed[~is_roof] % len(_WALL_PALETTE)]
+            tri_rgba[is_roof] = roof_pal[seed[is_roof] % len(_ROOF_PALETTE)]
 
-            for b_xyz, b_tris in slices:
-                sv, st = _encode_chalet_building(b_xyz, b_tris)
-                v_parts.append(sv)
-                t_parts.append(st + offset)
-                offset += len(sv)
+            sv, st = _split_colored_mesh(xyz, tris, tri_rgba)
+            v_parts.append(sv)
+            t_parts.append(st + offset)
+            offset += len(sv)
             b_total += int(meta["building_count"])
 
         verts = np.concatenate(v_parts)
         tris = np.concatenate(t_parts)
-        payload = _pack_chalet_mesh(verts, tris)
+        payload = _pack_mesh(verts, tris)
         filename = f"{region}.bin"
         expected.add(filename)
         _replace(out_b / filename, payload)
@@ -1987,8 +2048,8 @@ def _build_buildings(
         )
 
     _prune_stale_bins(out_b, expected)
-    progress(f"stylized: wrote {len(entries)} regional chalet building chunks")
-    return {"chunks": entries, "format": CHALET_MESH_FORMAT}
+    progress(f"stylized: wrote {len(entries)} regional building chunks")
+    return {"chunks": entries, "format": MESH_FORMAT}
 
 
 def _build_bridges(
@@ -2073,8 +2134,10 @@ def _build_bridges(
 # --------------------------------------------------------------------------- infrastructure & markers
 
 
-def _extract_cable_markers_from_verts(verts: np.ndarray) -> list[tuple[float, float, float]]:
-    """Sample aerial aviation marker positions along contiguous 3-ring cable runs."""
+def _extract_cable_markers_from_verts(
+    verts: np.ndarray, tris: np.ndarray | None = None
+) -> list[tuple[float, float, float]]:
+    """Sample aerial aviation marker positions along connected 3-ring cable runs."""
     is_cable = (
         (verts["r"] == _CABLEWAY_RGBA[0])
         & (verts["g"] == _CABLEWAY_RGBA[1])
@@ -2090,14 +2153,35 @@ def _extract_cable_markers_from_verts(verts: np.ndarray) -> list[tuple[float, fl
     if len(idx) == 0:
         return []
     splits = np.flatnonzero(np.diff(idx) != 1) + 1
+    runs = [run for run in np.split(idx, splits) if len(run) >= 6 and len(run) % 3 == 0]
+    if not runs:
+        return []
+
+    connected_rings: set[int] | None = None
+    if tris is not None and len(tris) > 0:
+        ring_id = np.full(len(verts), -1, dtype=np.int32)
+        next_ring = 0
+        for run in runs:
+            n_r = len(run) // 3
+            ring_id[run] = np.repeat(np.arange(next_ring, next_ring + n_r, dtype=np.int32), 3)
+            next_ring += n_r
+        ra = ring_id[tris[:, 0]]
+        rb = ring_id[tris[:, 1]]
+        rc = ring_id[tris[:, 2]]
+        lo = np.minimum(ra, np.minimum(rb, rc))
+        hi = np.maximum(ra, np.maximum(rb, rc))
+        connected_rings = set(lo[(lo >= 0) & (hi == lo + 1)].tolist())
+
     markers: list[tuple[float, float, float]] = []
-    for run in np.split(idx, splits):
-        if len(run) < 6 or len(run) % 3 != 0:
-            continue
+    ring_base = 0
+    for run in runs:
+        n_r = len(run) // 3
         pts = np.column_stack([verts["x"][run], verts["y"][run], verts["z"][run]]).reshape(
             -1, 3, 3
         ).mean(axis=1)
-        for i in range(len(pts) - 1):
+        for i in range(n_r - 1):
+            if connected_rings is not None and (ring_base + i) not in connected_rings:
+                continue
             p0 = pts[i]
             p1 = pts[i + 1]
             span = float(np.linalg.norm(p1 - p0))
@@ -2108,6 +2192,7 @@ def _extract_cable_markers_from_verts(verts: np.ndarray) -> list[tuple[float, fl
                 t = (k + 1.0) / (n_markers + 1.0)
                 pos = p0 + t * (p1 - p0)
                 markers.append((float(pos[0]), float(pos[1]), float(pos[2])))
+        ring_base += n_r
     return markers
 
 
@@ -2143,14 +2228,33 @@ def _dedup_markers(
     return [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in kept]
 
 
+def _filter_markers_min_agl(
+    markers: Sequence[tuple[float, float, float]],
+    sampled: dict[str, _TileSampled],
+    world: World,
+    min_agl_m: float = CABLE_MIN_AGL_M,
+) -> list[tuple[float, float, float]]:
+    """Keep only cable markers whose clearance above `_barycentric_terrain_y_at_lv95` >= `min_agl_m`."""
+    kept: list[tuple[float, float, float]] = []
+    for mx, my, mz in markers:
+        e = world.origin_e + mx
+        n = world.origin_n - mz
+        ty = _barycentric_terrain_y_at_lv95(sampled, world, e, n)
+        if ty is not None and (my - ty) >= min_agl_m:
+            kept.append((mx, my, mz))
+    return kept
+
+
 def _build_infrastructure(
     source_root: Path,
     selected_tiles: Sequence[str],
     world_sha256: str,
     out_dir: Path,
     progress: Progress,
+    sampled: dict[str, _TileSampled] | None = None,
+    world: World | None = None,
 ) -> tuple[dict, list[dict]]:
-    """Emit regional infrastructure chunks, cable marker positions, and sorted landmarks."""
+    """Emit regional infrastructure chunks, sparse `>= 35 m` AGL cable markers, and landmarks."""
     inf_dir = source_root / "infrastructure"
     regions: dict[str, list[str]] = {}
     landmarks: list[dict] = []
@@ -2197,7 +2301,7 @@ def _build_infrastructure(
                 raise StylizedError(f"{inf_dir / f'{tile}.bin'}: SHA-256 mismatch")
             verts = np.frombuffer(raw[: vc * 16], dtype=VERTEX_DTYPE)
             tris = np.frombuffer(raw[vc * 16 :], dtype="<u4").reshape(tc, 3)
-            raw_markers.extend(_extract_cable_markers_from_verts(verts))
+            raw_markers.extend(_extract_cable_markers_from_verts(verts, tris))
             v_parts.append(verts)
             t_parts.append(tris + offset)
             offset += vc
@@ -2220,6 +2324,8 @@ def _build_infrastructure(
         )
 
     _prune_stale_bins(out_inf, expected)
+    if sampled is not None and world is not None:
+        raw_markers = _filter_markers_min_agl(raw_markers, sampled, world, CABLE_MIN_AGL_M)
     dedup_markers = _dedup_markers(raw_markers, CABLE_DEDUP_RADIUS_M)
     landmarks.sort(
         key=lambda lm: (
@@ -2242,7 +2348,7 @@ def _build_infrastructure(
     }, landmarks
 
 
-# --------------------------------------------------------------------------- 3D road & river ribbons
+# --------------------------------------------------------------------------- 3D carved rivers & lakes
 
 
 def _barycentric_terrain_y_at_lv95(
@@ -2286,57 +2392,93 @@ def _resample_polyline_en(
     return out
 
 
-def _extrude_draped_ribbon(
+def _extrude_water_ribbon(
     pts_en: Sequence[tuple[float, float]],
     width_m: float,
-    lift_m: float,
-    rgba: tuple[int, int, int, int],
     sampled: dict[str, _TileSampled],
     world: World,
 ) -> tuple[np.ndarray, np.ndarray, str] | None:
-    """Drape a 3-point cross-section ribbon `(L, C, R)` onto stylized terrain facets."""
+    """Extrude a monotonic, flow-directed 3-point river ribbon (`mesh-water-f32-u32-le`)."""
     if len(pts_en) < 2:
         return None
     pts_3d = [(e, n, 0.0) for e, n in pts_en]
     normals = bridges._horizontal_left_normals(pts_3d)
     half_w = width_m * 0.5
 
-    station_verts: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]] | None] = []
-    region_hits: list[str] = []
-    for (e, n), (nx_l, ny_l) in zip(pts_en, normals, strict=True):
+    n_st = len(pts_en)
+    cum_dist = [0.0] * n_st
+    for i in range(1, n_st):
+        cum_dist[i] = cum_dist[i - 1] + math.hypot(
+            pts_en[i][0] - pts_en[i - 1][0], pts_en[i][1] - pts_en[i - 1][1]
+        )
+
+    bed_y: list[float | None] = []
+    prev_y: float | None = None
+    for e, n in pts_en:
         yc = _barycentric_terrain_y_at_lv95(sampled, world, e, n)
         if yc is None:
+            bed_y.append(None)
+            continue
+        if prev_y is not None:
+            yc = min(yc, prev_y)
+        prev_y = yc
+        bed_y.append(yc)
+
+    station_verts: list[
+        tuple[tuple[float, float, float, float], tuple[float, float, float, float], tuple[float, float, float, float], float, int]
+        | None
+    ] = []
+    region_hits: list[str] = []
+    for idx, ((e, n), (nx_l, ny_l)) in enumerate(zip(pts_en, normals, strict=True)):
+        yb = bed_y[idx]
+        if yb is None:
             station_verts.append(None)
             continue
-        e_km = math.floor(e / TILE_M)
-        n_km = math.floor(n / TILE_M)
-        region_hits.append(_region_id(e_km, n_km))
+        region_hits.append(_region_id(math.floor(e / TILE_M), math.floor(n / TILE_M)))
+
+        # Compute local downstream slope >= 0 using monotonic bed elevation
+        y_up, d_up = yb, cum_dist[idx]
+        if idx > 0 and bed_y[idx - 1] is not None:
+            y_up, d_up = bed_y[idx - 1], cum_dist[idx - 1]
+        y_dn, d_dn = yb, cum_dist[idx]
+        if idx + 1 < n_st and bed_y[idx + 1] is not None:
+            y_dn, d_dn = bed_y[idx + 1], cum_dist[idx + 1]
+        ds = d_dn - d_up
+        slope = max(0.0, (y_up - y_dn) / ds) if ds > 1e-3 else 0.0
+        rapids_u8 = round(min(1.0, max(0.0, slope / RIVER_MAX_RAPIDS_SLOPE)) * 255.0)
+
+        y_surf = yb + WATER_RIBBON_LIFT_M
         le, ln = e + nx_l * half_w, n + ny_l * half_w
         re_, rn = e - nx_l * half_w, n - ny_l * half_w
-        yl = _barycentric_terrain_y_at_lv95(sampled, world, le, ln)
-        yr = _barycentric_terrain_y_at_lv95(sampled, world, re_, rn)
-        yl_use = (yl if yl is not None else yc) + lift_m
-        yc_use = yc + lift_m
-        yr_use = (yr if yr is not None else yc) + lift_m
         lx, _, lz = world.to_local(le, ln, world.height_offset)
         cx, _, cz = world.to_local(e, n, world.height_offset)
         rx, _, rz = world.to_local(re_, rn, world.height_offset)
-        station_verts.append(((lx, yl_use, lz), (cx, yc_use, cz), (rx, yr_use, rz)))
+        station_verts.append(
+            (
+                (lx, y_surf, lz, -1.0),
+                (cx, y_surf, cz, 0.0),
+                (rx, y_surf, rz, 1.0),
+                cum_dist[idx],
+                rapids_u8,
+            )
+        )
 
     if not region_hits:
         return None
-    # Deterministic region assignment: first valid station's region
     region = region_hits[0]
 
-    verts_list: list[tuple[float, float, float, int, int, int, int]] = []
+    verts_list: list[tuple[float, float, float, float, float, int, int, int, int]] = []
     tris_list: list[tuple[int, int, int]] = []
     st_idx: dict[int, int] = {}
     for idx, st in enumerate(station_verts):
         if st is None:
             continue
+        p_l, p_c, p_r, v_flow, rapids_u8 = st
         st_idx[idx] = len(verts_list)
-        for vx, vy, vz in st:
-            verts_list.append((vx, vy, vz, rgba[0], rgba[1], rgba[2], rgba[3]))
+        for vx, vy, vz, u_bank in (p_l, p_c, p_r):
+            verts_list.append(
+                (vx, vy, vz, u_bank, v_flow, rapids_u8, 68, 74, MAT_WATER_RIVER)
+            )
 
     for idx in range(len(station_verts) - 1):
         a = st_idx.get(idx)
@@ -2355,7 +2497,7 @@ def _extrude_draped_ribbon(
 
     if not tris_list:
         return None
-    v_arr = np.asarray(verts_list, dtype=VERTEX_DTYPE)
+    v_arr = np.asarray(verts_list, dtype=WATER_VERTEX_DTYPE)
     t_arr = np.asarray(tris_list, dtype=np.uint32)
     return v_arr, t_arr, region
 
@@ -2379,7 +2521,7 @@ def _triangulate_lake_polygon(
     sampled: dict[str, _TileSampled],
     world: World,
 ) -> tuple[np.ndarray, np.ndarray, str] | None:
-    """Triangulate and drape an alpine lake polygon at `_barycentric_terrain_y + 0.14`."""
+    """Triangulate and drape an alpine lake polygon (`mesh-water-f32-u32-le`, `a=5`)."""
     pts = _simplify_ring_en(ring, min_step_m=3.5)
     if len(pts) < 3:
         return None
@@ -2396,8 +2538,12 @@ def _triangulate_lake_polygon(
     if not tri_idx:
         return None
 
-    # Subdivide large lake triangles so interior vertices conform across terrain facets
+    # Track shore-ring vs interior vertices during subdivision (`0.0` interior -> `0.92` shore ring)
     work_pts = list(pts)
+    is_shore: list[bool] = [True] * len(pts)
+    shore_edges: set[tuple[int, int]] = {
+        (min(i, (i + 1) % len(pts)), max(i, (i + 1) % len(pts))) for i in range(len(pts))
+    }
     edge_mid: dict[tuple[int, int], int] = {}
 
     def _mid(ia: int, ib: int) -> int:
@@ -2405,8 +2551,14 @@ def _triangulate_lake_polygon(
         if key not in edge_mid:
             ea, na = work_pts[ia]
             eb, nb = work_pts[ib]
-            edge_mid[key] = len(work_pts)
+            m_idx = len(work_pts)
+            edge_mid[key] = m_idx
             work_pts.append((0.5 * (ea + eb), 0.5 * (na + nb)))
+            on_shore = key in shore_edges
+            is_shore.append(on_shore)
+            if on_shore:
+                shore_edges.add((min(ia, m_idx), max(ia, m_idx)))
+                shore_edges.add((min(ib, m_idx), max(ib, m_idx)))
         return edge_mid[key]
 
     cur_tris = list(tri_idx)
@@ -2434,8 +2586,19 @@ def _triangulate_lake_polygon(
         if not changed:
             break
 
-    # Drape onto terrain
-    verts_list: list[tuple[float, float, float, int, int, int, int]] = []
+    # Ensure small ponds get at least an interior vertex (`u_bank = 0.0`) inside shore ring
+    if cur_tris and all(is_shore):
+        cent_tris: list[tuple[int, int, int]] = []
+        for ia, ib, ic in cur_tris:
+            ce = (work_pts[ia][0] + work_pts[ib][0] + work_pts[ic][0]) / 3.0
+            cn = (work_pts[ia][1] + work_pts[ib][1] + work_pts[ic][1]) / 3.0
+            cid = len(work_pts)
+            work_pts.append((ce, cn))
+            is_shore.append(False)
+            cent_tris.extend([(ia, ib, cid), (ib, ic, cid), (ic, ia, cid)])
+        cur_tris = cent_tris
+
+    verts_list: list[tuple[float, float, float, float, float, int, int, int, int]] = []
     remap: dict[int, int] = {}
     region_hits: list[str] = []
     for idx, (e, n) in enumerate(work_pts):
@@ -2445,7 +2608,10 @@ def _triangulate_lake_polygon(
         remap[idx] = len(verts_list)
         region_hits.append(_region_id(math.floor(e / TILE_M), math.floor(n / TILE_M)))
         lx, _, lz = world.to_local(e, n, world.height_offset)
-        verts_list.append((lx, yc + WATER_RIBBON_LIFT_M, lz, 42, 158, 184, MAT_TERRAIN_WATER))
+        u_bank = 0.92 if is_shore[idx] else 0.0
+        verts_list.append(
+            (lx, yc + WATER_RIBBON_LIFT_M, lz, u_bank, 0.0, 0, 68, 74, MAT_WATER_LAKE)
+        )
 
     kept_tris: list[tuple[int, int, int]] = []
     for ia, ib, ic in cur_tris:
@@ -2462,7 +2628,7 @@ def _triangulate_lake_polygon(
     if not kept_tris or not region_hits:
         return None
     return (
-        np.asarray(verts_list, dtype=VERTEX_DTYPE),
+        np.asarray(verts_list, dtype=WATER_VERTEX_DTYPE),
         np.asarray(kept_tris, dtype=np.uint32),
         region_hits[0],
     )
@@ -2490,13 +2656,12 @@ def _resolve_tlm_zip(tlm_zip: Path | str | None | object, source_root: Path) -> 
     return p
 
 
-def _extract_tlm_roads_rivers(
+def _extract_tlm_water_features(
     zip_path: Path,
     sampled: dict[str, _TileSampled],
     normals_by_tile: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]],
-    world: World,
-) -> dict[str, list[tuple[np.ndarray, np.ndarray]]]:
-    """Read 3D road/trail ribbons, rivers, and lakes from `zip_path` into regional meshes."""
+) -> tuple[list[tuple[list[tuple[float, float]], float, float]], list[list]]:
+    """Read directed rivers `(pts_en, width_m, carve_depth_m)` and lake rings from `zip_path`."""
     import fiona
 
     with zipfile.ZipFile(zip_path) as zf:
@@ -2522,9 +2687,6 @@ def _extract_tlm_roads_rivers(
 
     vsi = f"/vsizip/{zip_path.resolve().as_posix()}/{gdb}"
     available = set(fiona.listlayers(vsi))
-    by_region: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
-
-    excluded_kb = surfaces.NOT_DRAWN | bridges.BRIDGE_KUNSTBAUTE
 
     def _line_parts(geom) -> list:
         if geom is None:
@@ -2535,38 +2697,7 @@ def _extract_tlm_roads_rivers(
             return list(geom.coordinates)
         return []
 
-    # 1. Streets, roads & alpine trails from TLM_STRASSE
-    if surfaces.STRASSE in available:
-        road_feats: list[tuple[str, dict, list]] = []
-        with fiona.open(vsi, layer=surfaces.STRASSE) as src:
-            for feat in src.filter(bbox=bbox):
-                props = feat.properties
-                obj = props.get("OBJEKTART")
-                kb = props.get("KUNSTBAUTE")
-                if type(obj) is not int or obj not in surfaces.WIDTH_MM:
-                    continue
-                if type(kb) is not int or kb in excluded_kb or kb == 999998:
-                    continue
-                uuid = str(props.get("UUID") or "")
-                parts = _line_parts(feat.geometry)
-                if parts:
-                    road_feats.append((uuid, dict(props), parts))
-        road_feats.sort(key=lambda item: item[0])
-        for _uuid, props, parts in road_feats:
-            raw_w = surfaces.WIDTH_MM[int(props["OBJEKTART"])] / 1000.0
-            is_paved = props.get("BELAGSART") == surfaces.BELAGSART_ROAD
-            width_m = max(2.8, raw_w) if is_paved else max(1.8, raw_w)
-            rgba = (84, 88, 96, MAT_TERRAIN_ROAD) if is_paved else (164, 142, 110, MAT_TERRAIN_MATTE)
-            for part in parts:
-                resamp = _resample_polyline_en(part, ROAD_RIBBON_STEP_M)
-                built = _extrude_draped_ribbon(
-                    resamp, width_m, ROAD_RIBBON_LIFT_M, rgba, sampled, world
-                )
-                if built is not None:
-                    v_arr, t_arr, region = built
-                    by_region.setdefault(region, []).append((v_arr, t_arr))
-
-    # 2. Valley rivers & major streams from TLM_FLIESSGEWAESSER
+    rivers: list[tuple[list[tuple[float, float]], float, float]] = []
     if surfaces.FLIESSGEWAESSER in available:
         river_feats: list[tuple[str, dict, list]] = []
         with fiona.open(vsi, layer=surfaces.FLIESSGEWAESSER) as src:
@@ -2582,46 +2713,34 @@ def _extract_tlm_roads_rivers(
                     river_feats.append((uuid, dict(props), parts))
         river_feats.sort(key=lambda item: item[0])
         for _uuid, props, parts in river_feats:
-            name = props.get("NAME")
-            has_name = isinstance(name, str) and bool(name.strip())
+            name = (props.get("NAME") or "").strip() if isinstance(props.get("NAME"), str) else ""
+            obj = props.get("OBJEKTART")
             for part in parts:
-                resamp = _resample_polyline_en(part, ROAD_RIBBON_STEP_M)
+                resamp = _resample_polyline_en(part, RIVER_RIBBON_STEP_M)
                 if len(resamp) < 2:
                     continue
-                if not has_name:
-                    # Keep unnamed streams only on valley floor (ny >= 0.90)
-                    me, mn = resamp[len(resamp) // 2]
-                    tile_key = f"{math.floor(me / TILE_M)}-{math.floor(mn / TILE_M)}"
-                    t_item = sampled.get(tile_key)
-                    if t_item is None:
-                        continue
-                    ny_grid = normals_by_tile[tile_key][1]
-                    side = t_item.heights.shape[0]
-                    col = min(side - 1, max(0, round((me - t_item.e_km * TILE_M) / t_item.spacing_m)))
-                    row = min(side - 1, max(0, round(((t_item.n_km + 1) * TILE_M - mn) / t_item.spacing_m)))
-                    if float(ny_grid[row, col]) < 0.90:
-                        continue
-                    width_m = 2.4
-                elif "Vispa" in name:
-                    width_m = 10.0
-                elif name in ("Gornera", "Findelbach", "Zmuttbach", "Täschbach", "Triftbach") or props.get("OBJEKTART") == 0:
-                    width_m = 5.5
+                if "Vispa" in name:
+                    width_m, carve_depth_m = 11.0, 0.95
+                elif name in ("Gornera", "Zmuttbach", "Findelbach", "Täschbach", "Triftbach") or obj == 0:
+                    width_m, carve_depth_m = 6.0, 0.65
                 else:
-                    width_m = 3.5
-                built = _extrude_draped_ribbon(
-                    resamp,
-                    width_m,
-                    WATER_RIBBON_LIFT_M,
-                    (46, 168, 190, MAT_TERRAIN_WATER),
-                    sampled,
-                    world,
-                )
-                if built is not None:
-                    v_arr, t_arr, region = built
-                    by_region.setdefault(region, []).append((v_arr, t_arr))
+                    ny_vals: list[float] = []
+                    for se, sn in resamp:
+                        tile_key = f"{math.floor(se / TILE_M)}-{math.floor(sn / TILE_M)}"
+                        t_item = sampled.get(tile_key)
+                        if t_item is None:
+                            continue
+                        ny_grid = normals_by_tile[tile_key][1]
+                        side = t_item.heights.shape[0]
+                        col = min(side - 1, max(0, round((se - t_item.e_km * TILE_M) / t_item.spacing_m)))
+                        row = min(side - 1, max(0, round(((t_item.n_km + 1) * TILE_M - sn) / t_item.spacing_m)))
+                        ny_vals.append(float(ny_grid[row, col]))
+                    if not ny_vals or float(np.median(ny_vals)) < 0.55:
+                        continue
+                    width_m, carve_depth_m = 2.8, 0.40
+                rivers.append((resamp, width_m, carve_depth_m))
 
-    # 3. Alpine lakes from TLM_BODENBEDECKUNG OBJEKTART == 10 (and Polygon TLM_STEHENDES_GEWAESSER if any)
-    lake_rings: list[tuple[str, list]] = []
+    lake_items: list[tuple[str, list]] = []
     if surfaces.BODENBEDECKUNG in available:
         with fiona.open(vsi, layer=surfaces.BODENBEDECKUNG) as src:
             for feat in src.filter(bbox=bbox):
@@ -2633,10 +2752,10 @@ def _extract_tlm_roads_rivers(
                 if geom is None:
                     continue
                 if geom.type == "Polygon":
-                    lake_rings.append((uuid, geom.coordinates[0]))
+                    lake_items.append((uuid, geom.coordinates[0]))
                 elif geom.type == "MultiPolygon":
                     for poly in geom.coordinates:
-                        lake_rings.append((uuid, poly[0]))
+                        lake_items.append((uuid, poly[0]))
     if "TLM_STEHENDES_GEWAESSER" in available:
         with fiona.open(vsi, layer="TLM_STEHENDES_GEWAESSER") as src:
             for feat in src.filter(bbox=bbox):
@@ -2645,27 +2764,78 @@ def _extract_tlm_roads_rivers(
                     continue
                 uuid = str(feat.properties.get("UUID") or "")
                 if geom.type == "Polygon":
-                    lake_rings.append((uuid, geom.coordinates[0]))
+                    lake_items.append((uuid, geom.coordinates[0]))
                 elif geom.type == "MultiPolygon":
                     for poly in geom.coordinates:
-                        lake_rings.append((uuid, poly[0]))
+                        lake_items.append((uuid, poly[0]))
 
-    lake_rings.sort(key=lambda item: item[0])
-    for _uuid, ring in lake_rings:
-        built_lake = _triangulate_lake_polygon(ring, sampled, world)
-        if built_lake is not None:
-            v_arr, t_arr, region = built_lake
-            by_region.setdefault(region, []).append((v_arr, t_arr))
-
-    return by_region
+    lake_items.sort(key=lambda item: item[0])
+    return rivers, [ring for _uuid, ring in lake_items]
 
 
-def _fallback_surfaces_roads_rivers(
+def _carve_rivers_into_sampled(
+    sampled: dict[str, _TileSampled],
+    rivers: Sequence[tuple[Sequence[tuple[float, float]], float, float]],
+) -> None:
+    """Depress riverbeds into `sampled[tile].heights` symmetrically across tile boundaries."""
+    segs_by_tile: dict[str, list[tuple[float, float, float, float, float, float, float]]] = {}
+    for pts_en, width_m, carve_depth_m in rivers:
+        if len(pts_en) < 2 or carve_depth_m <= 0.0:
+            continue
+        half_w = width_m * 0.5
+        outer_r = half_w + RIVER_CARVE_BANK_TAPER_M
+        for i in range(len(pts_en) - 1):
+            e0, n0 = pts_en[i]
+            e1, n1 = pts_en[i + 1]
+            ek0 = math.floor((min(e0, e1) - outer_r) / TILE_M)
+            ek1 = math.floor((max(e0, e1) + outer_r) / TILE_M)
+            nk0 = math.floor((min(n0, n1) - outer_r) / TILE_M)
+            nk1 = math.floor((max(n0, n1) + outer_r) / TILE_M)
+            seg = (e0, n0, e1, n1, half_w, outer_r, carve_depth_m)
+            for ek in range(ek0, ek1 + 1):
+                for nk in range(nk0, nk1 + 1):
+                    tk = f"{ek}-{nk}"
+                    if tk in sampled:
+                        segs_by_tile.setdefault(tk, []).append(seg)
+
+    for tile, segs in segs_by_tile.items():
+        item = sampled[tile]
+        side = item.heights.shape[0]
+        s = item.spacing_m
+        e_vec = item.e_km * TILE_M + np.arange(side, dtype=np.float64) * s
+        n_vec = (item.n_km + 1) * TILE_M - np.arange(side, dtype=np.float64) * s
+        max_carve = np.zeros((side, side), dtype=np.float64)
+        for e0, n0, e1, n1, half_w, outer_r, carve_depth_m in segs:
+            c0 = max(0, math.floor((min(e0, e1) - outer_r - item.e_km * TILE_M) / s))
+            c1 = min(side, math.ceil((max(e0, e1) + outer_r - item.e_km * TILE_M) / s) + 1)
+            r0 = max(0, math.floor(((item.n_km + 1) * TILE_M - (max(n0, n1) + outer_r)) / s))
+            r1 = min(side, math.ceil(((item.n_km + 1) * TILE_M - (min(n0, n1) - outer_r)) / s) + 1)
+            if r0 >= r1 or c0 >= c1:
+                continue
+            sub_e = e_vec[c0:c1][None, :]
+            sub_n = n_vec[r0:r1][:, None]
+            de = e1 - e0
+            dn = n1 - n0
+            seg_len2 = de * de + dn * dn
+            if seg_len2 > 1e-9:
+                t = np.clip(((sub_e - e0) * de + (sub_n - n0) * dn) / seg_len2, 0.0, 1.0)
+            else:
+                t = 0.0
+            dist = np.hypot(sub_e - (e0 + t * de), sub_n - (n0 + t * dn))
+            frac = np.clip(
+                1.0 - np.maximum(0.0, dist - half_w) / RIVER_CARVE_BANK_TAPER_M, 0.0, 1.0
+            )
+            carve = np.where(dist <= outer_r, carve_depth_m * frac, 0.0)
+            max_carve[r0:r1, c0:c1] = np.maximum(max_carve[r0:r1, c0:c1], carve)
+        item.heights[:, :] = (item.heights.astype(np.float64) - max_carve).astype(np.float32)
+
+
+def _fallback_surfaces_water(
     sampled: dict[str, _TileSampled],
     normals_by_tile: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]],
     world: World,
 ) -> dict[str, list[tuple[np.ndarray, np.ndarray]]]:
-    """Emit subdivided `surfaces` class 4 & flat class 2 overlay quads when `tlm_zip` is absent."""
+    """Emit subdivided `surfaces` class 2 water quads (`mesh-water-f32-u32-le`) when `tlm_zip` is absent."""
     by_region: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
     for tile in sorted(sampled):
         item = sampled[tile]
@@ -2673,44 +2843,42 @@ def _fallback_surfaces_roads_rivers(
         s = item.spacing_m
         region = _region_id(item.e_km, item.n_km)
 
-        c4 = item.classes == surfaces.ROAD
         c2_flat = (item.classes == surfaces.WATER) & (ny >= 0.92)
-        road_cells = (c4[:-1, :-1] | c4[:-1, 1:] | c4[1:, :-1] | c4[1:, 1:])
-        water_cells = (~road_cells) & (c2_flat[:-1, :-1] | c2_flat[:-1, 1:] | c2_flat[1:, :-1] | c2_flat[1:, 1:])
+        water_cells = c2_flat[:-1, :-1] | c2_flat[:-1, 1:] | c2_flat[1:, :-1] | c2_flat[1:, 1:]
 
-        verts_list: list[tuple[float, float, float, int, int, int, int]] = []
+        verts_list: list[tuple[float, float, float, float, float, int, int, int, int]] = []
         tris_list: list[tuple[int, int, int]] = []
 
-        for mask, lift_m, rgba in (
-            (road_cells, ROAD_RIBBON_LIFT_M, (84, 88, 96, MAT_TERRAIN_ROAD)),
-            (water_cells, WATER_RIBBON_LIFT_M, (46, 168, 190, MAT_TERRAIN_WATER)),
-        ):
-            sr, sc = np.nonzero(mask)
-            for rr, cc in zip(sr.tolist(), sc.tolist(), strict=True):
-                e0 = item.e_km * TILE_M + cc * s
-                n0 = (item.n_km + 1) * TILE_M - rr * s
-                sub = 2
-                sub_s = s / sub
-                for dr in range(sub):
-                    for dc in range(sub):
-                        se0 = e0 + dc * sub_s
-                        se1 = se0 + sub_s
-                        sn0 = n0 - dr * sub_s
-                        sn1 = sn0 - sub_s
-                        corners = ((se0, sn0), (se1, sn0), (se0, sn1), (se1, sn1))
-                        base = len(verts_list)
-                        for ce, cn in corners:
-                            lx, _, lz = world.to_local(ce, cn, world.height_offset)
-                            yt = _barycentric_terrain_y(item, world, lx, lz)
-                            yv = (yt if yt is not None else float(item.heights[rr, cc] - world.height_offset)) + lift_m
-                            verts_list.append((lx, yv, lz, rgba[0], rgba[1], rgba[2], rgba[3]))
-                        # 0=NW, 1=NE, 2=SW, 3=SE -> CCW upward: (0, 3, 1), (0, 2, 3)
-                        tris_list.append((base + 0, base + 3, base + 1))
-                        tris_list.append((base + 0, base + 2, base + 3))
+        sr, sc = np.nonzero(water_cells)
+        for rr, cc in zip(sr.tolist(), sc.tolist(), strict=True):
+            e0 = item.e_km * TILE_M + cc * s
+            n0 = (item.n_km + 1) * TILE_M - rr * s
+            sub = 2
+            sub_s = s / sub
+            for dr in range(sub):
+                for dc in range(sub):
+                    se0 = e0 + dc * sub_s
+                    se1 = se0 + sub_s
+                    sn0 = n0 - dr * sub_s
+                    sn1 = sn0 - sub_s
+                    corners = ((se0, sn0), (se1, sn0), (se0, sn1), (se1, sn1))
+                    base = len(verts_list)
+                    for ce, cn in corners:
+                        lx, _, lz = world.to_local(ce, cn, world.height_offset)
+                        yt = _barycentric_terrain_y(item, world, lx, lz)
+                        yv = (
+                            yt
+                            if yt is not None
+                            else float(item.heights[rr, cc] - world.height_offset)
+                        ) + WATER_RIBBON_LIFT_M
+                        verts_list.append((lx, yv, lz, 0.0, 0.0, 0, 68, 74, MAT_WATER_RIVER))
+                    # 0=NW, 1=NE, 2=SW, 3=SE -> CCW upward: (0, 3, 1), (0, 2, 3)
+                    tris_list.append((base + 0, base + 3, base + 1))
+                    tris_list.append((base + 0, base + 2, base + 3))
 
         if tris_list:
             by_region.setdefault(region, []).append(
-                (np.asarray(verts_list, dtype=VERTEX_DTYPE), np.asarray(tris_list, dtype=np.uint32))
+                (np.asarray(verts_list, dtype=WATER_VERTEX_DTYPE), np.asarray(tris_list, dtype=np.uint32))
             )
     return by_region
 
@@ -2722,12 +2890,28 @@ def _build_roads_rivers(
     out_dir: Path,
     tlm_zip: Path | None,
     progress: Progress,
+    water_features: tuple[list[tuple[list[tuple[float, float]], float, float]], list[list]] | None = None,
 ) -> dict:
-    """Emit regional 3D street & valley-river ribbon chunks (`roads_rivers/r_<e5>_<n5>.bin`)."""
+    """Emit regional 3D carved river & alpine lake chunks (`roads_rivers/r_<e5>_<n5>.bin`)."""
+    by_region: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
     if tlm_zip is not None:
-        by_region = _extract_tlm_roads_rivers(tlm_zip, sampled, normals_by_tile, world)
+        rivers, lake_rings = (
+            water_features
+            if water_features is not None
+            else _extract_tlm_water_features(tlm_zip, sampled, normals_by_tile)
+        )
+        for resamp, width_m, _carve_depth_m in rivers:
+            built = _extrude_water_ribbon(resamp, width_m, sampled, world)
+            if built is not None:
+                v_arr, t_arr, region = built
+                by_region.setdefault(region, []).append((v_arr, t_arr))
+        for ring in lake_rings:
+            built_lake = _triangulate_lake_polygon(ring, sampled, world)
+            if built_lake is not None:
+                v_arr, t_arr, region = built_lake
+                by_region.setdefault(region, []).append((v_arr, t_arr))
     else:
-        by_region = _fallback_surfaces_roads_rivers(sampled, normals_by_tile, world)
+        by_region = _fallback_surfaces_water(sampled, normals_by_tile, world)
 
     out_rr = out_dir / "roads_rivers"
     out_rr.mkdir(parents=True, exist_ok=True)
@@ -2749,7 +2933,7 @@ def _build_roads_rivers(
             continue
         verts = np.concatenate(v_parts)
         tris = np.concatenate(t_parts)
-        payload = _pack_mesh(verts, tris)
+        payload = _pack_water_mesh(verts, tris)
         filename = f"{region}.bin"
         expected.add(filename)
         _replace(out_rr / filename, payload)
@@ -2765,8 +2949,8 @@ def _build_roads_rivers(
         )
 
     _prune_stale_bins(out_rr, expected)
-    progress(f"stylized: wrote {len(entries)} regional roads_rivers chunks")
-    return {"chunks": entries, "format": MESH_FORMAT}
+    progress(f"stylized: wrote {len(entries)} regional water (rivers/lakes) chunks")
+    return {"chunks": entries, "format": WATER_MESH_FORMAT}
 
 
 # --------------------------------------------------------------------------- trees
@@ -2955,13 +3139,25 @@ def build_stylized(
             item = _sample_single_tile(task)
             sampled[item.tile] = item
 
-    infra_block, landmarks = _build_infrastructure(src, selected, world_sha256, out, say)
+    initial_normals = {tile: _compute_tile_normals(tile, sampled) for tile in sampled}
+    water_features = (
+        _extract_tlm_water_features(resolved_tlm, sampled, initial_normals)
+        if resolved_tlm is not None
+        else None
+    )
+    if water_features is not None and water_features[0]:
+        say(f"stylized: carving {len(water_features[0])} river channels into terrain...")
+        _carve_rivers_into_sampled(sampled, water_features[0])
+    normals_by_tile = {tile: _compute_tile_normals(tile, sampled) for tile in sampled}
+
+    infra_block, landmarks = _build_infrastructure(
+        src, selected, world_sha256, out, say, sampled=sampled, world=world
+    )
     pad_xz = [
         (float(lm["local"][0]), float(lm["local"][2]))
         for lm in landmarks
         if lm["kind"] in ("heliport", "hut")
     ]
-    normals_by_tile = {tile: _compute_tile_normals(tile, sampled) for tile in sampled}
     blocked_by_tile = {
         tile: _blocked_water_glacier_3x3(item.classes) for tile, item in sampled.items()
     }
@@ -2970,9 +3166,17 @@ def build_stylized(
         sampled, normals_by_tile, blocked_by_tile, pad_xz, src, world, world_sha256
     )
 
-    terrain_block = _build_terrain_chunks(sampled, normals_by_tile, world, out, say)
+    terrain_block = _build_terrain_chunks(
+        sampled, normals_by_tile, src, world, world_sha256, out, say
+    )
     roads_rivers_block = _build_roads_rivers(
-        sampled, normals_by_tile, world, out, resolved_tlm, say
+        sampled,
+        normals_by_tile,
+        world,
+        out,
+        resolved_tlm,
+        say,
+        water_features=water_features,
     )
     sur_dir = Path(surroundings_dir) if surroundings_dir is not None else None
     surroundings_block = _build_surroundings(sur_dir, world, world_sha256, out, say)

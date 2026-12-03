@@ -8,8 +8,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
-from mattini import boundaries, stylized, stylized_transit
+from mattini import boundaries, stylized, stylized_transit, surfaces
 from mattini.world import parse_world
 
 
@@ -276,62 +277,185 @@ def test_valais_palette_cobble_mask_and_zero_glacier_trees(tmp_path: Path):
     assert valid.tolist() == [False, True]
 
 
-def _make_box(cx: float, cy: float, cz: float, dx: float, dy: float, dz: float):
-    hx, hz = dx * 0.5, dz * 0.5
-    v = np.asarray(
-        [
-            [cx - hx, cy, cz + hz],
-            [cx + hx, cy, cz + hz],
-            [cx + hx, cy, cz - hz],
-            [cx - hx, cy, cz - hz],
-            [cx - hx, cy + dy, cz + hz],
-            [cx + hx, cy + dy, cz + hz],
-            [cx + hx, cy + dy, cz - hz],
-            [cx - hx, cy + dy, cz - hz],
-        ],
-        dtype="<f4",
+def test_v020_buildings_reverted_and_chalet_removed(tmp_path: Path):
+    """Buildings are reverted to clean v0.2.0 16-byte `mesh-rgba-f32-u32-le`; chalet code removed."""
+    assert not hasattr(stylized, "CHALET_MESH_FORMAT")
+    assert not hasattr(stylized, "_encode_chalet_building")
+    assert not hasattr(stylized, "_add_pitched_gable_roof")
+    assert stylized._WALL_PALETTE == (
+        (168, 120, 76, 0),
+        (184, 138, 88, 0),
+        (132, 94, 62, 0),
+        (212, 204, 190, 0),
     )
-    t = np.asarray(
-        [
-            [4, 5, 6], [4, 6, 7],
-            [0, 2, 1], [0, 3, 2],
-            [0, 1, 5], [0, 5, 4],
-            [1, 2, 6], [1, 6, 5],
-            [2, 3, 7], [2, 7, 6],
-            [3, 0, 4], [3, 4, 7],
-        ],
-        dtype="<u4",
+    assert stylized._ROOF_PALETTE == (
+        (56, 60, 68, 3),
+        (66, 70, 78, 3),
+        (78, 76, 74, 3),
     )
-    return v, t
 
 
-def test_chalet_archetypes_pitched_roofs_and_outward_winding():
-    """Chalets classify Timber/GrandHotel/Mazot, add outward-wound gable roofs, and pack 24B verts."""
-    # 1. Timber chalet (14x10x12) -> a=0 walls + overhanging pitched Steinplatten roof (a=10)
-    v0, t0 = _make_box(0.0, 1500.0, 0.0, 14.0, 10.0, 12.0)
-    cv0, ct0 = stylized._encode_chalet_building(v0, t0)
-    assert len(ct0) > len(t0)
-    assert set(cv0[cv0["a"] != 10]["a"].tolist()) == {stylized.CHALET_ARCH_TIMBER}
-    assert np.all(cv0[cv0["a"] == 10]["h_rel_m"] == -1.0)
-    assert np.all(cv0[cv0["a"] != 10]["h_rel_m"] >= 0.0)
-    # Check top roof triangles face upward (+Y)
-    a = np.column_stack([cv0["x"][ct0[:, 0]], cv0["y"][ct0[:, 0]], cv0["z"][ct0[:, 0]]])
-    b = np.column_stack([cv0["x"][ct0[:, 1]], cv0["y"][ct0[:, 1]], cv0["z"][ct0[:, 1]]])
-    c = np.column_stack([cv0["x"][ct0[:, 2]], cv0["y"][ct0[:, 2]], cv0["z"][ct0[:, 2]]])
-    norms = np.cross(b - a, c - a)
-    roof_tri_mask = cv0["a"][ct0[:, 0]] == stylized.CHALET_ROOF_SENTINEL
-    # At least 4 upward-sloped roof triangles (ny > 0.3)
-    assert np.sum(norms[roof_tri_mask, 1] > 0.3) >= 4
+def test_albedo_png_ground_colors_and_bank_halo(tmp_path: Path):
+    """Valley regions emit 4096x4096 albedo PNGs, outer emit 1024x1024, zero cyan water, crisp roads/trails/banks."""
+    w_path, _world, w_sha = _make_world(tmp_path)
+    src = tmp_path / "source"
+    for sub in ("terrain", "surfaces", "buildings", "bridges", "infrastructure", "trees"):
+        (src / sub).mkdir(parents=True, exist_ok=True)
 
-    # 2. Grand Hotel (24x18x18) -> a=1
-    v1, t1 = _make_box(100.0, 1500.0, 0.0, 24.0, 18.0, 18.0)
-    cv1, _ = stylized._encode_chalet_building(v1, t1)
-    assert set(cv1[cv1["a"] != 10]["a"].tolist()) == {stylized.CHALET_ARCH_GRAND_HOTEL}
+    # 1 valley tile in r_2620_1095 (4096x4096) and 1 outer tile in r_2615_1095 (1024x1024)
+    for tile, spacing, side in (("2621-1095", 0.5, 2001), ("2619-1095", 2.0, 501)):
+        h = np.full((side, side), 1650.0, dtype=np.float32)
+        _write_tile_terrain(src, tile, h, spacing, w_sha)
+        # 500x500 @ 2.0 m surfaces: road strip, path strip, water strip
+        grid = np.zeros((500, 500), dtype=np.uint8)
+        grid[20:24, :] = surfaces.ROAD
+        grid[60:62, :] = surfaces.PATH
+        grid[100:104, :] = surfaces.WATER
+        png_path = src / "surfaces" / f"{tile}_classes.png"
+        Image.fromarray(grid, mode="L").save(png_path)
+        (src / "surfaces" / f"{tile}.json").write_text(
+            json.dumps(
+                {
+                    "cell_m": 2.0,
+                    "classes_file": f"{tile}_classes.png",
+                    "classes_sha256": _sha(png_path.read_bytes()),
+                    "columns": 500,
+                    "rows": 500,
+                    "tile": tile,
+                    "world_sha256": w_sha,
+                }
+            ),
+            encoding="utf-8",
+        )
 
-    # 3. Dark Hinterdorf Mazot (6x5x6) -> a=2
-    v2, t2 = _make_box(-50.0, 1500.0, 0.0, 6.0, 5.0, 6.0)
-    cv2, _ = stylized._encode_chalet_building(v2, t2)
-    assert set(cv2[cv2["a"] != 10]["a"].tolist()) == {stylized.CHALET_ARCH_MAZOT}
+    out = tmp_path / "out"
+    manifest = json.loads(
+        stylized.build_stylized(
+            world_path=w_path,
+            source_root=src,
+            surroundings_dir=None,
+            out_dir=out,
+            workers=1,
+            tlm_zip=None,
+        ).read_text(encoding="utf-8")
+    )
+    by_region = {c["region"]: c for c in manifest["terrain"]["chunks"]}
+    assert by_region["r_2620_1095"]["albedo_width"] == 4096
+    assert by_region["r_2615_1095"]["albedo_width"] == 1024
+    assert by_region["r_2620_1095"]["albedo_rect_local"] == [-3000.0, -4000.0, 5000.0, 5000.0]
+    assert by_region["r_2615_1095"]["albedo_rect_local"] == [-8000.0, -4000.0, 5000.0, 5000.0]
+
+    for c_meta in by_region.values():
+        assert (out / f"{c_meta['albedo_file']}.import").read_bytes() == b'[remap]\n\nimporter="keep"\n'
+
+    with Image.open(out / by_region["r_2620_1095"]["albedo_file"]) as im:
+        arr = np.asarray(im.convert("RGB"), dtype=np.uint8)
+    # Inspect column inside tile 2621-1095 (E = 2621500 -> col ~ 1228)
+    col_px = arr[4096 - 819 :, 1228, :]
+    colors = {tuple(int(v) for v in row) for row in col_px}
+    assert (84, 88, 96) in colors       # crisp road
+    assert (156, 136, 106) in colors    # crisp trail
+    assert (68, 72, 74) in colors       # wet dark glacial river-cobble bed
+    assert (124, 122, 116) in colors    # 2.5 m pale river gravel bank halo
+    assert (46, 166, 188) not in colors # ZERO cyan water paint
+
+
+def test_carved_rivers_monotonic_flow_and_lake_water_format(tmp_path: Path):
+    """River carving depresses terrain/collision bit-identically; water uses mesh-water-f32-u32-le."""
+    _, world, _ = _make_world(tmp_path)
+    # 5 m tile (2621-1095) bordering 10 m tile (2620-1095) at E=2621000; river flows West across seam
+    # Include a +3 m DEM bump along the river at E=2621150 to verify monotonic clamping!
+    e5 = 2621000.0 + np.arange(201, dtype=np.float64) * 5.0
+    n5 = 1096000.0 - np.arange(201, dtype=np.float64) * 5.0
+    eg5, _ = np.meshgrid(e5, n5)
+    h5 = (1700.0 + 0.05 * (eg5 - 2621000.0) + 6.0 * np.exp(-((eg5 - 2621150.0) / 15.0) ** 2)).astype(np.float32)
+
+    e10 = 2620000.0 + np.arange(101, dtype=np.float64) * 10.0
+    n10 = 1096000.0 - np.arange(101, dtype=np.float64) * 10.0
+    eg10, _ = np.meshgrid(e10, n10)
+    h10 = (1700.0 + 0.05 * (eg10 - 2621000.0)).astype(np.float32)
+
+    sampled = {
+        "2621-1095": stylized._TileSampled(
+            "2621-1095", 2621, 1095, 5.0, h5,
+            np.zeros((201, 201), dtype=np.uint8),
+            np.zeros((201, 201), dtype=bool),
+            np.zeros((201, 201), dtype=np.uint8),
+        ),
+        "2620-1095": stylized._TileSampled(
+            "2620-1095", 2620, 1095, 10.0, h10,
+            np.zeros((101, 101), dtype=np.uint8),
+            np.zeros((101, 101), dtype=bool),
+            np.zeros((101, 101), dtype=np.uint8),
+        ),
+    }
+
+    river_pts = stylized._resample_polyline_en(
+        [(2621300.0, 1095500.0), (2620800.0, 1095500.0)], 5.0
+    )
+    stylized._carve_rivers_into_sampled(sampled, [(river_pts, 11.0, 0.95)])
+
+    # Bed at N=1095500 (row 100 on 5m, row 50 on 10m) depressed by 0.95 m across shared seam E=2621000
+    assert abs(float(sampled["2621-1095"].heights[100, 0]) - (1700.0 - 0.95)) < 1e-4
+    assert abs(float(sampled["2620-1095"].heights[50, -1]) - (1700.0 - 0.95)) < 1e-4
+    # Bit-identical seam along the shared E=2621000 border after carving
+    assert np.array_equal(sampled["2621-1095"].heights[::2, 0], sampled["2620-1095"].heights[:, -1])
+
+    built_river = stylized._extrude_water_ribbon(river_pts, 11.0, sampled, world)
+    assert built_river is not None
+    rv, rt, _ = built_river
+    assert rv.dtype == stylized.WATER_VERTEX_DTYPE and len(rt) > 0
+    center_y = rv[1::3]["y"]
+    assert np.all(np.diff(center_y) <= 1e-6)  # strictly non-increasing downstream over the DEM bump
+    assert np.max(rv["r"]) > 0                # rapids encoded on sloped downstream drop
+    assert set(rv["g"].tolist()) == {68}
+    assert set(rv["b"].tolist()) == {74}
+    assert set(rv["a"].tolist()) == {stylized.MAT_WATER_RIVER}
+
+    # Alpine lake: 0.0 interior -> 0.92 shore ring, v_flow_m=0.0, r=0, g=68, b=74, a=5
+    lake_ring = [
+        (2621600.0, 1095600.0),
+        (2621700.0, 1095600.0),
+        (2621700.0, 1095700.0),
+        (2621600.0, 1095700.0),
+    ]
+    built_lake = stylized._triangulate_lake_polygon(lake_ring, sampled, world)
+    assert built_lake is not None
+    lv, lt, _ = built_lake
+    assert lv.dtype == stylized.WATER_VERTEX_DTYPE and len(lt) > 0
+    u_vals = set(np.round(lv["u_bank"].astype(np.float64), 2).tolist())
+    assert 0.0 in u_vals and 0.92 in u_vals
+    assert np.all(lv["v_flow_m"] == 0.0)
+    assert np.all(lv["r"] == 0)
+    assert set(lv["g"].tolist()) == {68}
+    assert set(lv["b"].tolist()) == {74}
+    assert set(lv["a"].tolist()) == {stylized.MAT_WATER_LAKE}
+
+
+def test_sparse_cable_markers_constants_and_agl_filter(tmp_path: Path):
+    """Cable markers enforce 140 m min span, 180 m step, 24 m dedup, and >= 35 m AGL."""
+    assert stylized.CABLE_MIN_SPAN_M == 140.0
+    assert stylized.CABLE_MARKER_STEP_M == 180.0
+    assert stylized.CABLE_DEDUP_RADIUS_M == 24.0
+    assert stylized.CABLE_MIN_AGL_M == 35.0
+
+    _, world, _ = _make_world(tmp_path)
+    sampled = {
+        "2621-1095": stylized._TileSampled(
+            "2621-1095", 2621, 1095, 5.0,
+            np.full((201, 201), 1700.0, dtype=np.float32),
+            np.zeros((201, 201), dtype=np.uint8),
+            np.zeros((201, 201), dtype=bool),
+            np.zeros((201, 201), dtype=np.uint8),
+        )
+    }
+    # Terrain local y = 1700 - 100 = 1600
+    raw = [
+        (-1500.0, 1634.0, 500.0),  # 34 m AGL -> rejected
+        (-1500.0, 1636.0, 500.0),  # 36 m AGL -> kept
+    ]
+    kept = stylized._filter_markers_min_agl(raw, sampled, world)
+    assert kept == [(-1500.0, 1636.0, 500.0)]
 
 
 def test_stylized_transit_extraction_and_stitching(tmp_path: Path):

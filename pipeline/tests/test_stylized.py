@@ -193,22 +193,29 @@ def _make_synthetic_source(
         encoding="utf-8",
     )
 
-    # 5. Infrastructure on valley_tile: 2 parallel cable runs (3-ring segments spanning 120 m)
+    # 5. Infrastructure on valley_tile:
+    # - 2 parallel high-AGL cable runs (187 m span >= 140 m, ~170 m AGL >= 35 m, 2.5 m apart -> dedup)
+    # - 1 low-AGL cable run (200 m span, < 35 m AGL -> filtered out)
     # plus 2 landmarks (heliport + hut)
     inf_dtype = stylized.VERTEX_DTYPE
-    inf_verts = np.zeros(12, dtype=inf_dtype)
+    inf_verts = np.zeros(18, dtype=inf_dtype)
     for ring_idx, (rx, ry, rz) in enumerate(
         [
             (-1500.0, 1800.0, 500.0),
-            (-1380.0, 1850.0, 500.0),  # 130 m span (run 1)
+            (-1320.0, 1850.0, 500.0),  # ~187 m span (run 1, high AGL)
             (-1500.0, 1800.0, 502.5),
-            (-1380.0, 1850.0, 502.5),  # parallel cable 2.5 m away (should deduplicate)
+            (-1320.0, 1850.0, 502.5),  # parallel cable 2.5 m away (<= 24 m dedup)
+            (-1500.0, 1620.0, 520.0),
+            (-1300.0, 1620.0, 520.0),  # 200 m span at ~10 m AGL (< 35 m -> excluded)
         ]
     ):
         base = ring_idx * 3
         for k, (ox, oy) in enumerate(((-0.05, -0.05), (0.05, -0.05), (0.0, 0.05))):
             inf_verts[base + k] = (rx + ox, ry + oy, rz, 88, 94, 100, 1)
-    inf_tris = np.asarray([[0, 1, 4], [0, 4, 3], [6, 7, 10], [6, 10, 9]], dtype="<u4")
+    inf_tris = np.asarray(
+        [[0, 1, 4], [0, 4, 3], [6, 7, 10], [6, 10, 9], [12, 13, 16], [12, 16, 15]],
+        dtype="<u4",
+    )
     inf_bin = inf_verts.tobytes() + inf_tris.tobytes()
     (src / "infrastructure" / f"{valley_tile}.bin").write_bytes(inf_bin)
     (src / "infrastructure" / f"{valley_tile}.json").write_text(
@@ -314,6 +321,8 @@ def test_stylized_deterministic_and_cli(tmp_path: Path):
     (out_a / "terrain").mkdir(parents=True)
     (out_a / "terrain" / "stale.bin").write_bytes(b"stale")
     (out_a / "terrain" / "stale.bin.123.part").write_bytes(b"part")
+    (out_a / "terrain" / "stale_albedo.png").write_bytes(b"png")
+    (out_a / "terrain" / "stale_albedo.png.import").write_bytes(b"imp")
 
     rc = cli.main(
         [
@@ -335,6 +344,8 @@ def test_stylized_deterministic_and_cli(tmp_path: Path):
     assert rc == 0
     assert not (out_a / "terrain" / "stale.bin").exists()
     assert not (out_a / "terrain" / "stale.bin.123.part").exists()
+    assert not (out_a / "terrain" / "stale_albedo.png").exists()
+    assert not (out_a / "terrain" / "stale_albedo.png.import").exists()
 
     stylized.build_stylized(
         world_path=w_path,
@@ -411,14 +422,32 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
     for z_key, ys in z_to_ys.items():
         assert len(ys) == 1, f"boundary mismatch at z={z_key}: {ys}"
 
-    # Verify terrain biomes: matte & glacier & flat valley water, NO coarse road painting
+    # Verify terrain biomes: matte & glacier & wet river-cobble water, ZERO cyan and NO coarse road painting
     mats = set(verts["a"].tolist())
     assert stylized.MAT_TERRAIN_MATTE in mats
     assert stylized.MAT_TERRAIN_GLACIER in mats
     assert stylized.MAT_TERRAIN_WATER in mats
     assert stylized.MAT_TERRAIN_ROAD not in mats
+    cyan_mask = (verts["r"] == 46) & (verts["g"] == 166) & (verts["b"] == 188)
+    assert not np.any(cyan_mask)
 
-    # Verify fallback roads_rivers overlay chunks exist with valid hashes and upward CCW normals
+    # Verify per-region crisp albedo PNG + .png.import ("keep") + rect
+    assert c_meta["albedo_width"] == 4096
+    assert c_meta["albedo_rect_local"] == [-3000.0, -4000.0, 5000.0, 5000.0]
+    albedo_path = out / c_meta["albedo_file"]
+    import_path = out / f"{c_meta['albedo_file']}.import"
+    assert albedo_path.is_file()
+    assert import_path.read_bytes() == b'[remap]\n\nimporter="keep"\n'
+    assert _sha(albedo_path.read_bytes()) == c_meta["albedo_sha256"]
+    with Image.open(albedo_path) as alb_img:
+        assert alb_img.size == (4096, 4096)
+        alb_arr = np.asarray(alb_img.convert("RGB"), dtype=np.uint8)
+    assert not np.any(
+        (alb_arr[:, :, 0] == 46) & (alb_arr[:, :, 1] == 166) & (alb_arr[:, :, 2] == 188)
+    )
+
+    # Verify fallback roads_rivers water-only chunks (mesh-water-f32-u32-le, 24 bytes/vert)
+    assert manifest["roads_rivers"]["format"] == stylized.WATER_MESH_FORMAT
     rr_chunks = manifest["roads_rivers"]["chunks"]
     assert len(rr_chunks) == 1
     rr_meta = rr_chunks[0]
@@ -426,18 +455,19 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
     assert _sha(rr_raw) == rr_meta["sha256"]
     rr_vc = rr_meta["vertices"]
     rr_tc = rr_meta["triangles"]
-    rr_verts = np.frombuffer(rr_raw[: rr_vc * 16], dtype=stylized.VERTEX_DTYPE)
-    rr_tris = np.frombuffer(rr_raw[rr_vc * 16 :], dtype="<u4").reshape(rr_tc, 3)
+    assert len(rr_raw) == rr_vc * 24 + rr_tc * 12
+    rr_verts = np.frombuffer(rr_raw[: rr_vc * 24], dtype=stylized.WATER_VERTEX_DTYPE)
+    rr_tris = np.frombuffer(rr_raw[rr_vc * 24 :], dtype="<u4").reshape(rr_tc, 3)
     ra = np.column_stack([rr_verts["x"][rr_tris[:, 0]], rr_verts["y"][rr_tris[:, 0]], rr_verts["z"][rr_tris[:, 0]]])
     rb = np.column_stack([rr_verts["x"][rr_tris[:, 1]], rr_verts["y"][rr_tris[:, 1]], rr_verts["z"][rr_tris[:, 1]]])
     rc = np.column_stack([rr_verts["x"][rr_tris[:, 2]], rr_verts["y"][rr_tris[:, 2]], rr_verts["z"][rr_tris[:, 2]]])
     assert np.all(np.cross(rb - ra, rc - ra)[:, 1] > 0.0)
-    assert set(rr_verts["a"].tolist()) == {stylized.MAT_TERRAIN_ROAD, stylized.MAT_TERRAIN_WATER}
+    assert set(rr_verts["a"].tolist()) == {stylized.MAT_WATER_RIVER}
     _ = world
 
 
 def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
-    """Buildings use mesh-chalet-f32-u32-le with pitched gable roofs; cables & trees snap cleanly."""
+    """Buildings use clean v0.2.0 mesh-rgba-f32-u32-le; cables (>=35m AGL) & trees snap cleanly."""
     w_path, src, sur_dir, _, _ = _make_synthetic_source(tmp_path)
     out = tmp_path / "out"
     stylized.build_stylized(
@@ -450,31 +480,29 @@ def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
     )
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
-    # Buildings: mesh-chalet-f32-u32-le (24 bytes/vert) with roof sentinel a=10 & pitched gable roof added
-    assert manifest["buildings"]["format"] == stylized.CHALET_MESH_FORMAT
+    # Buildings: classic v0.2.0 mesh-rgba-f32-u32-le (16 bytes/vert) with wall/roof palettes
+    assert manifest["buildings"]["format"] == stylized.MESH_FORMAT
     b_meta = manifest["buildings"]["chunks"][0]
     b_raw = (out / b_meta["file"]).read_bytes()
     b_vc = b_meta["vertices"]
     b_tc = b_meta["triangles"]
-    assert len(b_raw) == b_vc * 24 + b_tc * 12
-    assert b_tc > 12  # flat-roofed cube got pitched overhanging Steinplatten gable roof
-    b_verts = np.frombuffer(b_raw[: b_vc * 24], dtype=stylized.CHALET_VERTEX_DTYPE)
-    roof_v = b_verts[b_verts["a"] == stylized.CHALET_ROOF_SENTINEL]
-    wall_v = b_verts[b_verts["a"] != stylized.CHALET_ROOF_SENTINEL]
-    assert len(roof_v) > 0 and len(wall_v) > 0
-    assert np.all(roof_v["h_rel_m"] == -1.0)
-    assert np.all(wall_v["h_rel_m"] >= 0.0)
-    assert set(wall_v["a"].tolist()).issubset({0, 1, 2})
+    assert len(b_raw) == b_vc * 16 + b_tc * 12
+    assert b_tc == 12
+    b_verts = np.frombuffer(b_raw[: b_vc * 16], dtype=stylized.VERTEX_DTYPE)
+    wall_rgba = {tuple(int(c) for c in row) for row in b_verts[b_verts["a"] == 0][["r", "g", "b", "a"]]}
+    roof_rgba = {tuple(int(c) for c in row) for row in b_verts[b_verts["a"] == 3][["r", "g", "b", "a"]]}
+    assert wall_rgba and wall_rgba.issubset(set(stylized._WALL_PALETTE))
+    assert roof_rgba and roof_rgba.issubset(set(stylized._ROOF_PALETTE))
 
     # Bridges
     br_meta = manifest["bridges"]["chunks"][0]
     assert br_meta["bridges"] == 1
 
-    # Cable markers: 2 parallel 130 m spans 2.5 m apart deduplicate into one line of markers
+    # Cable markers: 2 parallel 187 m spans 2.5 m apart deduplicate into one line; low-AGL span filtered
     markers = manifest["infrastructure"]["cable_marker_positions"]
-    assert 1 <= len(markers) <= 3
+    assert len(markers) == 1
     for m in markers:
-        assert -1500.0 < m[0] < -1380.0
+        assert -1500.0 < m[0] < -1320.0
         assert 1800.0 < m[1] < 1850.0
 
     # Landmarks
@@ -545,24 +573,32 @@ def test_high_elevation_and_cliff_trees_rejected_and_ribbon_draping(tmp_path: Pa
     assert len(out_trees) == 3
     assert np.all(out_trees[:, 0] > -2500.0)
 
-    # Verify _extrude_draped_ribbon resampling & height lift (+0.16)
+    # Verify _extrude_water_ribbon resampling, monotonic downstream y, 0.28 m lift, and 24-byte packing
     sampled = {
         t: stylized._sample_single_tile((t, src, w_path, t in boundaries.VALLEY_FLOOR_TILES, w_sha))
         for t in ("2620-1095", "2621-1095")
     }
     resamp = stylized._resample_polyline_en([(2621100.0, 1095500.0), (2621150.0, 1095500.0)], 5.0)
     assert len(resamp) == 11
-    built = stylized._extrude_draped_ribbon(
-        resamp, 4.0, stylized.ROAD_RIBBON_LIFT_M, (84, 88, 96, stylized.MAT_TERRAIN_ROAD), sampled, world
-    )
+    built = stylized._extrude_water_ribbon(resamp, 6.0, sampled, world)
     assert built is not None
     rv, rt, region = built
     assert region == "r_2620_1095"
     assert len(rv) == 33 and len(rt) == 40
-    # Centerline vertex y == terrain_y + 0.16
+    assert rv.dtype == stylized.WATER_VERTEX_DTYPE
+    # Centerline starts at terrain_y + 0.28 and stays monotonically non-increasing downstream
     yt = stylized._barycentric_terrain_y_at_lv95(sampled, world, 2621100.0, 1095500.0)
     assert yt is not None
-    assert abs(float(rv[1]["y"]) - (yt + stylized.ROAD_RIBBON_LIFT_M)) < 1e-4
+    assert abs(float(rv[1]["y"]) - (yt + stylized.WATER_RIBBON_LIFT_M)) < 1e-4
+    center_ys = rv[1::3]["y"]
+    assert np.all(np.diff(center_ys) <= 1e-6)
+    assert np.allclose(rv[0::3]["u_bank"], -1.0)
+    assert np.allclose(rv[1::3]["u_bank"], 0.0)
+    assert np.allclose(rv[2::3]["u_bank"], 1.0)
+    assert abs(float(rv[-2]["v_flow_m"]) - 50.0) < 1e-3
+    assert set(rv["g"].tolist()) == {68}
+    assert set(rv["b"].tolist()) == {74}
+    assert set(rv["a"].tolist()) == {stylized.MAT_WATER_RIVER}
 
 
 def test_stylized_refusals(tmp_path: Path):
