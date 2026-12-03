@@ -3,7 +3,7 @@ extends GutTest
 
 
 func test_v020_project_settings_and_input_map() -> void:
-	assert_eq(str(ProjectSettings.get_setting("application/config/version")), "0.2.0")
+	assert_eq(str(ProjectSettings.get_setting("application/config/version")), "0.3.0")
 	assert_eq(
 		int(ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/size")),
 		8192
