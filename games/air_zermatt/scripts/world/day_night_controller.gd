@@ -48,7 +48,7 @@ const SHADOW_SPLIT_3 := 0.35
 @export_range(0.0, 24.0, 0.05) var time_of_day_hours: float = DEFAULT_TIME_HOURS
 @export var time_passing: bool = true
 @export var time_scale: float = DEFAULT_TIME_SCALE
-@export var graphics_quality: String = QUALITY_ULTRA_RTX
+@export var graphics_quality: String = QUALITY_HIGH
 
 var night_factor: float = 0.0
 var sun_elevation_deg: float = 34.0
@@ -63,13 +63,14 @@ var star_texture: ImageTexture = null
 
 var _registered_materials: Array[ShaderMaterial] = []
 var _initialized: bool = false
+var _last_sky_sun_elevation_deg: float = NAN
 
 
 func _ready() -> void:
 	ensure_initialized()
 	set_process(true)
 	set_process_unhandled_input(true)
-	_apply_cycle()
+	_apply_cycle(true)
 
 
 func _process(delta: float) -> void:
@@ -78,7 +79,7 @@ func _process(delta: float) -> void:
 	if time_passing and time_scale > 0.0 and delta > 0.0:
 		var delta_hours := (delta * time_scale) / 3600.0
 		time_of_day_hours = fposmod(time_of_day_hours + delta_hours, 24.0)
-		_apply_cycle()
+		_apply_cycle(false)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -106,7 +107,7 @@ func setup(
 	if target_moon != null:
 		moon_light = target_moon
 	ensure_initialized()
-	_apply_cycle()
+	_apply_cycle(true)
 
 
 ## Ensures WorldEnvironment, physical sky material, starfield, Sun, and Moon exist.
@@ -129,6 +130,7 @@ func ensure_initialized() -> void:
 	var sky := environment.sky
 	if sky == null:
 		sky = Sky.new()
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	sky.sky_material = sky_material
 	environment.sky = sky
 	environment.background_mode = Environment.BG_SKY
@@ -174,7 +176,7 @@ func set_time_of_day_hours(hours: float) -> void:
 	time_of_day_hours = fposmod(hours, 24.0)
 	if not _initialized:
 		ensure_initialized()
-	_apply_cycle()
+	_apply_cycle(true)
 
 
 ## Jumps to a named time preset (`dawn`, `morning`, `noon`, `alpenglow`, `night`).
@@ -279,11 +281,7 @@ static func apply_graphics_quality(
 		env.volumetric_fog_enabled = false
 		env.glow_enabled = false
 	elif use_ultra:
-		env.sdfgi_enabled = true
-		env.sdfgi_cascades = 6
-		env.sdfgi_bounce_feedback = 0.45
-		env.sdfgi_use_occlusion = true
-		env.sdfgi_read_sky_light = true
+		env.sdfgi_enabled = false
 
 		env.ssao_enabled = true
 		env.ssao_radius = 2.5
@@ -432,7 +430,7 @@ func _configure_directional_light(light: DirectionalLight3D, is_moon: bool) -> v
 		light.light_angular_distance = 0.0
 
 
-func _apply_cycle() -> void:
+func _apply_cycle(force_sky_update: bool = false) -> void:
 	if not _initialized:
 		return
 
@@ -469,10 +467,17 @@ func _apply_cycle() -> void:
 
 	var stars_strength := 1.0 - _smoothstep(-12.0, -4.0, sun_elevation_deg)
 	sidereal_deg = fposmod(210.0 + time_of_day_hours * 15.04107, 360.0)
-	sky_material.set_shader_parameter("stars_strength", stars_strength)
-	sky_material.set_shader_parameter("sun_direction", sun_dir)
-	sky_material.set_shader_parameter("twilight_colour", _twilight_color(sun_elevation_deg))
-	sky_material.set_shader_parameter("celestial_basis", _celestial_basis(sidereal_deg))
+	var sky_needs_update := (
+		force_sky_update
+		or not is_finite(_last_sky_sun_elevation_deg)
+		or absf(sun_elevation_deg - _last_sky_sun_elevation_deg) >= 0.03
+	)
+	if sky_needs_update:
+		sky_material.set_shader_parameter("stars_strength", stars_strength)
+		sky_material.set_shader_parameter("sun_direction", sun_dir)
+		sky_material.set_shader_parameter("twilight_colour", _twilight_color(sun_elevation_deg))
+		sky_material.set_shader_parameter("celestial_basis", _celestial_basis(sidereal_deg))
+		_last_sky_sun_elevation_deg = sun_elevation_deg
 
 	for i in range(_registered_materials.size() - 1, -1, -1):
 		var mat := _registered_materials[i]
@@ -540,9 +545,9 @@ static func _normalize_quality(quality: String) -> String:
 	var q := quality.strip_edges().to_lower()
 	if q in ["performance", "perf", "low"]:
 		return QUALITY_PERFORMANCE
-	if q in ["high", "medium"]:
-		return QUALITY_HIGH
-	return QUALITY_ULTRA_RTX
+	if q in ["ultra rtx", "ultra", "rtx"]:
+		return QUALITY_ULTRA_RTX
+	return QUALITY_HIGH
 
 
 static func _matches_action_or_key(event: InputEvent, action: String, keycode: Key) -> bool:

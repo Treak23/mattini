@@ -71,7 +71,8 @@ void fragment() {
 """
 
 var _sim_time: float = 0.0
-var _transit_material: ShaderMaterial = null
+var _train_material: ShaderMaterial = null
+var _cable_cabin_material: ShaderMaterial = null
 
 var _rail_routes: Array[Dictionary] = []
 var _gondola_routes: Array[Dictionary] = []
@@ -159,16 +160,29 @@ func advance(delta: float) -> void:
 	_update_pendelbahns()
 
 
-## Updates window glow on the transit ShaderMaterial from `DayNightController`.
+## Updates window glow on the train ShaderMaterial; gondolas & Pendelbahns stay dark at night.
 func set_night_factor(nf: float) -> void:
 	_ensure_material()
-	_transit_material.set_shader_parameter("night_factor", clampf(nf, 0.0, 1.0))
+	_train_material.set_shader_parameter("night_factor", clampf(nf, 0.0, 1.0))
+	_cable_cabin_material.set_shader_parameter("night_factor", 0.0)
 
 
-## Returns the shared ShaderMaterial so `DayNightController` can register it.
+## Returns the train ShaderMaterial so `DayNightController` can register it.
 func get_transit_material() -> ShaderMaterial:
 	_ensure_material()
-	return _transit_material
+	return _train_material
+
+
+## Returns the train ShaderMaterial (`night_factor` driven by DayNightController).
+func get_train_material() -> ShaderMaterial:
+	_ensure_material()
+	return _train_material
+
+
+## Returns the cable cabin ShaderMaterial (`night_factor` locked at 0.0).
+func get_cable_cabin_material() -> ShaderMaterial:
+	_ensure_material()
+	return _cable_cabin_material
 
 
 func get_route_counts() -> Dictionary:
@@ -215,11 +229,17 @@ static func get_buffered_position(mmi: MultiMeshInstance3D, idx: int) -> Vector3
 
 
 func _ensure_material() -> void:
-	if _transit_material == null:
-		var shader := Shader.new()
+	var shader: Shader = null
+	if _train_material == null or _cable_cabin_material == null:
+		shader = Shader.new()
 		shader.code = _TRANSIT_SHADER_CODE
-		_transit_material = ShaderMaterial.new()
-		_transit_material.shader = shader
+	if _train_material == null:
+		_train_material = ShaderMaterial.new()
+		_train_material.shader = shader
+	if _cable_cabin_material == null:
+		_cable_cabin_material = ShaderMaterial.new()
+		_cable_cabin_material.shader = shader
+		_cable_cabin_material.set_shader_parameter("night_factor", 0.0)
 
 
 func _parse_routes(raw_routes: Array, is_rail: bool) -> Array[Dictionary]:
@@ -301,7 +321,7 @@ func _build_trains() -> void:
 	_train_mmi = MultiMeshInstance3D.new()
 	_train_mmi.name = "TrainCarsMultiMesh"
 	_train_mmi.multimesh = mm
-	_train_mmi.material_override = _transit_material
+	_train_mmi.material_override = _train_material
 	add_child(_train_mmi)
 
 
@@ -337,7 +357,7 @@ func _build_gondolas() -> void:
 	_gondola_mmi = MultiMeshInstance3D.new()
 	_gondola_mmi.name = "GondolasMultiMesh"
 	_gondola_mmi.multimesh = mm
-	_gondola_mmi.material_override = _transit_material
+	_gondola_mmi.material_override = _cable_cabin_material
 	add_child(_gondola_mmi)
 
 
@@ -371,7 +391,7 @@ func _build_pendelbahns() -> void:
 	_pendelbahn_mmi = MultiMeshInstance3D.new()
 	_pendelbahn_mmi.name = "PendelbahnMultiMesh"
 	_pendelbahn_mmi.multimesh = mm
-	_pendelbahn_mmi.material_override = _transit_material
+	_pendelbahn_mmi.material_override = _cable_cabin_material
 	add_child(_pendelbahn_mmi)
 
 

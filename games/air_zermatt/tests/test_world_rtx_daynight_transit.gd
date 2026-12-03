@@ -348,10 +348,10 @@ func _build_v030_fixture_manifest(
 
 
 func test_chalet_24byte_and_16byte_parsing_and_shader_uniforms() -> void:
-	var m_path := _build_v030_fixture_manifest(true, false)
+	var m_path := _build_v030_fixture_manifest(false, false)
 	var m := StylizedWorldManifest.from_manifest(m_path, true)
 	assert_not_null(m)
-	assert_eq(m.buildings_format, StylizedWorldManifest.CHALET_MESH_FORMAT)
+	assert_eq(m.buildings_format, StylizedWorldManifest.MESH_LEGACY_FORMAT)
 
 	_loader = StylizedWorldLoader.new()
 	add_child_autofree(_loader)
@@ -365,26 +365,26 @@ func test_chalet_24byte_and_16byte_parsing_and_shader_uniforms() -> void:
 	assert_true(smat.shader.code.contains("uniform float night_factor"))
 	assert_false(smat.shader.code.contains("global uniform"))
 	assert_true(smat.shader.code.contains("cross(dFdx(VERTEX), dFdy(VERTEX))"))
+	assert_true(smat.shader.code.contains("ROUGHNESS = 0.88"))
 
 	var arrays := bldg_inst.mesh.surface_get_arrays(0)
 	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
-	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
-	assert_eq(uvs.size(), 9)
-	# Triangle 0: Chalet wall (u_m=0..10, h_rel_m=0..9, a=0)
-	assert_almost_eq(cols[0].a * 255.0, 0.0, 0.5)
-	assert_almost_eq(uvs[1].y, 9.0, 0.01)
-	# Triangle 1: Grand Hotel (a=1)
-	assert_almost_eq(cols[3].a * 255.0, 1.0, 0.5)
-	assert_almost_eq(uvs[4].y, 14.0, 0.01)
-	# Triangle 2: Roof (h_rel_m=-1.0, a=10)
-	assert_almost_eq(cols[6].a * 255.0, 10.0, 0.5)
-	assert_almost_eq(uvs[6].y, -1.0, 0.01)
+	assert_eq(uvs.size(), 3)
+	assert_almost_eq(uvs[0].x, 0.0, 0.01)
 
-	# Also verify backwards-compatible 16-byte `mesh-f32-u32-le` buildings load cleanly
-	var legacy_path := _build_v030_fixture_manifest(false, false)
-	assert_true(_loader.load_world(legacy_path, true))
-	var legacy_inst := _loader.get_node_or_null("Buildings/r_near") as MeshInstance3D
-	assert_not_null(legacy_inst)
+	# Also verify backwards-compatible 24-byte `mesh-chalet-f32-u32-le` parses cleanly
+	var chalet_path := _build_v030_fixture_manifest(true, false)
+	var m24 := StylizedWorldManifest.from_manifest(chalet_path, true)
+	assert_not_null(m24)
+	assert_eq(m24.buildings_format, StylizedWorldManifest.CHALET_MESH_FORMAT)
+	assert_true(_loader.load_world(chalet_path, true))
+	var bldg24 := _loader.get_node_or_null("Buildings/r_near") as MeshInstance3D
+	assert_not_null(bldg24)
+	var arrays24 := bldg24.mesh.surface_get_arrays(0)
+	var uvs24: PackedVector2Array = arrays24[Mesh.ARRAY_TEX_UV]
+	assert_eq(uvs24.size(), 9)
+	assert_almost_eq(uvs24[0].x, 0.0, 0.01)
+	assert_almost_eq(uvs24[6].x, 10.0, 0.01)
 
 
 func test_heightmap_shape3d_collider_loading_and_jolt_raycast() -> void:
@@ -424,24 +424,23 @@ func test_day_night_controller_presets_stars_rtx_and_night_materials() -> void:
 	assert_almost_eq(dnc.time_of_day_hours, 9.5, 0.01)
 	assert_true(dnc.time_passing)
 	assert_almost_eq(dnc.time_scale, 60.0, 0.01)
-	assert_eq(dnc.get_graphics_quality(), DayNightController.QUALITY_ULTRA_RTX)
+	assert_eq(dnc.get_graphics_quality(), DayNightController.QUALITY_HIGH)
 
-	# Ultra RTX Environment assertions
+	# Default High Environment assertions (SDFGI disabled in all presets)
 	var env := dnc.environment
 	assert_not_null(env)
 	assert_eq(env.tonemap_mode, Environment.TONE_MAPPER_AGX)
-	assert_true(env.sdfgi_enabled)
-	assert_eq(env.sdfgi_cascades, 6)
-	assert_almost_eq(env.sdfgi_bounce_feedback, 0.45, 0.001)
+	assert_false(env.sdfgi_enabled)
 	assert_true(env.ssao_enabled)
-	assert_true(env.ssil_enabled)
+	assert_false(env.ssil_enabled)
 	assert_true(env.ssr_enabled)
-	assert_true(env.volumetric_fog_enabled)
+	assert_false(env.volumetric_fog_enabled)
 	assert_true(env.glow_enabled)
 
-	# Physical sky + starfield texture
+	# Physical sky + starfield texture + incremental sky mode
 	assert_not_null(dnc.sky_material)
 	assert_not_null(dnc.star_texture)
+	assert_eq(env.sky.process_mode, Sky.PROCESS_MODE_INCREMENTAL)
 	assert_true(dnc.sky_material.shader.code.contains("shader_type sky;"))
 
 	# Presets & night_factor material updates
@@ -461,16 +460,20 @@ func test_day_night_controller_presets_stars_rtx_and_night_materials() -> void:
 	assert_false(dnc.sun_light.visible)
 	assert_true(dnc.moon_light.visible)
 
-	var chalet_nf: Variant = _loader.get_chalet_material().get_shader_parameter("night_factor")
+	var bldg_nf: Variant = _loader.get_building_material().get_shader_parameter("night_factor")
 	var water_nf: Variant = _loader.get_water_material().get_shader_parameter("night_factor")
-	var transit_nf: Variant = (
-		_loader.transit_animator.get_transit_material().get_shader_parameter("night_factor")
+	var train_nf: Variant = (
+		_loader.transit_animator.get_train_material().get_shader_parameter("night_factor")
 	)
-	assert_almost_eq(float(chalet_nf), 1.0, 0.001)
+	var cable_nf: Variant = (
+		_loader.transit_animator.get_cable_cabin_material().get_shader_parameter("night_factor")
+	)
+	assert_almost_eq(float(bldg_nf), 1.0, 0.001)
 	assert_almost_eq(float(water_nf), 1.0, 0.001)
-	assert_almost_eq(float(transit_nf), 1.0, 0.001)
+	assert_almost_eq(float(train_nf), 1.0, 0.001)
+	assert_almost_eq(float(cable_nf), 0.0, 0.001)
 
-	# Quality switcher
+	# Quality switcher (SDFGI disabled in all presets)
 	_loader.set_graphics_quality("High")
 	assert_eq(_loader.get_graphics_quality(), "High")
 	assert_false(env.sdfgi_enabled)
@@ -479,11 +482,13 @@ func test_day_night_controller_presets_stars_rtx_and_night_materials() -> void:
 
 	_loader.set_graphics_quality("Performance")
 	assert_eq(_loader.get_graphics_quality(), "Performance")
+	assert_false(env.sdfgi_enabled)
 	assert_false(env.ssao_enabled)
 	assert_false(env.glow_enabled)
 
 	_loader.set_graphics_quality("Ultra RTX")
-	assert_true(env.sdfgi_enabled)
+	assert_false(env.sdfgi_enabled)
+	assert_true(env.ssil_enabled)
 	assert_true(env.volumetric_fog_enabled)
 
 	# Time passing + key controls

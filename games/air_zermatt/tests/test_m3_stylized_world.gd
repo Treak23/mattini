@@ -295,12 +295,12 @@ func test_loader_builds_meshes_streams_colliders_and_spawns_props() -> void:
 	assert_true(smat.shader.code.contains("cross(dFdx(VERTEX), dFdy(VERTEX))"))
 	assert_true(smat.shader.code.contains("OUTPUT_IS_SRGB"))
 
-	# Verify 3.5 km Jolt ConcavePolygonShape3D streaming
-	# Near terrain + near buildings + near bridges + near infra = 4 active; r_far is 10 km away!
-	assert_eq(_loader.get_total_collidable_chunk_count(), 5)
-	assert_eq(_loader.get_active_collider_count(), 4)
+	# Verify 3.5 km Jolt ConcavePolygonShape3D streaming (Infrastructure colliders skipped in v0.4.0)
+	# Near terrain + near buildings + near bridges = 3 active; r_far is 10 km away!
+	assert_eq(_loader.get_total_collidable_chunk_count(), 4)
+	assert_eq(_loader.get_active_collider_count(), 3)
 
-	# Move focus to r_far (11350, 2400, -1550) -> r_far becomes active (1), near 4 disable!
+	# Move focus to r_far (11350, 2400, -1550) -> r_far becomes active (1), near 3 disable!
 	_loader.update_streaming(Vector3(11350.0, 2400.0, -1550.0))
 	assert_eq(_loader.get_active_collider_count(), 1)
 
