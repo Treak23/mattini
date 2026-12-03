@@ -244,7 +244,7 @@ def _make_synthetic_source(
     t_loc2 = world.to_local(2621215.0, 1095515.0, 1750.0)  # same 24 m cell
     t_loc3 = world.to_local(2621350.0, 1095510.0, 1750.0)  # clean meadow (outside rock)
     t_glacier = world.to_local(2621250.0, 1095750.0, 1750.0)  # inside grid[100:150, 100:150] = 5
-    t_water_adj = world.to_local(2621350.0, 1095872.0, 1750.0)  # within 3x3 of water grid[50:60]
+    t_water_adj = world.to_local(2621350.0, 1095877.0, 1750.0)  # within 3x3 (5 m) of water grid[50:60]
     t_rock = world.to_local(2621450.0, 1095550.0, 1750.0)  # inside grid[200:250, 200:250] = 1
     t_road = world.to_local(2621350.0, 1095970.0, 1750.0)  # inside grid[10:20] = 4
     trees_arr = np.asarray(
@@ -360,7 +360,7 @@ def test_stylized_deterministic_and_cli(tmp_path: Path):
 
 
 def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
-    """10 m valley and 20 m outer tiles share bit-identical boundary & midpoint vertices."""
+    """5 m valley and 10 m iconic tiles share bit-identical boundary & midpoint vertices."""
     w_path, src, sur_dir, world, _ = _make_synthetic_source(tmp_path)
     out = tmp_path / "out"
     stylized.build_stylized(
@@ -381,6 +381,13 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
     tc = c_meta["triangles"]
     assert len(raw) == vc * 16 + tc * 12
 
+    # Verify 10.0 m 501x501 regional collision heightmap export
+    assert c_meta["col_side"] == 501
+    assert c_meta["col_spacing_m"] == 10.0
+    col_raw = (out / c_meta["col_file"]).read_bytes()
+    assert _sha(col_raw) == c_meta["col_sha256"]
+    assert len(col_raw) == 501 * 501 * 4
+
     verts = np.frombuffer(raw[: vc * 16], dtype=stylized.VERTEX_DTYPE)
     tris = np.frombuffer(raw[vc * 16 :], dtype="<u4").reshape(tc, 3)
 
@@ -396,11 +403,11 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
     on_seam = np.isclose(top_verts["x"], -2000.0, atol=1e-4)
     seam_z = top_verts["z"][on_seam]
     seam_y = top_verts["y"][on_seam]
-    # Every z step along seam at 10 m resolution should have matching y across both tiles
+    # Every z step along seam at 5 m resolution should have matching y across both tiles
     z_to_ys: dict[float, set[float]] = {}
     for z_val, y_val in zip(seam_z.tolist(), seam_y.tolist(), strict=True):
         z_to_ys.setdefault(round(z_val, 3), set()).add(y_val)
-    assert len(z_to_ys) == 101  # 0..1000 m every 10 m (51 20m verts + 50 stitched midpoints)
+    assert len(z_to_ys) == 201  # 0..1000 m every 5 m (101 10m verts + 100 stitched midpoints)
     for z_key, ys in z_to_ys.items():
         assert len(ys) == 1, f"boundary mismatch at z={z_key}: {ys}"
 
@@ -430,7 +437,7 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
 
 
 def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
-    """Buildings distinguish roofs/walls, cables emit deduped markers, trees snap cleanly."""
+    """Buildings use mesh-chalet-f32-u32-le with pitched gable roofs; cables & trees snap cleanly."""
     w_path, src, sur_dir, _, _ = _make_synthetic_source(tmp_path)
     out = tmp_path / "out"
     stylized.build_stylized(
@@ -443,11 +450,21 @@ def test_buildings_bridges_infra_trees_and_landmarks(tmp_path: Path):
     )
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
 
-    # Buildings: roof triangles use dark slate (a == MAT_TERRAIN_ROAD), walls use timber/stone
+    # Buildings: mesh-chalet-f32-u32-le (24 bytes/vert) with roof sentinel a=10 & pitched gable roof added
+    assert manifest["buildings"]["format"] == stylized.CHALET_MESH_FORMAT
     b_meta = manifest["buildings"]["chunks"][0]
     b_raw = (out / b_meta["file"]).read_bytes()
-    b_verts = np.frombuffer(b_raw[: b_meta["vertices"] * 16], dtype=stylized.VERTEX_DTYPE)
-    assert set(b_verts["a"].tolist()) == {stylized.MAT_TERRAIN_MATTE, stylized.MAT_TERRAIN_ROAD}
+    b_vc = b_meta["vertices"]
+    b_tc = b_meta["triangles"]
+    assert len(b_raw) == b_vc * 24 + b_tc * 12
+    assert b_tc > 12  # flat-roofed cube got pitched overhanging Steinplatten gable roof
+    b_verts = np.frombuffer(b_raw[: b_vc * 24], dtype=stylized.CHALET_VERTEX_DTYPE)
+    roof_v = b_verts[b_verts["a"] == stylized.CHALET_ROOF_SENTINEL]
+    wall_v = b_verts[b_verts["a"] != stylized.CHALET_ROOF_SENTINEL]
+    assert len(roof_v) > 0 and len(wall_v) > 0
+    assert np.all(roof_v["h_rel_m"] == -1.0)
+    assert np.all(wall_v["h_rel_m"] >= 0.0)
+    assert set(wall_v["a"].tolist()).issubset({0, 1, 2})
 
     # Bridges
     br_meta = manifest["bridges"]["chunks"][0]
