@@ -101,6 +101,7 @@ func _init() -> void:
 func _ready() -> void:
 	layer = 20
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	ControllerSettings.ensure_ui_joypad_navigation()
 	HeliAudioSynth.ensure_audio_buses()
 	_build_ui()
 	_backdrop.visible = false
@@ -153,6 +154,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		var vp_cancel := get_viewport()
 		if vp_cancel != null:
 			vp_cancel.set_input_as_handled()
+		return
+	if (
+		is_paused
+		and (_controller_panel == null or not _controller_panel.visible)
+		and event.is_action_pressed("ui_cancel")
+		and not event.is_action_pressed("pause")
+		and not event.is_echo()
+	):
+		_on_resume_pressed()
+		var vp_resume := get_viewport()
+		if vp_resume != null:
+			vp_resume.set_input_as_handled()
 		return
 	if event.is_action_pressed("pause") and not event.is_echo():
 		set_paused(not is_paused)

@@ -77,8 +77,9 @@ func cancel_listening(status_msg: String = "") -> void:
 		_remap_status_label.text = (
 			status_msg
 			if not status_msg.is_empty()
-			else "Click 'Map' on any action, then press a controller button, trigger, "
-			+ "or stick direction."
+			else "Move with Stick/D-Pad and press A (or click 'Map') on any action, "
+			+ "then press the controller button, trigger, or stick direction you want "
+			+ "(B / Esc to go back)."
 		)
 		_remap_status_label.add_theme_color_override("font_color", Color(0.78, 0.88, 0.96))
 	refresh_bindings_ui()
@@ -125,7 +126,9 @@ func refresh_bindings_ui() -> void:
 			bind_lbl.add_theme_color_override("font_color", lbl_color)
 		var map_btn := _map_buttons.get(act, null) as Button
 		if map_btn != null:
-			map_btn.text = "[Press Input...]" if _listening_action == act else "Map"
+			var is_listening := _listening_action == act
+			map_btn.text = "[Press Input...]" if is_listening else "Map"
+			map_btn.modulate = Color(1.0, 0.88, 0.35) if is_listening else Color.WHITE
 
 
 func _handle_listen_joypad_button(jb: InputEventJoypadButton) -> bool:
@@ -146,7 +149,11 @@ func _handle_listen_joypad_motion(jm: InputEventJoypadMotion) -> bool:
 		return false
 	var akey := "%d:%d" % [jm.device, jm.axis]
 	var baseline := float(_axis_baselines.get(akey, 0.0))
-	if absf(jm.axis_value) >= 0.50 and absf(jm.axis_value - baseline) >= 0.45:
+	var is_std_trigger := (
+		jm.axis == JOY_AXIS_TRIGGER_LEFT or jm.axis == JOY_AXIS_TRIGGER_RIGHT
+	)
+	var valid_trigger := not is_std_trigger or jm.axis_value >= 0.50
+	if valid_trigger and absf(jm.axis_value) >= 0.50 and absf(jm.axis_value - baseline) >= 0.45:
 		var rest_val := 0.0
 		if baseline <= -0.80 and jm.axis_value >= 0.50:
 			rest_val = -1.0
@@ -216,8 +223,8 @@ func _build_ui() -> void:
 	_remap_status_label.add_theme_color_override("font_color", Color(0.78, 0.88, 0.96))
 	_remap_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_remap_status_label.text = (
-		"Click 'Map' on any action, then press a controller button, trigger, "
-		+ "or stick direction. Live input above shows raw buttons & axes."
+		"Move with Stick/D-Pad and press A (or click 'Map') on any action, then press "
+		+ "the controller button, trigger, or stick direction you want (B / Esc to go back)."
 	)
 	add_child(_remap_status_label)
 

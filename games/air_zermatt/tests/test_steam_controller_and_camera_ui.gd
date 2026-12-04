@@ -74,6 +74,15 @@ func test_steam_controller_mapper_layout_install_and_filtering() -> void:
 		)
 	)
 
+	assert_false(SteamControllerMapper.should_apply_fallback_joy_mapping(true))
+	assert_true(SteamControllerMapper.should_apply_fallback_joy_mapping(false))
+	for id in Input.get_connected_joypads():
+		if not SteamControllerMapper.is_ignored_device(id):
+			assert_true(
+				Input.is_joy_known(id),
+				"Connected controller must stay recognized without SDL3 double-mapping",
+			)
+
 	var diag := SteamControllerMapper.get_active_diagnostic_summary()
 	for key in [
 		"connected_count",

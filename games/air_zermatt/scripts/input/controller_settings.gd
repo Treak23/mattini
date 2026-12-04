@@ -56,7 +56,32 @@ static var _default_joy_events: Dictionary = {}
 static var _custom_overrides: Dictionary = {}
 
 
+static func ensure_ui_joypad_navigation() -> void:
+	var ui_buttons := {
+		"ui_accept": JOY_BUTTON_A,
+		"ui_cancel": JOY_BUTTON_B,
+	}
+	for action_name in ui_buttons.keys():
+		if not InputMap.has_action(action_name):
+			continue
+		var target_btn := int(ui_buttons[action_name])
+		var has_btn := false
+		for ev in InputMap.action_get_events(action_name):
+			if (
+				ev is InputEventJoypadButton
+				and int((ev as InputEventJoypadButton).button_index) == target_btn
+			):
+				has_btn = true
+				break
+		if not has_btn:
+			var jb := InputEventJoypadButton.new()
+			jb.device = -1
+			jb.button_index = target_btn as JoyButton
+			InputMap.action_add_event(action_name, jb)
+
+
 static func ensure_defaults_captured() -> void:
+	ensure_ui_joypad_navigation()
 	if _defaults_captured:
 		return
 	_default_joy_events.clear()

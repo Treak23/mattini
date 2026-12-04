@@ -319,6 +319,79 @@ func test_scroll_follow_focus_motion_consume_bipolar_trigger_and_dynamic_help() 
 	menu.set_paused(false)
 
 
+func test_controller_only_menu_navigation_activate_map_bind_and_back() -> void:
+	ControllerSettings.ensure_ui_joypad_navigation()
+	var menu := PauseMenu.new()
+	menu.controller_settings_path = TEST_CFG_PATH
+	add_child_autofree(menu)
+	await get_tree().process_frame
+
+	menu.set_paused(true)
+	await get_tree().process_frame
+
+	var ctrl_btn := menu.find_child("ControllerSettingsButton", true, false) as Button
+	assert_not_null(ctrl_btn)
+	ctrl_btn.grab_focus()
+	await get_tree().process_frame
+
+	# 1. Press + release A on ControllerSettingsButton -> opens ControllerSettingsPanel.
+	await _push_joy_btn(JOY_BUTTON_A)
+	assert_true(menu.is_controller_settings_open(), "A button must open Controller Settings")
+
+	var panel := menu.get_controller_panel()
+	var map_yaw := panel.find_child("MapBtn_yaw_left", true, false) as Button
+	assert_not_null(map_yaw)
+	map_yaw.grab_focus()
+	await get_tree().process_frame
+
+	# 2. Press + release A on MapBtn_yaw_left -> enters listening mode.
+	await _push_joy_btn(JOY_BUTTON_A)
+	assert_eq(panel.get_listening_action(), "yaw_left")
+
+	# 3. Press + release L1 -> binds yaw_left to L1 and exits listening mode.
+	await _push_joy_btn(JOY_BUTTON_LEFT_SHOULDER)
+	assert_eq(panel.get_listening_action(), "")
+	assert_eq(_btn_idx("yaw_left"), JOY_BUTTON_LEFT_SHOULDER)
+
+	# 4. Press + release A on MapBtn_hook_action, then A again -> binds hook_action to A
+	# without re-triggering Map on the release!
+	var map_hook := panel.find_child("MapBtn_hook_action", true, false) as Button
+	assert_not_null(map_hook)
+	map_hook.grab_focus()
+	await get_tree().process_frame
+	await _push_joy_btn(JOY_BUTTON_A)
+	assert_eq(panel.get_listening_action(), "hook_action")
+	await _push_joy_btn(JOY_BUTTON_A)
+	assert_eq(panel.get_listening_action(), "")
+	assert_eq(_btn_idx("hook_action"), JOY_BUTTON_A)
+
+	# 5. Press + release B -> closes ControllerSettingsPanel back to PauseMenu.
+	await _push_joy_btn(JOY_BUTTON_B)
+	assert_false(menu.is_controller_settings_open(), "B button must exit Controller Settings")
+	assert_true(menu.is_paused)
+
+	# 6. Press + release B again -> resumes flight (unpauses PauseMenu).
+	await _push_joy_btn(JOY_BUTTON_B)
+	assert_false(menu.is_paused, "B button on PauseMenu must resume flight")
+
+
+func _push_joy_btn(btn: JoyButton, device_id: int = 0) -> void:
+	var vp := get_viewport()
+	var down := InputEventJoypadButton.new()
+	down.device = device_id
+	down.button_index = btn
+	down.pressed = true
+	vp.push_input(down)
+	await get_tree().process_frame
+
+	var up := InputEventJoypadButton.new()
+	up.device = device_id
+	up.button_index = btn
+	up.pressed = false
+	vp.push_input(up)
+	await get_tree().process_frame
+
+
 func _btn_idx(action_name: String) -> int:
 	var ev := ControllerSettings.get_primary_joypad_event(action_name) as InputEventJoypadButton
 	return int(ev.button_index) if ev != null else -1

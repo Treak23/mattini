@@ -189,6 +189,7 @@ static func install() -> void:
 	map_connected_joypads()
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	ControllerSettings.ensure_ui_joypad_navigation()
 	ControllerSettings.apply_saved_mappings()
 	_installed = true
 
@@ -197,9 +198,13 @@ static func is_installed() -> bool:
 	return _installed
 
 
+static func should_apply_fallback_joy_mapping(device_already_known: bool) -> bool:
+	return not device_already_known
+
+
 static func register_known_mappings() -> void:
 	for guid in [STEAM_CONTROLLER_GUID_PRIMARY, STEAM_CONTROLLER_GUID_ALT]:
-		_register_guid_mapping(guid, "Wireless Steam Controller")
+		_mapped_guids[guid] = true
 
 
 static func map_connected_joypads() -> void:
@@ -353,10 +358,12 @@ static func _maybe_map_device(device_id: int) -> void:
 	var guid := Input.get_joy_guid(device_id)
 	var info := Input.get_joy_info(device_id)
 	if is_steam_controller_match(joy_name, guid, info) and not guid.is_empty():
-		var clean_name := joy_name.replace(",", " ").strip_edges()
-		if clean_name.is_empty():
-			clean_name = "Wireless Steam Controller"
-		_register_guid_mapping(guid, clean_name)
+		_mapped_guids[guid] = true
+		if should_apply_fallback_joy_mapping(Input.is_joy_known(device_id)):
+			var clean_name := joy_name.replace(",", " ").strip_edges()
+			if clean_name.is_empty():
+				clean_name = "Wireless Steam Controller"
+			_register_guid_mapping(guid, clean_name)
 
 
 static func _register_guid_mapping(guid: String, device_name: String) -> void:
