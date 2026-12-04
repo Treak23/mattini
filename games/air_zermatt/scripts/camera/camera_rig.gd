@@ -22,6 +22,10 @@ const COCKPIT_FOV := 74.0
 
 const EXTERNAL_FOV_MIN := 55.0
 const EXTERNAL_FOV_MAX := 95.0
+const PHOTO_FOV_MIN := 35.0
+const PHOTO_FOV_MAX := 95.0
+const PHOTO_FOV_WHEEL_STEP := 3.5
+const PHOTO_TRIGGER_FOV_SPEED := 38.0
 
 const FOLLOW_SMOOTH_K := 10.5
 const LEAD_SMOOTH_K := 5.0
@@ -57,13 +61,24 @@ var _intro_override_active: bool = false
 var _intro_cam_xf: Transform3D = Transform3D.IDENTITY
 var _intro_fov_deg: float = DIORAMA_BASE_FOV
 
+# M5 Stage & Photo Orbit overrides.
+var _stage_override_active: bool = false
+var _stage_target_xf: Transform3D = Transform3D.IDENTITY
+var _stage_target_fov: float = 58.0
+var _stage_smooth_k: float = 4.5
+var _photo_orbit_active: bool = false
+var _photo_fov_deg: float = DIORAMA_BASE_FOV
+var _base_process_mode: ProcessMode = Node.PROCESS_MODE_INHERIT
+
 
 func _init() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_base_process_mode = process_mode
 
 
 func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_base_process_mode = process_mode
 	camera = get_node_or_null("Camera3D") as Camera3D
 	if camera == null:
 		camera = Camera3D.new()
@@ -80,7 +95,11 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _intro_override_active:
+	if _intro_override_active or _stage_override_active:
+		return
+
+	if _photo_orbit_active:
+		_handle_photo_orbit_input(event)
 		return
 
 	if event.is_action_pressed("cam_cycle"):
@@ -118,6 +137,10 @@ func _process(delta: float) -> void:
 			camera.fov = clampf(_intro_fov_deg, 30.0, 120.0)
 		return
 
+	if _stage_override_active:
+		_update_stage_override(delta)
+		return
+
 	if target_heli == null:
 		return
 
@@ -126,6 +149,10 @@ func _process(delta: float) -> void:
 		if target_heli.is_inside_tree()
 		else target_heli.global_transform
 	)
+
+	if _photo_orbit_active:
+		_update_photo_orbit(delta, heli_xf)
+		return
 
 	if _crash_focus_active:
 		_update_crash_focus(delta, heli_xf)
@@ -273,6 +300,58 @@ func is_intro_override_active() -> bool:
 	return _intro_override_active
 
 
+func set_stage_override(
+	active: bool,
+	target_xf: Transform3D = Transform3D.IDENTITY,
+	target_fov: float = 58.0,
+	smooth_k: float = 4.5,
+) -> void:
+	var was_active := _stage_override_active
+	_stage_override_active = active
+	_stage_target_xf = target_xf
+	_stage_target_fov = clampf(target_fov, 30.0, 120.0)
+	_stage_smooth_k = maxf(smooth_k, 0.1)
+	_sync_override_process_mode()
+
+	if active and camera != null:
+		var should_snap := (
+			not was_active
+			and (
+				camera.global_transform.is_equal_approx(Transform3D.IDENTITY)
+				or camera.global_position.is_zero_approx()
+				or camera.global_position.distance_to(_stage_target_xf.origin) > 120.0
+			)
+		)
+		if should_snap:
+			camera.global_transform = _stage_target_xf
+			camera.fov = _stage_target_fov
+	elif not active:
+		_apply_mode_fov()
+
+
+func is_stage_override_active() -> bool:
+	return _stage_override_active
+
+
+func set_photo_orbit_mode(active: bool) -> void:
+	if _photo_orbit_active == active:
+		return
+	_photo_orbit_active = active
+	_sync_override_process_mode()
+	if active:
+		_photo_fov_deg = clampf(
+			camera.fov if camera != null else get_external_fov(),
+			PHOTO_FOV_MIN,
+			PHOTO_FOV_MAX
+		)
+	else:
+		_apply_mode_fov()
+
+
+func is_photo_orbit_mode_active() -> bool:
+	return _photo_orbit_active
+
+
 static func exp_smooth(rate: float, delta: float) -> float:
 	return 1.0 - exp(-rate * minf(maxf(delta, 0.0), 0.05))
 
@@ -404,3 +483,94 @@ func _update_cockpit(heli_xf: Transform3D) -> void:
 		Basis(Vector3.UP, _cockpit_look_yaw) * Basis(Vector3.RIGHT, _cockpit_look_pitch)
 	)
 	camera.global_basis = eye_xf.basis * look_basis
+
+
+func _sync_override_process_mode() -> void:
+	if _stage_override_active or _photo_orbit_active:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+	else:
+		process_mode = _base_process_mode
+
+
+func _update_stage_override(delta: float) -> void:
+	if camera == null:
+		return
+	var alpha := exp_smooth(_stage_smooth_k, delta)
+	camera.global_transform = camera.global_transform.interpolate_with(_stage_target_xf, alpha)
+	camera.fov = lerpf(camera.fov, _stage_target_fov, alpha)
+
+
+func _handle_photo_orbit_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and (
+		Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		or (event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT)) != 0
+	):
+		_orbit_yaw -= event.relative.x * 0.0045
+		_orbit_pitch = clampf(_orbit_pitch + event.relative.y * 0.0045, -0.35, 0.85)
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_photo_fov_deg = clampf(
+					_photo_fov_deg - PHOTO_FOV_WHEEL_STEP, PHOTO_FOV_MIN, PHOTO_FOV_MAX
+				)
+				if camera != null:
+					camera.fov = _photo_fov_deg
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_photo_fov_deg = clampf(
+					_photo_fov_deg + PHOTO_FOV_WHEEL_STEP, PHOTO_FOV_MIN, PHOTO_FOV_MAX
+				)
+				if camera != null:
+					camera.fov = _photo_fov_deg
+		return
+	if InputMap.has_action("cam_recenter"):
+		if event.is_action_pressed("cam_recenter") and not event.is_echo():
+			recenter_look()
+			_photo_fov_deg = DIORAMA_BASE_FOV
+	elif event is InputEventJoypadButton:
+		if event.pressed and event.button_index == JOY_BUTTON_RIGHT_STICK:
+			recenter_look()
+			_photo_fov_deg = DIORAMA_BASE_FOV
+
+
+func _update_photo_orbit(delta: float, heli_xf: Transform3D) -> void:
+	if camera == null:
+		return
+	var rstick := Input.get_vector(
+		"cam_look_left", "cam_look_right", "cam_look_up", "cam_look_down"
+	)
+	if rstick.length_squared() > 0.0001:
+		_orbit_yaw -= rstick.x * delta * 2.1
+		_orbit_pitch = clampf(_orbit_pitch + rstick.y * delta * 2.1, -0.35, 0.85)
+
+	var trig_zoom := 0.0
+	if InputMap.has_action("collective_up"):
+		trig_zoom += Input.get_action_strength("collective_up")
+	if InputMap.has_action("collective_down"):
+		trig_zoom -= Input.get_action_strength("collective_down")
+	if absf(trig_zoom) > 0.05:
+		_photo_fov_deg = clampf(
+			_photo_fov_deg - trig_zoom * PHOTO_TRIGGER_FOV_SPEED * delta,
+			PHOTO_FOV_MIN,
+			PHOTO_FOV_MAX
+		)
+
+	var anchor := heli_xf.origin + Vector3(0.0, 1.2, 0.0)
+	var pitch_rad := deg_to_rad(DIORAMA_PITCH_DEG) + _orbit_pitch
+	var offset := Vector3(
+		sin(_orbit_yaw) * cos(pitch_rad),
+		sin(pitch_rad),
+		cos(_orbit_yaw) * cos(pitch_rad)
+	) * DIORAMA_DISTANCE_M
+	var desired_pos := anchor + offset
+	if camera.global_position.distance_to(desired_pos) > 120.0:
+		camera.global_position = desired_pos
+	else:
+		camera.global_position = camera.global_position.lerp(
+			desired_pos, exp_smooth(FOLLOW_SMOOTH_K, delta)
+		)
+	camera.look_at(anchor, Vector3.UP)
+	camera.fov = lerpf(camera.fov, _photo_fov_deg, exp_smooth(FOV_SMOOTH_K, delta))
