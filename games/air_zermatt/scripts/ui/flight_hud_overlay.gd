@@ -8,6 +8,7 @@ const RADAR_WARN_RED_M := 4.0
 const COLOR_NORMAL := Color(0.88, 0.94, 0.98)
 const COLOR_AMBER := Color(0.98, 0.72, 0.18)
 const COLOR_RED := Color(0.96, 0.24, 0.22)
+const COLOR_NAV := Color(0.66, 0.92, 0.98)
 
 var target_heli: HeliBody
 var camera_rig: CameraRig
@@ -20,6 +21,12 @@ var _alt_label: Label
 var _radar_label: Label
 var _ias_label: Label
 var _vsi_label: Label
+var _nav_label: Label
+
+var _nav_active: bool = false
+var _nav_target_pos: Vector3 = Vector3.ZERO
+var _nav_site_name: String = ""
+var _last_telemetry: Dictionary = {}
 
 
 func _init() -> void:
@@ -58,6 +65,22 @@ func set_terrain_height_query(query: Callable) -> void:
 	terrain_height_query = query
 
 
+func set_navigation_target(
+	active: bool,
+	target_pos: Vector3 = Vector3.ZERO,
+	site_name: String = "",
+) -> void:
+	_nav_active = active
+	_nav_target_pos = target_pos
+	_nav_site_name = site_name.strip_edges()
+	_refresh_nav_layout()
+	_update_nav_readout(_last_telemetry)
+
+
+func is_navigation_target_active() -> bool:
+	return _nav_active
+
+
 func _process(_delta: float) -> void:
 	if camera_rig != null and camera_rig.current_mode != camera_mode:
 		set_camera_mode(camera_rig.current_mode)
@@ -70,6 +93,7 @@ func _process(_delta: float) -> void:
 
 
 func update_telemetry(telemetry: Dictionary) -> void:
+	_last_telemetry = telemetry
 	if _alt_label == null:
 		return
 	var asl_m := float(telemetry.get("asl_m", 0.0))
@@ -86,6 +110,7 @@ func update_telemetry(telemetry: Dictionary) -> void:
 	_radar_label.add_theme_color_override("font_color", get_radar_cue_color(agl_m))
 	_ias_label.text = "IAS  %d km/h" % roundi(ias_kmh)
 	_vsi_label.text = "VSI  %+.1f m/s" % vsi_mps
+	_update_nav_readout(telemetry)
 
 
 static func get_radar_cue_color(agl_m: float) -> Color:
@@ -114,6 +139,89 @@ func get_ias_label() -> Label:
 
 func get_vsi_label() -> Label:
 	return _vsi_label
+
+
+func get_nav_target_label() -> Label:
+	return _nav_label
+
+
+static func compute_relative_bearing_deg(
+	heli_pos: Vector3,
+	heli_basis: Basis,
+	target_pos: Vector3,
+) -> float:
+	var delta_xz := Vector2(target_pos.x - heli_pos.x, target_pos.z - heli_pos.z)
+	if delta_xz.length_squared() < 1e-6:
+		return 0.0
+	var fwd := Vector2(-heli_basis.z.x, -heli_basis.z.z)
+	if fwd.length_squared() < 1e-6:
+		fwd = Vector2(-heli_basis.y.x, -heli_basis.y.z)
+	if fwd.length_squared() < 1e-6:
+		fwd = Vector2(0.0, -1.0)
+	else:
+		fwd = fwd.normalized()
+	var right := Vector2(-fwd.y, fwd.x)
+	var rel_rad := atan2(delta_xz.dot(right), delta_xz.dot(fwd))
+	return fposmod(rad_to_deg(rel_rad), 360.0)
+
+
+static func format_navigation_text(
+	rel_bearing_deg: float,
+	horiz_dist_m: float,
+	site_name: String,
+) -> String:
+	var brg_int := posmod(roundi(rel_bearing_deg), 360)
+	var dist_str := (
+		"%.1f km" % (horiz_dist_m / 1000.0)
+		if horiz_dist_m >= 1000.0
+		else "%d m" % roundi(maxf(horiz_dist_m, 0.0))
+	)
+	var clean_site := site_name.strip_edges()
+	if clean_site.is_empty():
+		return "NAV  %03d° · %s" % [brg_int, dist_str]
+	return "NAV  %03d° · %s · %s" % [brg_int, dist_str, clean_site]
+
+
+func _update_nav_readout(telemetry: Dictionary) -> void:
+	if _nav_label == null:
+		return
+	if not _nav_active:
+		_nav_label.visible = false
+		_nav_label.text = ""
+		return
+	_nav_label.visible = true
+
+	var heli_pos := Vector3.ZERO
+	var pos_val: Variant = telemetry.get("position", null)
+	if pos_val is Vector3:
+		heli_pos = pos_val as Vector3
+	elif target_heli != null and is_instance_valid(target_heli):
+		heli_pos = target_heli.global_position
+
+	var heli_basis := Basis.IDENTITY
+	if target_heli != null and is_instance_valid(target_heli):
+		heli_basis = target_heli.global_basis
+	elif telemetry.has("heading_deg"):
+		var hdg_rad := deg_to_rad(float(telemetry.get("heading_deg", 0.0)))
+		heli_basis = Basis(Vector3.UP, -hdg_rad)
+
+	var rel_brg := compute_relative_bearing_deg(heli_pos, heli_basis, _nav_target_pos)
+	var horiz_dist := Vector2(
+		_nav_target_pos.x - heli_pos.x,
+		_nav_target_pos.z - heli_pos.z,
+	).length()
+	_nav_label.text = format_navigation_text(rel_brg, horiz_dist, _nav_site_name)
+
+
+func _refresh_nav_layout() -> void:
+	if _pill == null:
+		return
+	_pill.offset_left = -356.0 if _nav_active else -316.0
+	_pill.offset_top = -118.0 if _nav_active else -92.0
+	_pill.offset_right = -20.0
+	_pill.offset_bottom = -20.0
+	if _nav_label != null:
+		_nav_label.visible = _nav_active
 
 
 func _update_visibility() -> void:
@@ -149,13 +257,19 @@ func _build_ui() -> void:
 	_pill.add_theme_stylebox_override("panel", style)
 	add_child(_pill)
 
+	var vbox := VBoxContainer.new()
+	vbox.name = "HudVBox"
+	vbox.add_theme_constant_override("separation", 6)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pill.add_child(vbox)
+
 	var grid := GridContainer.new()
 	grid.name = "HudGrid"
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 18)
 	grid.add_theme_constant_override("v_separation", 6)
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_pill.add_child(grid)
+	vbox.add_child(grid)
 
 	_alt_label = _make_readout_label("AltLabel", "ALT  0 m ASL")
 	_radar_label = _make_readout_label("RadarLabel", "RADAR  0 m AGL")
@@ -166,6 +280,14 @@ func _build_ui() -> void:
 	grid.add_child(_radar_label)
 	grid.add_child(_ias_label)
 	grid.add_child(_vsi_label)
+
+	_nav_label = _make_readout_label("NavTargetLabel", "")
+	_nav_label.add_theme_font_size_override("font_size", 13)
+	_nav_label.add_theme_color_override("font_color", COLOR_NAV)
+	_nav_label.visible = false
+	vbox.add_child(_nav_label)
+	_refresh_nav_layout()
+	_update_nav_readout(_last_telemetry)
 
 
 func _make_readout_label(lbl_name: String, default_text: String) -> Label:

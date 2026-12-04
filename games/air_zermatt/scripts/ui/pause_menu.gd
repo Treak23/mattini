@@ -22,8 +22,17 @@ signal follow_cam_altimeter_changed(enabled: bool)
 signal graphics_quality_changed(quality_name: String)
 signal controller_mappings_changed
 signal hq_operations_requested
+signal photo_mode_changed(active: bool)
+signal main_menu_requested
+signal season_selected(season_id: String)
 
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
+const BACKDROP_DEFAULT_COLOR := Color(0.03, 0.05, 0.08, 0.72)
+const SEASONS := [
+	{"id": "summer", "name": "SeasonSummerButton", "label": "Summer"},
+	{"id": "autumn", "name": "SeasonAutumnButton", "label": "Autumn"},
+	{"id": "winter", "name": "SeasonWinterButton", "label": "Winter"},
+]
 const TIME_PRESETS := [
 	{"name": "TimePresetDawnButton", "label": "Dawn 06:15", "hours": 6.25},
 	{"name": "TimePresetMorningButton", "label": "Morning 09:30", "hours": 9.5},
@@ -43,6 +52,8 @@ const GRAPHICS_QUALITIES := [
 ]
 
 var is_paused: bool = false
+var is_photo_mode: bool = false
+var season_id: String = "summer"
 var is_muted: bool = false
 var music_enabled: bool = true
 var music_volume: float = 0.70
@@ -82,11 +93,14 @@ var _sfx_volume_label: Label
 var _sfx_volume_slider: HSlider
 var _quit_button: Button
 var _hq_operations_button: Button
+var _photo_mode_button: Button
+var _main_menu_button: Button
 var _controller_settings_button: Button
 
 var _time_passing_button: Button
 var _speed_buttons: Dictionary = {}
 var _preset_buttons: Array[Button] = []
+var _season_buttons: Dictionary = {}
 var _fov_value_label: Label
 var _fov_slider: HSlider
 var _follow_altimeter_button: Button
@@ -108,7 +122,7 @@ func _ready() -> void:
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
-	refresh_joypad_status()
+	_refresh_joypad_status()
 	_refresh_button_labels()
 	if _can_manage_cursor():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -116,7 +130,7 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	if is_paused:
-		refresh_joypad_status()
+		_refresh_joypad_status()
 
 
 func _exit_tree() -> void:
@@ -141,6 +155,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		and _controller_panel != null
 		and not _controller_panel.get_listening_action().is_empty()
 	):
+		return
+	if (
+		is_paused
+		and is_photo_mode
+		and (
+			(event.is_action_pressed("pause") and not event.is_echo())
+			or (event.is_action_pressed("ui_cancel") and not event.is_echo())
+		)
+	):
+		set_photo_mode(false)
+		var vp_photo := get_viewport()
+		if vp_photo != null:
+			vp_photo.set_input_as_handled()
 		return
 	if (
 		is_paused
@@ -182,17 +209,24 @@ func set_paused(paused: bool) -> void:
 	if _controller_panel != null:
 		_controller_panel.cancel_listening()
 		_controller_panel.settings_path = controller_settings_path
+	var was_photo := is_photo_mode
+	is_photo_mode = false
 	is_paused = paused
 	if get_tree() != null:
 		get_tree().paused = paused
+	if _panel != null:
+		_panel.visible = true
 	if _backdrop != null:
+		_backdrop.color = BACKDROP_DEFAULT_COLOR
 		_backdrop.visible = paused
 		_backdrop.mouse_filter = (
 			Control.MOUSE_FILTER_STOP if paused else Control.MOUSE_FILTER_IGNORE
 		)
 	_show_controller_settings(false)
+	if was_photo:
+		photo_mode_changed.emit(false)
 	if paused:
-		refresh_joypad_status()
+		_refresh_joypad_status()
 		_refresh_button_labels()
 		_refresh_controller_bindings_ui()
 		if _resume_button != null and _resume_button.is_inside_tree():
@@ -202,6 +236,34 @@ func set_paused(paused: bool) -> void:
 	else:
 		if _can_manage_cursor():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func set_photo_mode(active: bool) -> void:
+	if active and not is_paused:
+		set_paused(true)
+	var changed := is_photo_mode != active
+	is_photo_mode = active
+	if _panel != null:
+		_panel.visible = not active
+	if _backdrop != null:
+		_backdrop.color = Color(0.0, 0.0, 0.0, 0.0) if active else BACKDROP_DEFAULT_COLOR
+		_backdrop.mouse_filter = (
+			Control.MOUSE_FILTER_IGNORE
+			if (active or not is_paused)
+			else Control.MOUSE_FILTER_STOP
+		)
+	if not active and is_paused:
+		if _photo_mode_button != null and _photo_mode_button.is_inside_tree():
+			_photo_mode_button.grab_focus()
+		elif _resume_button != null and _resume_button.is_inside_tree():
+			_resume_button.grab_focus()
+	if changed:
+		photo_mode_changed.emit(active)
+
+
+func set_season_id(new_season_id: String) -> void:
+	season_id = new_season_id.strip_edges().to_lower()
+	_refresh_button_labels()
 
 
 func set_world_nodes(dn_controller: Node, loader: Node) -> void:
@@ -285,14 +347,14 @@ func set_time_scale(scale_value: float) -> void:
 	_refresh_button_labels()
 
 
-func set_external_fov(fov_deg: float) -> void:
+func _set_external_fov(fov_deg: float) -> void:
 	external_fov_deg = clampf(fov_deg, 55.0, 95.0)
 	if _fov_slider != null:
 		_fov_slider.set_value_no_signal(external_fov_deg)
 	_refresh_button_labels()
 
 
-func set_follow_cam_altimeter_enabled(enabled: bool) -> void:
+func _set_follow_cam_altimeter_enabled(enabled: bool) -> void:
 	follow_cam_altimeter_enabled = enabled
 	_refresh_button_labels()
 
@@ -302,7 +364,7 @@ func set_graphics_quality(quality_name: String) -> void:
 	_refresh_button_labels()
 
 
-func refresh_joypad_status() -> void:
+func _refresh_joypad_status() -> void:
 	if _joypad_label == null:
 		return
 	var diag := SteamControllerMapper.get_active_diagnostic_summary()
@@ -326,7 +388,7 @@ func refresh_joypad_status() -> void:
 
 
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
-	refresh_joypad_status()
+	_refresh_joypad_status()
 
 
 func _on_resume_pressed() -> void:
@@ -347,6 +409,21 @@ func _on_switch_world_pressed() -> void:
 func _on_hq_operations_pressed() -> void:
 	set_paused(false)
 	hq_operations_requested.emit()
+
+
+func _on_photo_mode_pressed() -> void:
+	set_photo_mode(true)
+
+
+func _on_main_menu_pressed() -> void:
+	set_paused(false)
+	main_menu_requested.emit()
+
+
+func _on_season_pressed(sid: String) -> void:
+	season_id = sid
+	_refresh_button_labels()
+	season_selected.emit(sid)
 
 
 func _on_sas_toggle_pressed() -> void:
@@ -484,6 +561,12 @@ func _refresh_button_labels() -> void:
 		var qbtn: Button = _quality_buttons[qname]
 		var active := str(qname) == graphics_quality
 		qbtn.text = "[%s]" % str(qname) if active else str(qname)
+	for sdef in SEASONS:
+		var sid := str(sdef["id"])
+		var slbl := str(sdef["label"])
+		var sbtn: Button = _season_buttons.get(sid)
+		if sbtn != null:
+			sbtn.text = "[%s]" % slbl if sid == season_id else slbl
 
 
 func _can_manage_cursor() -> bool:
@@ -502,7 +585,7 @@ func _can_manage_cursor() -> bool:
 func _build_ui() -> void:
 	_backdrop = ColorRect.new()
 	_backdrop.name = "PauseBackdrop"
-	_backdrop.color = Color(0.03, 0.05, 0.08, 0.72)
+	_backdrop.color = BACKDROP_DEFAULT_COLOR
 	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_backdrop.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_backdrop)
@@ -643,6 +726,14 @@ func _build_flight_actions(parent: VBoxContainer) -> void:
 	_sas_toggle_button = _make_button("SasToggleButton", "SAS Flight Mode: ASSISTED (ON)")
 	_sas_toggle_button.pressed.connect(_on_sas_toggle_pressed)
 	parent.add_child(_sas_toggle_button)
+
+	_photo_mode_button = _make_button("PhotoModeButton", "Photo Orbit Mode (Hide Menu)")
+	_photo_mode_button.pressed.connect(_on_photo_mode_pressed)
+	parent.add_child(_photo_mode_button)
+
+	_main_menu_button = _make_button("MainMenuButton", "Return to Start Screen")
+	_main_menu_button.pressed.connect(_on_main_menu_pressed)
+	parent.add_child(_main_menu_button)
 
 	_quit_button = _make_button("QuitButton", "Quit to Desktop")
 	_quit_button.pressed.connect(_on_quit_pressed)
@@ -788,6 +879,21 @@ func _build_settings_sections(parent: VBoxContainer) -> void:
 		qbtn.pressed.connect(func() -> void: _on_graphics_quality_pressed(qname))
 		quality_row.add_child(qbtn)
 		_quality_buttons[qname] = qbtn
+
+	parent.add_child(_make_section_label("SEASON"))
+
+	var season_row := HBoxContainer.new()
+	season_row.name = "SeasonRow"
+	season_row.add_theme_constant_override("separation", 6)
+	parent.add_child(season_row)
+	for sspec in SEASONS:
+		var sid := str(sspec["id"])
+		var slabel := str(sspec["label"])
+		var sbtn := _make_button(str(sspec["name"]), slabel)
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.pressed.connect(func() -> void: _on_season_pressed(sid))
+		season_row.add_child(sbtn)
+		_season_buttons[sid] = sbtn
 
 	parent.add_child(_make_section_label("CONTROLLER"))
 

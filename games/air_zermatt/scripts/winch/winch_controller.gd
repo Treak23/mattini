@@ -95,9 +95,9 @@ func configure_from_landmarks(landmarks: Array, heliport_pos: Vector3) -> void:
 
 
 func dispatch_job(job_id: int) -> void:
-	## Start one of the 4 proving job prototypes (1..4) and configure the matching rig.
+	## Start one of the 6 proving job prototypes (1..6) and configure the matching rig.
 	_ensure_children()
-	if job_id < 1 or job_id > 4:
+	if job_id < 1 or job_id > 6:
 		return
 
 	sling_rig.unhook_load()
@@ -132,6 +132,15 @@ func dispatch_job(job_id: int) -> void:
 						active_rig.get_mount_world_position() + Vector3(0.0, -2.0, 0.0)
 					)
 				active_rig.hook_load(cargo, 2.0)
+		ProvingJobs.JobType.HELI_SKI_DROP:
+			active_rig = sling_rig
+			active_rig.set_cable_length(0.0)
+			if heli != null:
+				heli.set_cable_readout(0.0, 0.0)
+		ProvingJobs.JobType.AVALANCHE_CONTROL:
+			active_rig = sling_rig
+			active_rig.configure_rig(WinchRig.RigType.BELLY_SLING)
+			active_rig.set_cable_length(14.0)
 
 	_sync_kneeboard_job()
 
@@ -174,6 +183,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			dispatch_job(3)
 		elif key.keycode == KEY_4:
 			dispatch_job(4)
+		elif key.keycode == KEY_5:
+			dispatch_job(5)
+		elif key.keycode == KEY_6:
+			dispatch_job(6)
 
 
 func _physics_process(delta: float) -> void:
@@ -187,7 +200,10 @@ func _physics_process(delta: float) -> void:
 	var job := mission_spawner.jobs
 	var use_winch := (
 		job.status == ProvingJobs.JobStatus.ACTIVE
-		and job.active_job != ProvingJobs.JobType.VIP_SIGHTSEEING
+		and not (job.active_job in [
+			ProvingJobs.JobType.VIP_SIGHTSEEING,
+			ProvingJobs.JobType.HELI_SKI_DROP,
+		])
 	) or rig.has_load()
 
 	var tension_n := 0.0
