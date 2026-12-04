@@ -375,13 +375,16 @@ func _poll_inputs(delta: float) -> void:
 	if raw_cyc.length() > 1.0:
 		raw_cyc = raw_cyc.normalized()
 
-	var raw_yaw := Input.get_axis("yaw_left", "yaw_right")
+	var raw_yaw := ControllerSettings.get_axis_value("yaw_left", "yaw_right")
 	var alpha := Aerodynamics.compute_input_smoothing_alpha(delta, INPUT_SMOOTH_TAU_S)
 	cyclic_input = cyclic_input.lerp(raw_cyc, alpha)
 	yaw_input = lerpf(yaw_input, raw_yaw, alpha)
 
-	throttle_cmd = Input.get_axis("collective_down", "collective_up")
-	if is_zero_approx(throttle_cmd):
+	throttle_cmd = ControllerSettings.get_axis_value("collective_down", "collective_up")
+	if is_zero_approx(throttle_cmd) and (
+		not ControllerSettings.has_custom_mapping("collective_up")
+		and not ControllerSettings.has_custom_mapping("collective_down")
+	):
 		throttle_cmd = _poll_steam_controller_trigger_fallback()
 	_manual_collective_override = false
 

@@ -28,6 +28,8 @@ static var _last_lizard_hint_active: bool = false
 static var _lizard_mode_path_override: String = ""
 static var _test_lizard_mode_value: Variant = null
 static var _test_steam_connected: Variant = null
+static var _last_active_device_id: int = -1
+static var _observed_axis_extremes: Dictionary = {}
 
 
 func _init() -> void:
@@ -62,11 +64,38 @@ static func process_input_event(event: InputEvent) -> void:
 	if event is InputEventJoypadButton:
 		var jb := event as InputEventJoypadButton
 		if not is_ignored_device(jb.device):
+			if jb.pressed:
+				_last_active_device_id = jb.device
 			_mark_joypad_input_received()
 	elif event is InputEventJoypadMotion:
 		var jm := event as InputEventJoypadMotion
-		if absf(jm.axis_value) > 0.2 and not is_ignored_device(jm.device):
-			_mark_joypad_input_received()
+		if not is_ignored_device(jm.device):
+			_record_observed_axis(jm.device, int(jm.axis), jm.axis_value)
+			if absf(jm.axis_value) > 0.2:
+				_last_active_device_id = jm.device
+				_mark_joypad_input_received()
+
+
+static func _record_observed_axis(device_id: int, axis_idx: int, value: float) -> void:
+	var key := "%d:%d" % [device_id, axis_idx]
+	if not _observed_axis_extremes.has(key):
+		_observed_axis_extremes[key] = {"min": value, "max": value}
+	else:
+		var rec: Dictionary = _observed_axis_extremes[key]
+		rec["min"] = minf(float(rec.get("min", value)), value)
+		rec["max"] = maxf(float(rec.get("max", value)), value)
+
+
+static func has_observed_axis_rest(device_id: int, axis_idx: int, rest_value: float) -> bool:
+	var key := "%d:%d" % [device_id, axis_idx]
+	if not _observed_axis_extremes.has(key):
+		return false
+	var rec: Dictionary = _observed_axis_extremes[key]
+	if rest_value < 0.0:
+		return float(rec.get("min", 0.0)) <= -0.25
+	if rest_value > 0.0:
+		return float(rec.get("max", 0.0)) >= 0.25
+	return true
 
 
 static func read_hid_steam_lizard_mode(path: String = "") -> String:
@@ -127,6 +156,7 @@ static func set_test_lizard_overrides(
 	_test_steam_connected = steam_connected
 	_has_received_joypad_input = received_input
 	_lizard_mode_path_override = path_override
+	_last_lizard_hint_active = false
 	_refresh_lizard_mode_status()
 
 
@@ -135,6 +165,8 @@ static func clear_test_lizard_overrides() -> void:
 	_test_steam_connected = null
 	_has_received_joypad_input = false
 	_lizard_mode_path_override = ""
+	_last_active_device_id = -1
+	_observed_axis_extremes.clear()
 	_last_lizard_hint_active = needs_lizard_mode_switch_hint()
 
 
@@ -157,6 +189,7 @@ static func install() -> void:
 	map_connected_joypads()
 	if not Input.joy_connection_changed.is_connected(_on_joy_connection_changed):
 		Input.joy_connection_changed.connect(_on_joy_connection_changed)
+	ControllerSettings.apply_saved_mappings()
 	_installed = true
 
 
@@ -226,6 +259,9 @@ static func get_active_diagnostic_summary() -> Dictionary:
 			if is_steam_controller_match(jname, guid, info) or preferred_id == -1:
 				preferred_id = device_id
 
+	if _last_active_device_id != -1 and active_ids.has(_last_active_device_id):
+		preferred_id = _last_active_device_id
+
 	if preferred_id == -1:
 		var none_text := "No active controller detected (Keyboard + Mouse active)"
 		if not ignored_names.is_empty():
@@ -264,12 +300,14 @@ static func get_active_diagnostic_summary() -> Dictionary:
 	)
 	var left_trig := Input.get_joy_axis(preferred_id, JOY_AXIS_TRIGGER_LEFT)
 	var right_trig := Input.get_joy_axis(preferred_id, JOY_AXIS_TRIGGER_RIGHT)
+	var extra_axes := _collect_extra_active_axes(preferred_id)
 	var pressed := _collect_pressed_buttons(preferred_id)
 
 	var btn_summary := "none" if pressed.is_empty() else ", ".join(pressed)
 	var map_label := "MAPPED" if is_mapped else "UNMAPPED"
+	var extra_ax_txt := "" if extra_axes.is_empty() else (" | ExtraAxes: " + ", ".join(extra_axes))
 	var summary := (
-		"[%d] %s (%s | GUID:%s) | LS:(%.2f,%.2f) RS:(%.2f,%.2f) LT:%.2f RT:%.2f | Btn:%s"
+		"[%d] %s (%s | GUID:%s) | LS:(%.2f,%.2f) RS:(%.2f,%.2f) LT:%.2f RT:%.2f%s | Btn:%s"
 		% [
 			preferred_id,
 			dev_name,
@@ -281,6 +319,7 @@ static func get_active_diagnostic_summary() -> Dictionary:
 			right_stick.y,
 			left_trig,
 			right_trig,
+			extra_ax_txt,
 			btn_summary,
 		]
 	)
@@ -328,31 +367,43 @@ static func _register_guid_mapping(guid: String, device_name: String) -> void:
 	_mapped_guids[guid] = true
 
 
+static func _collect_extra_active_axes(device_id: int) -> Array[String]:
+	var out: Array[String] = []
+	for ax in range(6, 10):
+		var val := Input.get_joy_axis(device_id, ax as JoyAxis)
+		if absf(val) > 0.12:
+			out.append("A%d:%.2f" % [ax, val])
+	return out
+
+
 static func _collect_pressed_buttons(device_id: int) -> Array[String]:
 	var btn_map := {
-		JOY_BUTTON_A: "A",
-		JOY_BUTTON_B: "B",
-		JOY_BUTTON_X: "X",
-		JOY_BUTTON_Y: "Y",
-		JOY_BUTTON_BACK: "Back",
-		JOY_BUTTON_GUIDE: "Guide",
-		JOY_BUTTON_START: "Start",
-		JOY_BUTTON_LEFT_STICK: "L3",
-		JOY_BUTTON_RIGHT_STICK: "R3",
-		JOY_BUTTON_LEFT_SHOULDER: "LB",
-		JOY_BUTTON_RIGHT_SHOULDER: "RB",
-		JOY_BUTTON_DPAD_UP: "D-Up",
-		JOY_BUTTON_DPAD_DOWN: "D-Down",
-		JOY_BUTTON_DPAD_LEFT: "D-Left",
-		JOY_BUTTON_DPAD_RIGHT: "D-Right",
-		JOY_BUTTON_MISC1: "Misc",
-		JOY_BUTTON_PADDLE1: "P1",
-		JOY_BUTTON_PADDLE2: "P2",
-		JOY_BUTTON_PADDLE3: "P3",
-		JOY_BUTTON_PADDLE4: "P4",
+		JOY_BUTTON_A: "A(b0)",
+		JOY_BUTTON_B: "B(b1)",
+		JOY_BUTTON_X: "X(b2)",
+		JOY_BUTTON_Y: "Y(b3)",
+		JOY_BUTTON_BACK: "Back(b4)",
+		JOY_BUTTON_GUIDE: "Guide(b5)",
+		JOY_BUTTON_START: "Start(b6)",
+		JOY_BUTTON_LEFT_STICK: "L3(b7)",
+		JOY_BUTTON_RIGHT_STICK: "R3(b8)",
+		JOY_BUTTON_LEFT_SHOULDER: "LB(b9)",
+		JOY_BUTTON_RIGHT_SHOULDER: "RB(b10)",
+		JOY_BUTTON_DPAD_UP: "D-Up(b11)",
+		JOY_BUTTON_DPAD_DOWN: "D-Dn(b12)",
+		JOY_BUTTON_DPAD_LEFT: "D-Left(b13)",
+		JOY_BUTTON_DPAD_RIGHT: "D-Right(b14)",
+		JOY_BUTTON_MISC1: "Misc(b15)",
+		JOY_BUTTON_PADDLE1: "P1(b16)",
+		JOY_BUTTON_PADDLE2: "P2(b17)",
+		JOY_BUTTON_PADDLE3: "P3(b18)",
+		JOY_BUTTON_PADDLE4: "P4(b19)",
 	}
 	var pressed: Array[String] = []
-	for btn_idx in btn_map.keys():
-		if Input.is_joy_button_pressed(device_id, int(btn_idx)):
-			pressed.append(str(btn_map[btn_idx]))
+	for btn_idx in range(32):
+		if Input.is_joy_button_pressed(device_id, btn_idx):
+			if btn_map.has(btn_idx):
+				pressed.append(str(btn_map[btn_idx]))
+			else:
+				pressed.append("Btn %d" % btn_idx)
 	return pressed

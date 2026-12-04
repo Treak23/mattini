@@ -132,20 +132,20 @@ QUICK START
 FLIGHT & CAMERA CONTROLS
 ------------------------
   Cyclic (Pitch / Roll)   : W / A / S / D  or  Arrow Keys  or  Left Stick
-  Collective (Up / Down)  : Shift / Ctrl   or  RT / LT (Triggers)
-  Tail Rotor Yaw          : Q / E          or  LB / RB (Bumpers)
-  Camera Mode Cycle       : C  or  Y (Diorama -> Follow -> Seated Cockpit)
-  Free Look / Orbit       : Mouse (or Right Stick)
+  Collective (Up / Down)  : Shift / Ctrl   or  R2 / L2 (RT / LT)
+  Tail Rotor Yaw          : Q / E          or  L1 / R1 (LB / RB)
+  Camera Mode Cycle       : C  or  Select / Back (Diorama -> Follow -> Seated Cockpit)
+  Free Look / Orbit       : Mouse (or Right Stick, R3 to recenter)
   Cockpit 3D Switches     : Hold Alt + Left Click on overhead/pedestal switches
   Hoist Cable Up / Down   : I / K or Mouse Wheel or D-Pad Up / Down
   Hook / Release Load     : Space or A
   Emergency Jettison      : X
-  SAS Assisted / Pro Mode : Z
+  SAS Assisted / Pro Mode : Z or D-Pad Left
   Searchlight ON/OFF      : L
-  Kneeboard Tablet        : Hold Tab or M or Back/Select
+  Kneeboard Tablet        : Hold Tab or M or Y
   Day / Night Scrub       : , / . (-0.5 h / +0.5 h)  |  T (Time speed 1x/60x/240x)
-  Reset to Helipad        : R (also respawns after helicopter crash!)
-  Pause Menu              : Esc or Start
+  Reset to Helipad        : R or D-Pad Right (also respawns after helicopter crash!)
+  Pause & Controller Menu : Esc or Start (open Pause -> Controller Settings to remap any button/axis)
 
 CRASHES & LANDINGS
 ------------------

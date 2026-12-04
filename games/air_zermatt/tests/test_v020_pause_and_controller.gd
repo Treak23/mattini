@@ -36,7 +36,11 @@ func test_v020_project_settings_and_input_map() -> void:
 
 	assert_has(_joy_buttons_for("reset_heli"), JOY_BUTTON_DPAD_RIGHT)
 	assert_has(_joy_buttons_for("pause"), JOY_BUTTON_START)
-	assert_has(_joy_buttons_for("kneeboard_hold"), JOY_BUTTON_BACK)
+	assert_has(_joy_buttons_for("cam_cycle"), JOY_BUTTON_BACK)
+	assert_has(_joy_buttons_for("kneeboard_hold"), JOY_BUTTON_Y)
+	assert_has(_joy_buttons_for("yaw_left"), JOY_BUTTON_LEFT_SHOULDER)
+	assert_has(_joy_buttons_for("yaw_right"), JOY_BUTTON_RIGHT_SHOULDER)
+	assert_has(_joy_buttons_for("cam_recenter"), JOY_BUTTON_RIGHT_STICK)
 	assert_gt(InputMap.action_get_events("world_switch").size(), 0)
 
 

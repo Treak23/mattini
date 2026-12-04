@@ -103,7 +103,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		or (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0
 	):
 		_apply_look_delta(event.relative * 0.0045)
-	if event is InputEventJoypadButton:
+	if InputMap.has_action("cam_recenter"):
+		if event.is_action_pressed("cam_recenter") and not event.is_echo():
+			recenter_look()
+	elif event is InputEventJoypadButton:
 		if event.pressed and event.button_index == JOY_BUTTON_RIGHT_STICK:
 			recenter_look()
 

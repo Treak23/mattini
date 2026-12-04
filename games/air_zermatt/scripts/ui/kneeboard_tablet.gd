@@ -86,6 +86,8 @@ func _set_tablet_visible(open_state: bool) -> void:
 	var was_open := _tablet_panel.visible
 	_tablet_panel.visible = open_state
 	if open_state and not was_open:
+		if _controls_label != null:
+			_controls_label.text = ControllerSettings.format_kneeboard_controls_text()
 		_refresh_tablet()
 		if not _dispatch_buttons.is_empty() and _dispatch_buttons[0].is_inside_tree():
 			_dispatch_buttons[0].grab_focus()
@@ -334,12 +336,7 @@ func _build_ui() -> void:
 	_controls_label.add_theme_font_size_override("font_size", 13)
 	_controls_label.add_theme_color_override("font_color", Color(0.68, 0.73, 0.80))
 	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_controls_label.text = (
-		"CONTROLS: W/S/A/D or L-Stick Cyclic | "
-		+ "Shift/Ctrl or RT/LT Climb/Descend, release = Auto-Hover | Esc/Start Pause\n"
-		+ "Q/E or RB/LB Yaw | R-Stick/Mouse Cam | Wheel/D-Up/Dn Winch | "
-		+ "Space/A Hook | X (1s) Jettison | 1-4 Jobs | C/Y Cam | Z SAS | R Reset | Tab/Back"
-	)
+	_controls_label.text = ControllerSettings.format_kneeboard_controls_text()
 	vbox.add_child(_controls_label)
 
 	# Optional crew avatar beside bottom radio callout subtitle.

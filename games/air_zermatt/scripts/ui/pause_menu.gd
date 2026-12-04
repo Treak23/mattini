@@ -20,6 +20,7 @@ signal time_of_day_selected(hours: float)
 signal external_fov_changed(fov_deg: float)
 signal follow_cam_altimeter_changed(enabled: bool)
 signal graphics_quality_changed(quality_name: String)
+signal controller_mappings_changed
 
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
 const TIME_PRESETS := [
@@ -57,6 +58,7 @@ var graphics_quality: String = "High"
 
 var day_night_controller: Node = null
 var world_loader: Node = null
+var controller_settings_path: String = ""
 
 var _backdrop: ColorRect
 var _panel: PanelContainer
@@ -64,6 +66,8 @@ var _title_label: Label
 var _joypad_label: Label
 var _controller_live_label: Label
 var _bindings_label: Label
+var _main_content: VBoxContainer
+var _controller_panel: ControllerSettingsPanel
 
 var _resume_button: Button
 var _reset_button: Button
@@ -76,6 +80,7 @@ var _sfx_toggle_button: Button
 var _sfx_volume_label: Label
 var _sfx_volume_slider: HSlider
 var _quit_button: Button
+var _controller_settings_button: Button
 
 var _time_passing_button: Button
 var _speed_buttons: Dictionary = {}
@@ -118,7 +123,35 @@ func _exit_tree() -> void:
 		get_tree().paused = false
 
 
+func _input(event: InputEvent) -> void:
+	if not is_paused or _controller_panel == null:
+		return
+	if _controller_panel.handle_input_event(event):
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if (
+		is_paused
+		and _controller_panel != null
+		and not _controller_panel.get_listening_action().is_empty()
+	):
+		return
+	if (
+		is_paused
+		and _controller_panel != null
+		and _controller_panel.visible
+		and event.is_action_pressed("ui_cancel")
+		and not event.is_action_pressed("pause")
+		and not event.is_echo()
+	):
+		_close_controller_settings()
+		var vp_cancel := get_viewport()
+		if vp_cancel != null:
+			vp_cancel.set_input_as_handled()
+		return
 	if event.is_action_pressed("pause") and not event.is_echo():
 		set_paused(not is_paused)
 		var vp := get_viewport()
@@ -131,6 +164,9 @@ func is_open() -> bool:
 
 
 func set_paused(paused: bool) -> void:
+	if _controller_panel != null:
+		_controller_panel.cancel_listening()
+		_controller_panel.settings_path = controller_settings_path
 	is_paused = paused
 	if get_tree() != null:
 		get_tree().paused = paused
@@ -139,9 +175,11 @@ func set_paused(paused: bool) -> void:
 		_backdrop.mouse_filter = (
 			Control.MOUSE_FILTER_STOP if paused else Control.MOUSE_FILTER_IGNORE
 		)
+	_show_controller_settings(false)
 	if paused:
 		refresh_joypad_status()
 		_refresh_button_labels()
+		_refresh_controller_bindings_ui()
 		if _resume_button != null and _resume_button.is_inside_tree():
 			_resume_button.grab_focus()
 		if _can_manage_cursor():
@@ -472,10 +510,15 @@ func _build_ui() -> void:
 	_build_header(root_vbox)
 	_build_controller_strip(root_vbox)
 
+	_main_content = VBoxContainer.new()
+	_main_content.name = "PauseMainContent"
+	_main_content.add_theme_constant_override("separation", 10)
+	root_vbox.add_child(_main_content)
+
 	var columns := HBoxContainer.new()
 	columns.name = "PauseColumns"
 	columns.add_theme_constant_override("separation", 20)
-	root_vbox.add_child(columns)
+	_main_content.add_child(columns)
 
 	var left_col := VBoxContainer.new()
 	left_col.name = "FlightActionsColumn"
@@ -491,7 +534,14 @@ func _build_ui() -> void:
 
 	_build_flight_actions(left_col)
 	_build_settings_sections(right_col)
-	_build_bindings_footer(root_vbox)
+	_build_bindings_footer(_main_content)
+
+	_controller_panel = ControllerSettingsPanel.new()
+	_controller_panel.settings_path = controller_settings_path
+	_controller_panel.visible = false
+	_controller_panel.back_requested.connect(_close_controller_settings)
+	_controller_panel.mappings_changed.connect(_on_controller_panel_mappings_changed)
+	root_vbox.add_child(_controller_panel)
 
 
 func _build_header(parent: VBoxContainer) -> void:
@@ -713,6 +763,14 @@ func _build_settings_sections(parent: VBoxContainer) -> void:
 		quality_row.add_child(qbtn)
 		_quality_buttons[qname] = qbtn
 
+	parent.add_child(_make_section_label("CONTROLLER"))
+
+	_controller_settings_button = _make_button(
+		"ControllerSettingsButton", "Controller Settings & Remap..."
+	)
+	_controller_settings_button.pressed.connect(_open_controller_settings)
+	parent.add_child(_controller_settings_button)
+
 
 func _build_bindings_footer(parent: VBoxContainer) -> void:
 	_bindings_label = Label.new()
@@ -720,16 +778,52 @@ func _build_bindings_footer(parent: VBoxContainer) -> void:
 	_bindings_label.add_theme_font_size_override("font_size", 12)
 	_bindings_label.add_theme_color_override("font_color", Color(0.74, 0.79, 0.86))
 	_bindings_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_bindings_label.text = (
-		"KEYBOARD & MOUSE: W/S/A/D or Arrows Cyclic | Shift/Ctrl Climb/Descend "
-		+ "(Release = Auto-Hover) | Q/E Yaw | Mouse Orbit | Alt+Click Cockpit Switch\n"
-		+ "Wheel Winch | Space Hook | X (1s) Jettison | 1-4 Dispatch | C Cam | Z SAS | "
-		+ "L Lights | ,/. Time | T Speed | R Reset | Tab/M Kneeboard | F2 World | Esc Pause\n"
-		+ "STEAM CONTROLLER: L-Stick Cyclic | RT/LT Climb/Descend | RB/LB Yaw | "
-		+ "R-Stick/Pad Orbit (R3 Recenter) | D-Up/Dn Winch | A Hook | X Jettison | "
-		+ "Y Cam | D-Left SAS | D-Right Reset | Back Kneeboard | Start Pause"
-	)
+	_bindings_label.text = ControllerSettings.format_pause_bindings_footer()
 	parent.add_child(_bindings_label)
+
+
+func is_controller_settings_open() -> bool:
+	return _controller_panel != null and _controller_panel.visible
+
+
+func get_controller_panel() -> ControllerSettingsPanel:
+	return _controller_panel
+
+
+func _open_controller_settings() -> void:
+	if _controller_panel == null:
+		return
+	_controller_panel.settings_path = controller_settings_path
+	_show_controller_settings(true)
+	_controller_panel.open_panel()
+
+
+func _close_controller_settings() -> void:
+	if _controller_panel != null:
+		_controller_panel.close_panel()
+	_show_controller_settings(false)
+	_refresh_controller_bindings_ui()
+	if _controller_settings_button != null and _controller_settings_button.is_inside_tree():
+		_controller_settings_button.grab_focus()
+
+
+func _show_controller_settings(show_ctrl: bool) -> void:
+	if _main_content != null:
+		_main_content.visible = not show_ctrl
+	if _controller_panel != null:
+		_controller_panel.visible = show_ctrl
+
+
+func _refresh_controller_bindings_ui() -> void:
+	if _controller_panel != null:
+		_controller_panel.refresh_bindings_ui()
+	if _bindings_label != null:
+		_bindings_label.text = ControllerSettings.format_pause_bindings_footer()
+
+
+func _on_controller_panel_mappings_changed() -> void:
+	_refresh_controller_bindings_ui()
+	controller_mappings_changed.emit()
 
 
 func _make_section_label(text_val: String) -> Label:
