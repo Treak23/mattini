@@ -1,0 +1,757 @@
+class_name M4OpsBridge
+extends Node
+## Coordinates M4 economy, fleet, staff, shift loop, AI spline sorties, and HQ/kneeboard UI.
+
+var main: AirZermattMain = null
+var ai_routes: Dictionary = {}
+var active_ai_sorties: Dictionary = {}
+var fuel_fraction_pref: float = 0.65
+var last_shift_ledger: Dictionary = {}
+var last_evening_ui_ledger: Dictionary = {}
+
+
+func setup(p_main: AirZermattMain) -> void:
+	main = p_main
+	main.fleet_manager = FleetManager.new(main.brand)
+	main.staff_roster = StaffRoster.new()
+	main.economy = CompanyEconomy.new(main.fleet_manager, main.staff_roster)
+
+	main.shift_director = main.get_node_or_null("ShiftDirector") as ShiftDirector
+	if main.shift_director == null:
+		main.shift_director = ShiftDirector.new()
+		main.shift_director.name = "ShiftDirector"
+		main.add_child(main.shift_director)
+	main.shift_contract_board = main.shift_director.contract_board
+	main.rescue_interrupt_controller = main.shift_director.get_rescue_controller()
+
+	main.ai_fleet = main.get_node_or_null("AIFleetSpline") as AIFleetSpline
+	if main.ai_fleet == null:
+		main.ai_fleet = AIFleetSpline.new()
+		main.ai_fleet.name = "AIFleetSpline"
+		main.ai_fleet.brand = main.brand
+		main.add_child(main.ai_fleet)
+
+	main.hq_overlay = main.get_node_or_null("HqShiftOverlay") as HqShiftOverlay
+	if main.hq_overlay == null:
+		main.hq_overlay = HqShiftOverlay.new()
+		main.hq_overlay.name = "HqShiftOverlay"
+		main.hq_overlay.brand = main.brand
+		main.add_child(main.hq_overlay)
+
+	_connect_signals()
+	main.shift_director.enter_free_flight()
+	sync_kneeboard_m4()
+
+
+func _connect_signals() -> void:
+	var jobs := main.winch_controller.mission_spawner.jobs
+	if not jobs.job_completed.is_connected(_on_proving_job_completed):
+		jobs.job_completed.connect(_on_proving_job_completed)
+	if not jobs.job_failed.is_connected(_on_proving_job_failed):
+		jobs.job_failed.connect(_on_proving_job_failed)
+
+	main.shift_director.phase_changed.connect(_on_shift_phase_changed)
+	main.shift_director.shift_clock_updated.connect(_on_shift_clock_updated)
+	main.shift_director.contract_activated.connect(_on_shift_contract_activated)
+	main.shift_director.contract_finished.connect(_on_shift_contract_finished)
+	main.shift_director.pad_service_changed.connect(_on_pad_service_changed)
+
+	main.rescue_interrupt_controller.pager_triggered.connect(_on_rescue_pager_triggered)
+	main.rescue_interrupt_controller.pager_timer_updated.connect(_on_rescue_pager_timer_updated)
+	main.rescue_interrupt_controller.pager_resolved.connect(_on_rescue_pager_resolved)
+
+	main.ai_fleet.ai_sortie_completed.connect(_on_ai_sortie_completed)
+
+	main.hq_overlay.start_shift_requested.connect(_on_hq_start_shift_requested)
+	main.hq_overlay.free_flight_requested.connect(_on_hq_free_flight_requested)
+	main.hq_overlay.aircraft_selected.connect(_on_hq_aircraft_selected)
+	main.hq_overlay.aircraft_purchase_requested.connect(_on_hq_aircraft_purchase_requested)
+	main.hq_overlay.rig_selected.connect(_on_hq_rig_selected)
+	main.hq_overlay.fuel_fraction_changed.connect(_on_hq_fuel_fraction_changed)
+	main.hq_overlay.staff_hire_requested.connect(_on_hq_staff_hire_requested)
+	main.hq_overlay.ai_route_assigned.connect(_on_hq_ai_route_assigned)
+	main.hq_overlay.upgrade_requested.connect(_on_hq_upgrade_requested)
+	main.hq_overlay.advance_day_requested.connect(_on_hq_advance_day_requested)
+
+	if main.kneeboard != null and main.kneeboard.m4_extension != null:
+		var m4 := main.kneeboard.m4_extension
+		m4.open_hq_prep_requested.connect(open_hq_operations)
+		m4.pad_refuel_requested.connect(request_pad_refuel)
+		m4.pad_rig_swap_requested.connect(request_pad_rig_swap)
+		m4.rescue_divert_requested.connect(accept_rescue_divert)
+		m4.rescue_dispatch_ai_requested.connect(dispatch_rescue_ai)
+		m4.rescue_decline_requested.connect(decline_rescue_interrupt)
+
+
+func configure_world_context(
+	heliport_pos: Vector3,
+	landmarks: Array,
+	height_query: Callable
+) -> void:
+	if main.ai_fleet != null:
+		main.ai_fleet.configure(heliport_pos, landmarks, height_query, main.brand)
+		if (
+			main.shift_director != null
+			and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
+		):
+			_launch_configured_ai_sorties()
+	if main.shift_director != null:
+		main.shift_director._configure_pads_from_landmarks(landmarks, heliport_pos)
+		main.shift_director._heliport_pos = heliport_pos
+		if main.rescue_interrupt_controller != null:
+			main.rescue_interrupt_controller.configure(
+				main.economy.day_index, landmarks, heliport_pos
+			)
+	sync_kneeboard_m4()
+
+
+func step_shift(delta: float) -> void:
+	if main == null or main.shift_director == null or main.heli == null:
+		return
+	if main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
+		if main.fleet_manager != null and main.heli.spec != null:
+			main.fleet_manager.set_fuel_kg(
+				main.fleet_manager.active_aircraft_id, main.heli.fuel_kg
+			)
+			main.shift_director.active_fuel_kg = main.heli.fuel_kg
+			main.shift_director.active_fuel_capacity_kg = main.heli.spec.fuel_capacity_kg
+		main.shift_director.step_shift(delta, {
+			"heli_pos": main.heli.global_position,
+			"heli_vel": main.heli.linear_velocity,
+			"agl_m": main.heli.agl_m,
+		})
+	if main.kneeboard != null and main.kneeboard.is_open():
+		sync_kneeboard_m4()
+
+
+func open_hq_operations() -> void:
+	if main.hq_overlay == null:
+		return
+	if (
+		main.shift_director != null
+		and main.shift_director.phase == ShiftDirector.Phase.EVENING_LEDGER
+		and not last_evening_ui_ledger.is_empty()
+	):
+		main.hq_overlay.show_evening_ledger(last_evening_ui_ledger)
+		return
+	open_morning_hq_prep()
+
+
+func open_morning_hq_prep() -> void:
+	if main.shift_director == null or main.hq_overlay == null:
+		return
+	if not main.fleet_manager.is_airworthy(main.fleet_manager.active_aircraft_id):
+		var fallback := _first_airworthy_aircraft_id()
+		if not fallback.is_empty():
+			main.fleet_manager.select_aircraft(fallback)
+	var landmarks := _get_current_landmarks()
+	var heliport_pos := _get_current_heliport_pos()
+	main.shift_director.enter_morning_prep(
+		main.economy.day_index, landmarks, main.economy.reputation, heliport_pos
+	)
+	main.hq_overlay.show_morning_prep(_build_hq_morning_state())
+	sync_kneeboard_m4()
+
+
+func start_live_shift_from_config(config: Dictionary) -> bool:
+	if main.shift_director == null or main.fleet_manager == null:
+		return false
+	var ac_id := String(config.get("aircraft_id", main.fleet_manager.active_aircraft_id))
+	if not main.fleet_manager.is_airworthy(ac_id):
+		ac_id = _first_airworthy_aircraft_id()
+	if ac_id.is_empty():
+		return false
+
+	main.fleet_manager.select_aircraft(ac_id)
+	var rig_id := String(config.get("rig_id", "belly_hook"))
+	main.fleet_manager.set_assigned_rig(ac_id, rig_id)
+
+	var fuel_frac := clampf(float(config.get("fuel_fraction", fuel_fraction_pref)), 0.15, 1.0)
+	fuel_fraction_pref = fuel_frac
+	var spec := main.fleet_manager.get_spec(ac_id)
+	var fuel_cap := spec.fuel_capacity_kg if spec != null else 426.0
+	var fuel_kg := fuel_cap * fuel_frac
+	main.fleet_manager.set_fuel_kg(ac_id, fuel_kg)
+
+	var cfg_routes: Variant = config.get("ai_routes", {})
+	if cfg_routes is Dictionary:
+		for key in (cfg_routes as Dictionary).keys():
+			ai_routes[String(key)] = String((cfg_routes as Dictionary)[key])
+	ai_routes[ac_id] = "none"
+
+	_switch_active_helicopter(ac_id, fuel_frac)
+	M4PayloadBuilder.apply_rig_to_winch(main.winch_controller, rig_id)
+
+	var initial_contract := _pick_initial_contract_for_rig(rig_id)
+	var initial_id := String(initial_contract.get("contract_id", ""))
+	var started := main.shift_director.start_live_shift({
+		"day_index": main.economy.day_index,
+		"aircraft_id": ac_id,
+		"rig_id": rig_id,
+		"fuel_capacity_kg": fuel_cap,
+		"fuel_kg": fuel_kg,
+		"airworthy_ship_count": main.fleet_manager.get_airworthy_aircraft_ids().size(),
+		"standby_rescue_crew": M4PayloadBuilder.has_standby_rescue_capacity(
+			main.fleet_manager, main.staff_roster, ai_routes
+		),
+		"standby_crew_label": M4PayloadBuilder.get_standby_crew_label(
+			main.fleet_manager, main.staff_roster, ai_routes, main.brand
+		),
+		"reputations": main.economy.reputation,
+		"heliport_pos": _get_current_heliport_pos(),
+		"initial_contract_id": initial_id,
+	})
+	if started:
+		_launch_configured_ai_sorties()
+		sync_kneeboard_m4()
+	return started
+
+
+func request_pad_refuel() -> Dictionary:
+	if main.shift_director == null or main.heli == null or main.heli.spec == null:
+		return {"ok": false, "reason": "Aircraft unavailable."}
+	var cap := main.heli.spec.fuel_capacity_kg
+	var price_per_kg := main.economy.get_fuel_price_per_kg_chf()
+	var res := main.shift_director.service_refuel_on_pad(main.heli.fuel_kg, cap, price_per_kg)
+	if bool(res.get("ok", false)):
+		var added_kg := float(res.get("added_kg", 0.0))
+		var cost := main.economy.record_fuel_cost(added_kg)
+		main.fleet_manager.set_fuel_kg(main.fleet_manager.active_aircraft_id, cap)
+		main.heli.fuel_kg = cap
+		main.heli.mass = main.heli.spec.get_default_payload_mass_kg(1.0)
+		fuel_fraction_pref = 1.0
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout(
+				"Pad Service: Refueled +%.0f kg (CHF %d) at %s."
+				% [added_kg, cost, String(res.get("pad_id", "Pad"))],
+				3.5
+			)
+		sync_kneeboard_m4()
+	elif main.kneeboard != null:
+		main.kneeboard.show_radio_callout(String(res.get("reason", "Refuel unavailable.")), 3.0)
+	return res
+
+
+func request_pad_rig_swap(rig_id: String) -> Dictionary:
+	if main.shift_director == null:
+		return {"ok": false, "reason": "Shift director unavailable."}
+	var res := main.shift_director.service_swap_rig_on_pad(rig_id)
+	if bool(res.get("ok", false)):
+		main.fleet_manager.set_assigned_rig(main.fleet_manager.active_aircraft_id, rig_id)
+		M4PayloadBuilder.apply_rig_to_winch(main.winch_controller, rig_id)
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout("Pad Crew: Rig swapped to %s." % rig_id, 3.0)
+		sync_kneeboard_m4()
+	elif main.kneeboard != null:
+		main.kneeboard.show_radio_callout(String(res.get("reason", "Rig swap unavailable.")), 3.0)
+	return res
+
+
+func accept_rescue_divert() -> Dictionary:
+	if main.shift_director == null:
+		return {"ok": false, "reason": "Shift director unavailable."}
+	var res := main.shift_director.resolve_interrupt_divert()
+	if bool(res.get("ok", false)):
+		main.economy.adjust_reputation(
+			ShiftContractBoard.PILLAR_RESCUE,
+			float(res.get("reputation_delta", 0.0))
+		)
+		if main.kneeboard != null:
+			if main.kneeboard.m4_extension != null:
+				main.kneeboard.m4_extension.clear_rescue_interrupt()
+			main.kneeboard.show_radio_callout(
+				"DIVERTED TO RESCUE: %s — Side Hoist armed!" % String(res.get("site_name", "")),
+				4.5
+			)
+		sync_kneeboard_m4()
+	return res
+
+
+func dispatch_rescue_ai() -> Dictionary:
+	if main.shift_director == null or main.rescue_interrupt_controller == null:
+		return {"ok": false, "reason": "Rescue controller unavailable."}
+	var active_irq := main.rescue_interrupt_controller.get_active_interrupt()
+	var target_pos: Vector3 = active_irq.get("target_pos", ProvingGroundBuilder.CLIFF_LEDGE_POS)
+	var standby_ac := M4PayloadBuilder.find_standby_rescue_aircraft_id(
+		main.fleet_manager, ai_routes
+	)
+	var has_standby := (
+		not standby_ac.is_empty()
+		and M4PayloadBuilder.has_standby_rescue_capacity(
+			main.fleet_manager, main.staff_roster, ai_routes
+		)
+	)
+	var res := main.shift_director.resolve_interrupt_dispatch_ai(
+		has_standby,
+		M4PayloadBuilder.get_standby_crew_label(
+			main.fleet_manager, main.staff_roster, ai_routes, main.brand
+		)
+	)
+	if bool(res.get("ok", false)):
+		main.economy.record_ai_sortie_revenue(int(res.get("payout_chf", 0)))
+		main.economy.adjust_reputation(
+			ShiftContractBoard.PILLAR_RESCUE,
+			float(res.get("reputation_delta", 0.0))
+		)
+		if main.ai_fleet != null and not standby_ac.is_empty():
+			var scramble_id := main.ai_fleet.scramble_ai_rescue(
+				standby_ac, target_pos, main.brand
+			)
+			active_ai_sorties[standby_ac] = scramble_id
+		if main.kneeboard != null:
+			if main.kneeboard.m4_extension != null:
+				main.kneeboard.m4_extension.clear_rescue_interrupt()
+			main.kneeboard.show_radio_callout(
+				"AI RESCUE SCRAMBLED: %s en route to %s!"
+				% [main.brand.get_registration(standby_ac), String(res.get("site_name", ""))],
+				4.5
+			)
+		sync_kneeboard_m4()
+	elif main.kneeboard != null:
+		main.kneeboard.show_radio_callout(
+			String(res.get("reason", "No standby rescue crew available.")), 3.5
+		)
+	return res
+
+
+func decline_rescue_interrupt() -> Dictionary:
+	if main.shift_director == null:
+		return {"ok": false, "reason": "Shift director unavailable."}
+	var res := main.shift_director.resolve_interrupt_decline()
+	if bool(res.get("ok", false)):
+		var rep_delta := float(res.get("reputation_delta", -8.0))
+		main.economy.adjust_reputation(ShiftContractBoard.PILLAR_RESCUE, rep_delta)
+		if main.kneeboard != null:
+			if main.kneeboard.m4_extension != null:
+				main.kneeboard.m4_extension.clear_rescue_interrupt()
+			main.kneeboard.show_radio_callout(
+				"Emergency rescue declined (Rescue Rep %+.1f)." % rep_delta, 4.0
+			)
+		sync_kneeboard_m4()
+	return res
+
+
+func on_kneeboard_job_dispatch_requested(job_id: int) -> void:
+	if (
+		main.shift_director != null
+		and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
+	):
+		for contract in main.shift_contract_board.get_available_contracts():
+			if int(contract.get("job_type", 0)) == job_id:
+				main.shift_director.activate_contract(contract)
+				return
+	if main.winch_controller != null:
+		main.winch_controller.dispatch_job(job_id)
+
+
+func on_heli_reset() -> void:
+	if main.shift_director != null and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
+		if main.fleet_manager != null and main.heli != null and main.heli.spec != null:
+			var ship := main.fleet_manager.get_aircraft(main.fleet_manager.active_aircraft_id)
+			if not ship.is_empty():
+				var cap := main.heli.spec.fuel_capacity_kg
+				var ship_fuel := float(ship.get("fuel_kg", cap * 0.65))
+				main.heli.fuel_kg = clampf(ship_fuel, 0.0, cap)
+				var frac := main.heli.fuel_kg / maxf(cap, 1.0)
+				main.heli.mass = main.heli.spec.get_default_payload_mass_kg(frac)
+		sync_kneeboard_m4()
+
+
+func handle_live_shift_crash() -> void:
+	var dmg_summary := M4PayloadBuilder.collect_crash_damage_summary(main.winch_controller)
+	var active_ac := main.fleet_manager.active_aircraft_id
+	var fleet_dmg := main.economy.apply_flight_damage(active_ac, dmg_summary)
+	var crash_res := main.shift_director.on_helicopter_crashed(dmg_summary)
+	if String(crash_res.get("recovery_action", "")) == "end_shift_no_airworthy_ship":
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout(
+				"AIRCRAFT GROUNDED — No airworthy ships left; Evening Ledger opened.", 6.0
+			)
+		return
+	var next_ac := _first_airworthy_aircraft_id()
+	if not next_ac.is_empty():
+		main.fleet_manager.select_aircraft(next_ac)
+		ai_routes[next_ac] = "none"
+		if active_ai_sorties.has(next_ac) and main.ai_fleet != null:
+			main.ai_fleet.cancel_sortie(String(active_ai_sorties[next_ac]))
+			active_ai_sorties.erase(next_ac)
+		var ship := main.fleet_manager.get_aircraft(next_ac)
+		var spec := main.fleet_manager.get_spec(next_ac)
+		var cap := spec.fuel_capacity_kg if spec != null else 426.0
+		var frac := clampf(float(ship.get("fuel_kg", cap * 0.65)) / cap, 0.15, 1.0)
+		_switch_active_helicopter(next_ac, frac)
+		main.shift_director.active_aircraft_id = next_ac
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout(
+				"AIRCRAFT GROUNDED (%d d) — Press R / Reset to fly %s." % [
+					int(fleet_dmg.get("grounded_days_remaining", 2)),
+					main.brand.get_registration(next_ac),
+				],
+				8.0
+			)
+	sync_kneeboard_m4()
+
+
+func sync_kneeboard_m4() -> void:
+	if (
+		main == null
+		or main.kneeboard == null
+		or main.kneeboard.m4_extension == null
+		or main.shift_director == null
+	):
+		return
+	main.kneeboard.m4_extension.update_shift_state(
+		M4PayloadBuilder.build_kneeboard_shift_state(
+			main.shift_director,
+			main.economy,
+			main.heli,
+			main.ai_fleet,
+			active_ai_sorties,
+			ai_routes
+		)
+	)
+
+
+func _on_hq_start_shift_requested(config: Dictionary) -> void:
+	if main.hq_overlay != null:
+		main.hq_overlay.hide_overlay()
+	start_live_shift_from_config(config)
+
+
+func _on_hq_free_flight_requested() -> void:
+	if main.hq_overlay != null:
+		main.hq_overlay.hide_overlay()
+	if main.ai_fleet != null:
+		main.ai_fleet.clear_all_sorties()
+	active_ai_sorties.clear()
+	if main.shift_director != null:
+		main.shift_director.enter_free_flight()
+	sync_kneeboard_m4()
+	if main.kneeboard != null:
+		main.kneeboard.show_radio_callout("Free Flight / Training Mode — zero crash penalty.", 3.5)
+
+
+func _on_hq_aircraft_selected(aircraft_id: String) -> void:
+	if not main.fleet_manager.select_aircraft(aircraft_id):
+		return
+	ai_routes[aircraft_id] = "none"
+	for member in main.staff_roster.get_all_staff():
+		if String(member.get("assigned_aircraft_id", "")) == aircraft_id:
+			main.staff_roster.unassign_staff(String(member["id"]), main.fleet_manager)
+	var ship := main.fleet_manager.get_aircraft(aircraft_id)
+	var spec := main.fleet_manager.get_spec(aircraft_id)
+	var cap := spec.fuel_capacity_kg if spec != null else 426.0
+	var frac := clampf(float(ship.get("fuel_kg", cap * fuel_fraction_pref)) / cap, 0.15, 1.0)
+	fuel_fraction_pref = frac
+	_switch_active_helicopter(aircraft_id, frac)
+	main.shift_director.active_aircraft_id = aircraft_id
+	main.shift_director.active_rig_id = String(ship.get("assigned_rig", "belly_hook"))
+	main.shift_director.active_fuel_capacity_kg = cap
+	main.shift_director.active_fuel_kg = main.heli.fuel_kg
+	sync_kneeboard_m4()
+
+
+func _on_hq_aircraft_purchase_requested(aircraft_id: String) -> void:
+	var res := main.economy.purchase_aircraft(aircraft_id)
+	if bool(res.get("ok", false)):
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout(
+				"%s acquired %s (%s)!" % [
+					main.brand.company_name,
+					main.brand.get_aircraft_name(aircraft_id),
+					main.brand.get_registration(aircraft_id),
+				],
+				3.5
+			)
+		main.hq_overlay.show_morning_prep(_build_hq_morning_state())
+	elif main.kneeboard != null:
+		main.kneeboard.show_radio_callout(String(res.get("reason", "Purchase unavailable.")), 3.5)
+
+
+func _on_hq_rig_selected(rig_id: String) -> void:
+	main.fleet_manager.set_assigned_rig(main.fleet_manager.active_aircraft_id, rig_id)
+	main.shift_director.active_rig_id = rig_id
+	M4PayloadBuilder.apply_rig_to_winch(main.winch_controller, rig_id)
+	sync_kneeboard_m4()
+
+
+func _on_hq_fuel_fraction_changed(fuel_fraction: float) -> void:
+	fuel_fraction_pref = clampf(fuel_fraction, 0.15, 1.0)
+	if main.heli != null and main.heli.spec != null:
+		var target_kg := main.heli.spec.fuel_capacity_kg * fuel_fraction_pref
+		main.fleet_manager.set_fuel_kg(main.fleet_manager.active_aircraft_id, target_kg)
+		main.heli.fuel_kg = target_kg
+		main.heli.mass = main.heli.spec.get_default_payload_mass_kg(fuel_fraction_pref)
+		main.shift_director.active_fuel_kg = target_kg
+	sync_kneeboard_m4()
+
+
+func _on_hq_staff_hire_requested(role: String) -> void:
+	var hire_cost := int(HqShiftOverlay.DEFAULT_HIRE_COSTS.get(role, 1200))
+	if main.economy.balance_chf < hire_cost:
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout(
+				"Insufficient funds to hire %s (CHF %d)." % [role, hire_cost], 3.5
+			)
+		return
+	main.economy.balance_chf -= hire_cost
+	var member := main.staff_roster.hire_staff(role)
+	if main.kneeboard != null and not member.is_empty():
+		main.kneeboard.show_radio_callout(
+			"Hired %s (%s) — CHF %d." % [String(member["name"]), role, hire_cost], 3.5
+		)
+	main.hq_overlay.show_morning_prep(_build_hq_morning_state())
+
+
+func _on_hq_ai_route_assigned(aircraft_id: String, route_kind: String) -> void:
+	ai_routes[aircraft_id] = route_kind
+	M4PayloadBuilder.sync_staff_to_ai_route(
+		main.staff_roster, main.fleet_manager, aircraft_id, route_kind
+	)
+	sync_kneeboard_m4()
+
+
+func _on_hq_upgrade_requested(upgrade_id: String) -> void:
+	var res := main.economy.purchase_upgrade(upgrade_id)
+	if bool(res.get("ok", false)):
+		if main.kneeboard != null:
+			main.kneeboard.show_radio_callout(
+				"Upgraded %s to Lv.%d." % [upgrade_id, int(res.get("new_level", 1))], 3.5
+			)
+		main.hq_overlay.show_morning_prep(_build_hq_morning_state())
+	elif main.kneeboard != null:
+		main.kneeboard.show_radio_callout(String(res.get("reason", "Upgrade unavailable.")), 3.5)
+
+
+func _on_hq_advance_day_requested() -> void:
+	if main.hq_overlay != null:
+		main.hq_overlay.hide_overlay()
+	open_morning_hq_prep()
+
+
+func _on_shift_phase_changed(new_phase: int, payload: Dictionary) -> void:
+	if new_phase == ShiftDirector.Phase.EVENING_LEDGER:
+		last_shift_ledger = payload.duplicate(true)
+		if main.ai_fleet != null:
+			main.ai_fleet.clear_all_sorties()
+		active_ai_sorties.clear()
+		var econ_ledger := main.economy.settle_evening_ledger(
+			main.fleet_manager, main.staff_roster
+		)
+		last_evening_ui_ledger = M4PayloadBuilder.build_evening_ui_ledger(
+			econ_ledger, last_shift_ledger, main.fleet_manager, main.brand
+		)
+		if main.hq_overlay != null:
+			main.hq_overlay.show_evening_ledger(last_evening_ui_ledger)
+	sync_kneeboard_m4()
+
+
+func _on_shift_clock_updated(hours: float) -> void:
+	if (
+		main.shift_director != null
+		and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
+		and main.active_world_name == AirZermattMain.WORLD_STYLIZED
+		and main.stylized_world != null
+		and main.stylized_world.day_night_controller != null
+	):
+		main.stylized_world.day_night_controller.set_time_of_day_hours(hours)
+
+
+func _on_shift_contract_activated(contract: Dictionary) -> void:
+	if main.winch_controller == null or main.winch_controller.mission_spawner == null:
+		return
+	main.shift_contract_board.configure_mission_spawner(
+		main.winch_controller.mission_spawner, contract
+	)
+	var job_type := int(contract.get("job_type", ProvingJobs.JobType.VIP_SIGHTSEEING))
+	main.winch_controller.dispatch_job(job_type)
+	if main.winch_controller.mission_spawner.jobs != null:
+		main.winch_controller.mission_spawner.jobs.base_payout_chf = int(
+			contract.get("base_payout_chf", 1800)
+		)
+	if main.kneeboard != null:
+		main.kneeboard.show_radio_callout(
+			"Contract Active: %s" % String(contract.get("title", "Mission")), 4.0
+		)
+	sync_kneeboard_m4()
+
+
+func _on_shift_contract_finished(_outcome: Dictionary) -> void:
+	sync_kneeboard_m4()
+
+
+func _on_pad_service_changed(available: bool, pad_id: String) -> void:
+	if main.kneeboard != null and main.kneeboard.m4_extension != null:
+		main.kneeboard.m4_extension.set_pad_service_available(available, pad_id)
+
+
+func _on_proving_job_completed(job_type: int, summary: Dictionary) -> void:
+	if (
+		main.shift_director == null
+		or main.shift_director.phase != ShiftDirector.Phase.LIVE_SHIFT
+	):
+		return
+	if not main.shift_director.has_active_contract():
+		return
+	var comfort := float(summary.get("comfort_score", 100.0))
+	var comfort_mult := (
+		clampf(0.5 + 0.5 * (comfort / 100.0), 0.5, 1.0)
+		if job_type in [ProvingJobs.JobType.VIP_SIGHTSEEING, ProvingJobs.JobType.SIDE_HOIST_RESCUE]
+		else 1.0
+	)
+	var outcome := main.shift_director.complete_active_contract({
+		"payout_multiplier": float(summary.get("payout_multiplier", 1.0)),
+		"comfort_multiplier": comfort_mult,
+		"grade": String(summary.get("grade", "S")),
+	})
+	if bool(outcome.get("ok", false)):
+		main.economy.record_contract_revenue(
+			int(outcome.get("payout_chf", 0)),
+			String(outcome.get("reputation_pillar", "")),
+			float(outcome.get("reputation_delta", 0.0))
+		)
+		main.economy.apply_flight_damage(main.fleet_manager.active_aircraft_id, summary)
+	sync_kneeboard_m4()
+
+
+func _on_proving_job_failed(_job_type: int, reason: String, summary: Dictionary) -> void:
+	if (
+		main.shift_director == null
+		or main.shift_director.phase != ShiftDirector.Phase.LIVE_SHIFT
+	):
+		return
+	if bool(summary.get("crashed", false)):
+		return
+	if main.shift_director.has_active_contract():
+		var outcome := main.shift_director.fail_active_contract(reason, summary)
+		main.economy.adjust_reputation(
+			String(outcome.get("reputation_pillar", "")),
+			float(outcome.get("reputation_delta", -2.5))
+		)
+		main.economy.apply_flight_damage(main.fleet_manager.active_aircraft_id, summary)
+	sync_kneeboard_m4()
+
+
+func _on_rescue_pager_triggered(interrupt: Dictionary) -> void:
+	if main.kneeboard == null:
+		return
+	var ui_irq := interrupt.duplicate(true)
+	ui_irq["has_standby_crew"] = M4PayloadBuilder.has_standby_rescue_capacity(
+		main.fleet_manager, main.staff_roster, ai_routes
+	)
+	ui_irq["seconds_remaining"] = float(interrupt.get("remaining_s", 90.0))
+	if main.kneeboard.m4_extension != null:
+		main.kneeboard.m4_extension.set_rescue_interrupt(ui_irq)
+	main.kneeboard.show_radio_callout(
+		"EMERGENCY PAGER: %s — Open Kneeboard to Divert or Dispatch AI!"
+		% String(interrupt.get("site_name", "Alpine Sector")),
+		6.0
+	)
+
+
+func _on_rescue_pager_timer_updated(remaining_s: float, _interrupt_id: String) -> void:
+	if main.kneeboard != null and main.kneeboard.m4_extension != null:
+		main.kneeboard.m4_extension.update_rescue_countdown(remaining_s)
+
+
+func _on_rescue_pager_resolved(resolution: String, result: Dictionary) -> void:
+	if resolution == RescueInterruptController.RESOLUTION_EXPIRED:
+		var rep_delta := float(result.get("reputation_delta", -8.0))
+		main.economy.adjust_reputation(ShiftContractBoard.PILLAR_RESCUE, rep_delta)
+		if main.kneeboard != null:
+			if main.kneeboard.m4_extension != null:
+				main.kneeboard.m4_extension.clear_rescue_interrupt()
+			main.kneeboard.show_radio_callout(
+				"Emergency pager expired — Rescue Rep %+.1f." % rep_delta, 4.5
+			)
+		sync_kneeboard_m4()
+
+
+func _on_ai_sortie_completed(
+	sortie_id: String,
+	aircraft_id: String,
+	payout_chf: int,
+	wear_hours: float
+) -> void:
+	var ship := main.fleet_manager.get_aircraft(aircraft_id)
+	if not ship.is_empty():
+		ship["wear_hours"] = float(ship.get("wear_hours", 0.0)) + wear_hours
+	if main.shift_director != null and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
+		if not ("ai_rescue_" in sortie_id) and String(ship.get("assigned_ai_crew_id", "")).is_empty():
+			main.economy.record_ai_sortie_revenue(payout_chf)
+		sync_kneeboard_m4()
+
+
+func _switch_active_helicopter(aircraft_id: String, fuel_fraction: float) -> void:
+	if main.heli == null:
+		return
+	if main.heli.is_crashed:
+		main.heli.reset_to_pad()
+	HeliAirframeSwitcher.switch_heli_airframe(main.heli, aircraft_id, main.brand, fuel_fraction)
+
+
+func _launch_configured_ai_sorties() -> void:
+	if main.ai_fleet == null or main.fleet_manager == null:
+		return
+	main.ai_fleet.clear_all_sorties()
+	active_ai_sorties.clear()
+	for ac_id in FleetManager.ROSTER_ORDER:
+		if ac_id == main.fleet_manager.active_aircraft_id:
+			continue
+		if not main.fleet_manager.is_airworthy(ac_id):
+			continue
+		var route := String(ai_routes.get(ac_id, "none"))
+		if route == "tourism":
+			active_ai_sorties[ac_id] = main.ai_fleet.spawn_sortie(ac_id, "tourism", true)
+		elif route == "cargo":
+			active_ai_sorties[ac_id] = main.ai_fleet.spawn_sortie(ac_id, "supply", true)
+
+
+func _pick_initial_contract_for_rig(rig_id: String) -> Dictionary:
+	var avail := main.shift_contract_board.get_available_contracts()
+	for contract in avail:
+		if String(contract.get("required_rig", "")) == rig_id:
+			return contract
+	return avail[0] if not avail.is_empty() else {}
+
+
+func _first_airworthy_aircraft_id() -> String:
+	var airworthy := main.fleet_manager.get_airworthy_aircraft_ids()
+	return airworthy[0] if not airworthy.is_empty() else ""
+
+
+func _get_current_landmarks() -> Array:
+	if main.active_world_name == AirZermattMain.WORLD_STYLIZED and main.stylized_world != null:
+		return main.stylized_world.get_landmarks()
+	if main.proving_ground != null:
+		return main.proving_ground.get_landmarks()
+	return []
+
+
+func _get_current_heliport_pos() -> Vector3:
+	if main.active_world_name == AirZermattMain.WORLD_STYLIZED and main.stylized_world != null:
+		return main.stylized_world.heliport_position
+	if main.proving_ground != null:
+		var pads := main.proving_ground.get_pads()
+		var xf: Transform3D = pads.get(
+			"valley_heliport", Transform3D(Basis.IDENTITY, ProvingGroundBuilder.VALLEY_PAD_POS)
+		)
+		return xf.origin
+	return ProvingGroundBuilder.VALLEY_PAD_POS
+
+
+func _build_hq_morning_state() -> Dictionary:
+	var wf := (
+		main.stylized_world.wind_field
+		if main.active_world_name == AirZermattMain.WORLD_STYLIZED and main.stylized_world != null
+		else (main.proving_ground.wind_field if main.proving_ground != null else WindField.new())
+	)
+	var wind_vec := wf.sample_wind(_get_current_heliport_pos(), 0.0) if wf != null else Vector3.ZERO
+	return M4PayloadBuilder.build_hq_morning_state(
+		main.economy,
+		main.fleet_manager,
+		main.staff_roster,
+		ai_routes,
+		fuel_fraction_pref,
+		wind_vec
+	)

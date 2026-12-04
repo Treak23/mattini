@@ -21,6 +21,7 @@ signal external_fov_changed(fov_deg: float)
 signal follow_cam_altimeter_changed(enabled: bool)
 signal graphics_quality_changed(quality_name: String)
 signal controller_mappings_changed
+signal hq_operations_requested
 
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
 const TIME_PRESETS := [
@@ -80,6 +81,7 @@ var _sfx_toggle_button: Button
 var _sfx_volume_label: Label
 var _sfx_volume_slider: HSlider
 var _quit_button: Button
+var _hq_operations_button: Button
 var _controller_settings_button: Button
 
 var _time_passing_button: Button
@@ -327,6 +329,11 @@ func _on_reset_pressed() -> void:
 func _on_switch_world_pressed() -> void:
 	set_paused(false)
 	world_switch_requested.emit()
+
+
+func _on_hq_operations_pressed() -> void:
+	set_paused(false)
+	hq_operations_requested.emit()
 
 
 func _on_sas_toggle_pressed() -> void:
@@ -614,6 +621,12 @@ func _build_flight_actions(parent: VBoxContainer) -> void:
 	_switch_world_button.pressed.connect(_on_switch_world_pressed)
 	parent.add_child(_switch_world_button)
 
+	_hq_operations_button = _make_button(
+		"HqOperationsButton", "HQ Operations / Fleet & Shift..."
+	)
+	_hq_operations_button.pressed.connect(_on_hq_operations_pressed)
+	parent.add_child(_hq_operations_button)
+
 	_sas_toggle_button = _make_button("SasToggleButton", "SAS Flight Mode: ASSISTED (ON)")
 	_sas_toggle_button.pressed.connect(_on_sas_toggle_pressed)
 	parent.add_child(_sas_toggle_button)
@@ -788,6 +801,10 @@ func is_controller_settings_open() -> bool:
 
 func get_controller_panel() -> ControllerSettingsPanel:
 	return _controller_panel
+
+
+func get_hq_operations_button() -> Button:
+	return _hq_operations_button
 
 
 func _open_controller_settings() -> void:

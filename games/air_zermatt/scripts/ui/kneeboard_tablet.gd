@@ -16,6 +16,7 @@ var target_heli: HeliBody
 var brand: BrandCatalog
 var world_label_text: String = "Alpine Proving Ground"
 var landmarks: Array[Dictionary] = []
+var m4_extension: KneeboardM4Extension = null
 
 var _tablet_panel: PanelContainer
 var _header_label: Label
@@ -151,6 +152,10 @@ func get_world_switch_button() -> Button:
 	return _world_switch_button
 
 
+func get_m4_extension() -> KneeboardM4Extension:
+	return m4_extension
+
+
 func set_world_switch_state(world_name: String, can_switch_to_stylized: bool) -> void:
 	if world_name == "stylized_zermatt":
 		world_label_text = "Stylized Zermatt Valley"
@@ -249,9 +254,9 @@ func _build_ui() -> void:
 	_tablet_panel = PanelContainer.new()
 	_tablet_panel.name = "KneeboardPanel"
 	_tablet_panel.anchor_left = 0.04
-	_tablet_panel.anchor_top = 0.08
-	_tablet_panel.anchor_right = 0.44
-	_tablet_panel.anchor_bottom = 0.72
+	_tablet_panel.anchor_top = 0.04
+	_tablet_panel.anchor_right = 0.48
+	_tablet_panel.anchor_bottom = 0.88
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.08, 0.10, 0.13, 0.92)
@@ -325,6 +330,10 @@ func _build_ui() -> void:
 	_world_switch_button.text = "F2: Switch World"
 	_world_switch_button.pressed.connect(func() -> void: world_switch_requested.emit())
 	vbox.add_child(_world_switch_button)
+
+	m4_extension = KneeboardM4Extension.new()
+	m4_extension.brand = brand
+	vbox.add_child(m4_extension)
 
 	_nav_label = Label.new()
 	_nav_label.add_theme_font_size_override("font_size", 14)

@@ -26,6 +26,15 @@ var audio_synth: HeliAudioSynth
 var music_player: MusicPlayer
 var intro_sequence: IntroSequence
 var winch_controller: WinchController
+var economy: CompanyEconomy
+var fleet_manager: FleetManager
+var staff_roster: StaffRoster
+var shift_director: ShiftDirector
+var shift_contract_board: ShiftContractBoard
+var rescue_interrupt_controller: RescueInterruptController
+var ai_fleet: AIFleetSpline
+var hq_overlay: HqShiftOverlay
+var m4_bridge: M4OpsBridge
 var active_world_name: String = WORLD_PROVING_GROUND
 var has_stylized_manifest: bool = false
 
@@ -94,6 +103,12 @@ func _ready() -> void:
 		winch_controller.name = "WinchController"
 		add_child(winch_controller)
 	winch_controller.setup(heli, camera_rig, kneeboard, WindField.new(), Callable())
+	if kneeboard.job_dispatch_requested.is_connected(winch_controller.dispatch_job):
+		kneeboard.job_dispatch_requested.disconnect(winch_controller.dispatch_job)
+	if not kneeboard.job_dispatch_requested.is_connected(_on_kneeboard_job_dispatch_requested):
+		kneeboard.job_dispatch_requested.connect(_on_kneeboard_job_dispatch_requested)
+
+	_init_m4_systems()
 
 	heli.sas_changed.connect(_on_sas_changed)
 	heli.searchlight_changed.connect(_on_searchlight_changed)
@@ -178,6 +193,7 @@ func _process(_delta: float) -> void:
 			pause_menu.set_time_scale(dnc.time_scale)
 		if pause_menu.time_passing_enabled != dnc.time_passing:
 			pause_menu.set_time_passing(dnc.time_passing)
+	_step_m4_shift(_delta)
 	_update_cursor_capture()
 
 
@@ -237,6 +253,12 @@ func switch_to_world(target_world: String) -> bool:
 		if pause_menu != null:
 			pause_menu.set_world_name(WORLD_STYLIZED)
 		_sync_pause_menu_world_nodes()
+		_configure_m4_world_context(
+			stylized_world.heliport_position,
+			stylized_world.get_landmarks(),
+			func(x: float, z: float) -> float:
+				return stylized_world.sample_height_at_pos(Vector3(x, 0.0, z))
+		)
 		var reg := brand.get_registration(heli.spec.id)
 		kneeboard.show_radio_callout(
 			"%s Dispatch: %s cleared at %s (1,620 m)."
@@ -281,6 +303,11 @@ func switch_to_world(target_world: String) -> bool:
 	if pause_menu != null:
 		pause_menu.set_world_name(WORLD_PROVING_GROUND)
 	_sync_pause_menu_world_nodes()
+	_configure_m4_world_context(
+		valley_xf.origin,
+		pg_landmarks,
+		Callable(ProvingGroundBuilder, "sample_height_at")
+	)
 	var reg_pg := brand.get_registration(heli.spec.id)
 	kneeboard.show_radio_callout(
 		"%s Dispatch: %s cleared at Alpine Proving Ground (1,620 m)."
@@ -299,6 +326,8 @@ func _wire_pause_menu() -> void:
 		pause_menu.reset_requested.connect(heli.reset_to_pad)
 	if not pause_menu.world_switch_requested.is_connected(toggle_world):
 		pause_menu.world_switch_requested.connect(toggle_world)
+	if not pause_menu.hq_operations_requested.is_connected(open_hq_operations):
+		pause_menu.hq_operations_requested.connect(open_hq_operations)
 	if not pause_menu.sas_toggle_requested.is_connected(heli.toggle_sas):
 		pause_menu.sas_toggle_requested.connect(heli.toggle_sas)
 	if not pause_menu.audio_muted_changed.is_connected(_on_pause_audio_muted_changed):
@@ -477,6 +506,12 @@ func _on_heli_crashed(_world_pos: Vector3, _reason: String) -> void:
 		audio_synth.play_crash_explosion()
 	if camera_rig != null:
 		camera_rig.set_crash_focus(true)
+	if shift_director != null and shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
+		if m4_bridge != null:
+			m4_bridge.handle_live_shift_crash()
+		return
+	if shift_director != null:
+		shift_director.on_helicopter_crashed({})
 	if kneeboard != null:
 		kneeboard.show_radio_callout(
 			"HELICOPTER DESTROYED — Press R / Reset to Respawn at Helipad", 10.0
@@ -487,6 +522,8 @@ func _on_heli_reset() -> void:
 	if camera_rig != null:
 		camera_rig.set_crash_focus(false)
 		camera_rig.recenter_look()
+	if m4_bridge != null:
+		m4_bridge.on_heli_reset()
 	if kneeboard != null:
 		kneeboard.show_radio_callout("Aircraft reset to active helipad.", 2.5)
 
@@ -549,11 +586,12 @@ func _update_cursor_capture() -> void:
 	if _is_headless_or_gut():
 		return
 	var pause_open := pause_menu != null and pause_menu.is_open()
+	var hq_open := hq_overlay != null and hq_overlay.is_open()
 	var kb_open := kneeboard != null and kneeboard.is_open()
 	var cockpit_click := camera_rig != null and camera_rig.is_cockpit_interact_active()
 	var desired := (
 		Input.MOUSE_MODE_VISIBLE
-		if (pause_open or kb_open or cockpit_click)
+		if (pause_open or hq_open or kb_open or cockpit_click)
 		else Input.MOUSE_MODE_CAPTURED
 	)
 	if Input.mouse_mode != desired:
@@ -570,3 +608,77 @@ func _is_headless_or_gut() -> bool:
 		if "gut" in arg.to_lower():
 			return true
 	return false
+
+
+func _init_m4_systems() -> void:
+	m4_bridge = get_node_or_null("M4OpsBridge") as M4OpsBridge
+	if m4_bridge == null:
+		m4_bridge = M4OpsBridge.new()
+		m4_bridge.name = "M4OpsBridge"
+		add_child(m4_bridge)
+	m4_bridge.setup(self)
+
+
+func _configure_m4_world_context(
+	heliport_pos: Vector3,
+	landmarks: Array,
+	height_query: Callable
+) -> void:
+	if m4_bridge != null:
+		m4_bridge.configure_world_context(heliport_pos, landmarks, height_query)
+
+
+func _step_m4_shift(delta: float) -> void:
+	if m4_bridge != null:
+		m4_bridge.step_shift(delta)
+
+
+func _on_kneeboard_job_dispatch_requested(job_id: int) -> void:
+	if m4_bridge != null:
+		m4_bridge.on_kneeboard_job_dispatch_requested(job_id)
+	elif winch_controller != null:
+		winch_controller.dispatch_job(job_id)
+
+
+func open_hq_operations() -> void:
+	if m4_bridge != null:
+		m4_bridge.open_hq_operations()
+
+
+func open_morning_hq_prep() -> void:
+	if m4_bridge != null:
+		m4_bridge.open_morning_hq_prep()
+
+
+func start_live_shift_from_config(config: Dictionary) -> bool:
+	return m4_bridge != null and m4_bridge.start_live_shift_from_config(config)
+
+
+func request_pad_refuel() -> Dictionary:
+	if m4_bridge != null:
+		return m4_bridge.request_pad_refuel()
+	return {"ok": false, "reason": "M4 bridge unavailable."}
+
+
+func request_pad_rig_swap(rig_id: String) -> Dictionary:
+	if m4_bridge != null:
+		return m4_bridge.request_pad_rig_swap(rig_id)
+	return {"ok": false, "reason": "M4 bridge unavailable."}
+
+
+func accept_rescue_divert() -> Dictionary:
+	if m4_bridge != null:
+		return m4_bridge.accept_rescue_divert()
+	return {"ok": false, "reason": "M4 bridge unavailable."}
+
+
+func dispatch_rescue_ai() -> Dictionary:
+	if m4_bridge != null:
+		return m4_bridge.dispatch_rescue_ai()
+	return {"ok": false, "reason": "M4 bridge unavailable."}
+
+
+func decline_rescue_interrupt() -> Dictionary:
+	if m4_bridge != null:
+		return m4_bridge.decline_rescue_interrupt()
+	return {"ok": false, "reason": "M4 bridge unavailable."}
