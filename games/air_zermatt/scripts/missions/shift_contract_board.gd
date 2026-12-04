@@ -10,6 +10,7 @@ const RIG_VIP := "vip"
 const RIG_BELLY_HOOK := "belly_hook"
 const RIG_BELLY_LONGLINE := "belly_longline"
 const RIG_SIDE_HOIST := "side_hoist"
+const RIG_SKI_BASKET := "ski_basket"
 
 const PILLAR_TOURISM := "tourism"
 const PILLAR_CONSTRUCTION := "construction"
@@ -73,8 +74,10 @@ static func get_pillar_for_job_type(job_type: int) -> String:
 
 static func get_required_rig_for_job_type(job_type: int) -> String:
 	match job_type:
-		ProvingJobs.JobType.VIP_SIGHTSEEING, ProvingJobs.JobType.HELI_SKI_DROP:
+		ProvingJobs.JobType.VIP_SIGHTSEEING:
 			return RIG_VIP
+		ProvingJobs.JobType.HELI_SKI_DROP:
+			return RIG_SKI_BASKET
 		ProvingJobs.JobType.HUT_SUPPLY, ProvingJobs.JobType.AVALANCHE_CONTROL:
 			return RIG_BELLY_HOOK
 		ProvingJobs.JobType.CONSTRUCTION_LONGLINE:
@@ -86,7 +89,7 @@ static func get_required_rig_for_job_type(job_type: int) -> String:
 
 static func to_proving_rig_id(rig_id: String) -> String:
 	match rig_id:
-		RIG_VIP:
+		RIG_VIP, RIG_SKI_BASKET:
 			return "none"
 		RIG_BELLY_HOOK, RIG_BELLY_LONGLINE:
 			return "belly"

@@ -8,6 +8,8 @@ const HOOK_PROXIMITY_M: float = 3.5
 var heli: HeliBody = null
 var camera_rig: CameraRig = null
 var kneeboard: KneeboardTablet = null
+var vhf_radio: VhfRadioComms = null
+var radio_audio: RadioAudioSynth = null
 var wind_field: WindField = null
 var terrain_height_query: Callable = Callable()
 
@@ -334,20 +336,32 @@ func _on_pickup_zone_completed(_zone_id: String) -> void:
 
 
 func _on_rig_hooked(load_body: CargoLoad, _rig_name: String) -> void:
-	if kneeboard != null and load_body != null:
-		kneeboard.show_radio_callout("Hooked: %s (%.0f kg)." % [load_body.load_name, load_body.mass], 3.0)
+	if radio_audio != null:
+		radio_audio.play_caution_chime("hook_latch")
+	if load_body != null:
+		_emit_radio_callout(
+			"Hooked: %s (%.0f kg)." % [load_body.load_name, load_body.mass],
+			3.0,
+			{"sender": "MARSHALLER"},
+		)
 
 
 func _on_rig_unhooked(load_body: CargoLoad, _rig_name: String) -> void:
-	if kneeboard != null and load_body != null:
-		kneeboard.show_radio_callout("Released: %s." % load_body.load_name, 3.0)
+	if radio_audio != null:
+		radio_audio.play_caution_chime("hook_latch")
+	if load_body != null:
+		_emit_radio_callout("Released: %s." % load_body.load_name, 3.0, {"sender": "MARSHALLER"})
 
 
 func _on_rig_jettisoned(load_body: CargoLoad, _rig_name: String) -> void:
 	if mission_spawner != null:
 		mission_spawner.jobs.notify_load_jettisoned()
-	if kneeboard != null and load_body != null:
-		kneeboard.show_radio_callout("EMERGENCY JETTISON: %s dropped!" % load_body.load_name, 4.0)
+	if load_body != null:
+		_emit_radio_callout(
+			"EMERGENCY JETTISON: %s dropped!" % load_body.load_name,
+			4.0,
+			{"sender": "DISPATCH", "priority": "emergency"},
+		)
 
 
 func _on_cargo_impact(speed_mps: float, _load_name: String) -> void:
@@ -356,13 +370,29 @@ func _on_cargo_impact(speed_mps: float, _load_name: String) -> void:
 
 
 func _on_radio_message(msg: String) -> void:
-	if kneeboard != null:
-		kneeboard.show_radio_callout(msg, 4.5)
+	_emit_radio_callout(msg, 4.5)
 
 
 func _on_damage_event(_sub: String, _sev: String, msg: String) -> void:
+	_emit_radio_callout(msg, 3.5, {"priority": "caution"})
+
+
+func _emit_radio_callout(text: String, duration_s: float, meta: Dictionary = {}) -> void:
 	if kneeboard != null:
-		kneeboard.show_radio_callout(msg, 3.5)
+		kneeboard.show_radio_callout(text, duration_s)
+	if vhf_radio != null and not text.strip_edges().is_empty():
+		var tx_meta := meta.duplicate(true)
+		if (
+			not tx_meta.has("target_pos")
+			and mission_spawner != null
+			and mission_spawner.jobs != null
+			and mission_spawner.jobs.status == ProvingJobs.JobStatus.ACTIVE
+		):
+			tx_meta["target_pos"] = mission_spawner.jobs.get_active_target_position()
+			tx_meta["target_label"] = mission_spawner.jobs.get_job_title(
+				mission_spawner.jobs.active_job
+			)
+		vhf_radio.transmit(text, duration_s, tx_meta)
 
 
 func _on_heli_reset() -> void:

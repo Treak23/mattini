@@ -8,9 +8,12 @@ const PROVING_GROUND_SCENE := preload("res://scenes/proving_ground.tscn")
 const H125_SCENE := preload("res://scenes/helicopters/h125.tscn")
 const WORLD_STYLIZED := "stylized_zermatt"
 const WORLD_PROVING_GROUND := "proving_ground"
+const DEFAULT_CAREER_SAVE_PATH := "user://air_zermatt_career.json"
 
 @export var manifest_path: String = "res://assets/generated/manifest.json"
 @export var verify_manifest_hashes: bool = false
+@export var career_save_path: String = DEFAULT_CAREER_SAVE_PATH
+@export var force_interactive: bool = false
 
 var world_config: AzWorldConfig
 var brand: BrandCatalog
@@ -22,7 +25,14 @@ var flight_hud: FlightHudOverlay
 var instruments: CockpitInstruments
 var kneeboard: KneeboardTablet
 var pause_menu: PauseMenu
+var title_overlay: TitleStartOverlay
+var heliport_ops_stage: HeliportOpsStage
 var audio_synth: HeliAudioSynth
+var radio_audio_synth: RadioAudioSynth
+var vhf_radio: VhfRadioComms
+var season_controller: SeasonController
+var rotor_wash_vfx: RotorWashVfx
+var site_approach_beacon: SiteApproachBeacon
 var music_player: MusicPlayer
 var intro_sequence: IntroSequence
 var winch_controller: WinchController
@@ -37,6 +47,12 @@ var hq_overlay: HqShiftOverlay
 var m4_bridge: M4OpsBridge
 var active_world_name: String = WORLD_PROVING_GROUND
 var has_stylized_manifest: bool = false
+
+var _sim_time_s: float = 0.0
+var _vhf_nav_pin_active: bool = false
+var _vhf_nav_pin_pos: Vector3 = Vector3.ZERO
+var _vhf_nav_pin_label: String = ""
+var _opened_settings_from_title: bool = false
 
 
 func _enter_tree() -> void:
@@ -91,6 +107,24 @@ func _ready() -> void:
 		add_child(audio_synth)
 	audio_synth.target_heli = heli
 
+	radio_audio_synth = get_node_or_null("RadioAudioSynth") as RadioAudioSynth
+	if radio_audio_synth == null:
+		radio_audio_synth = RadioAudioSynth.new()
+		radio_audio_synth.name = "RadioAudioSynth"
+		add_child(radio_audio_synth)
+
+	vhf_radio = get_node_or_null("VhfRadioComms") as VhfRadioComms
+	if vhf_radio == null:
+		vhf_radio = VhfRadioComms.new()
+		vhf_radio.name = "VhfRadioComms"
+		add_child(vhf_radio)
+	vhf_radio.radio_audio = radio_audio_synth
+	if not vhf_radio.nav_pin_requested.is_connected(_on_vhf_nav_pin_requested):
+		vhf_radio.nav_pin_requested.connect(_on_vhf_nav_pin_requested)
+	if not vhf_radio.radio_action_requested.is_connected(_on_vhf_radio_action_requested):
+		vhf_radio.radio_action_requested.connect(_on_vhf_radio_action_requested)
+	kneeboard.attach_radio_comms(vhf_radio)
+
 	music_player = get_node_or_null("MusicPlayer") as MusicPlayer
 	if music_player == null:
 		music_player = MusicPlayer.new()
@@ -102,11 +136,45 @@ func _ready() -> void:
 		winch_controller = WinchController.new()
 		winch_controller.name = "WinchController"
 		add_child(winch_controller)
+	winch_controller.vhf_radio = vhf_radio
+	winch_controller.radio_audio = radio_audio_synth
 	winch_controller.setup(heli, camera_rig, kneeboard, WindField.new(), Callable())
+	if winch_controller.mission_spawner != null and winch_controller.mission_spawner.jobs != null:
+		var jobs := winch_controller.mission_spawner.jobs
+		if not jobs.job_started.is_connected(_on_winch_job_started):
+			jobs.job_started.connect(_on_winch_job_started)
 	if kneeboard.job_dispatch_requested.is_connected(winch_controller.dispatch_job):
 		kneeboard.job_dispatch_requested.disconnect(winch_controller.dispatch_job)
 	if not kneeboard.job_dispatch_requested.is_connected(_on_kneeboard_job_dispatch_requested):
 		kneeboard.job_dispatch_requested.connect(_on_kneeboard_job_dispatch_requested)
+
+	season_controller = get_node_or_null("SeasonController") as SeasonController
+	if season_controller == null:
+		season_controller = SeasonController.new()
+		season_controller.name = "SeasonController"
+		add_child(season_controller)
+	if not season_controller.season_changed.is_connected(_on_season_changed):
+		season_controller.season_changed.connect(_on_season_changed)
+
+	heliport_ops_stage = get_node_or_null("HeliportOpsStage") as HeliportOpsStage
+	if heliport_ops_stage == null:
+		heliport_ops_stage = HeliportOpsStage.new()
+		heliport_ops_stage.name = "HeliportOpsStage"
+		add_child(heliport_ops_stage)
+
+	rotor_wash_vfx = get_node_or_null("RotorWashVfx") as RotorWashVfx
+	if rotor_wash_vfx == null:
+		rotor_wash_vfx = RotorWashVfx.new()
+		rotor_wash_vfx.name = "RotorWashVfx"
+		add_child(rotor_wash_vfx)
+	rotor_wash_vfx.target_heli = heli
+
+	site_approach_beacon = get_node_or_null("SiteApproachBeacon") as SiteApproachBeacon
+	if site_approach_beacon == null:
+		site_approach_beacon = SiteApproachBeacon.new()
+		site_approach_beacon.name = "SiteApproachBeacon"
+		add_child(site_approach_beacon)
+	site_approach_beacon.set_beacon_active(false)
 
 	_init_m4_systems()
 
@@ -126,11 +194,21 @@ func _ready() -> void:
 		add_child(pause_menu)
 	_wire_pause_menu()
 
+	title_overlay = get_node_or_null("TitleStartOverlay") as TitleStartOverlay
+	if title_overlay == null:
+		title_overlay = TitleStartOverlay.new()
+		title_overlay.name = "TitleStartOverlay"
+		title_overlay.brand = brand
+		add_child(title_overlay)
+	_wire_title_overlay()
+
 	has_stylized_manifest = _try_init_stylized_world()
 	if has_stylized_manifest:
 		switch_to_world(WORLD_STYLIZED)
 	else:
 		switch_to_world(WORLD_PROVING_GROUND)
+
+	set_season(SeasonController.MODE_AUTO_CAREER)
 
 	var steam_mapper := SteamControllerMapper.get_instance()
 	if steam_mapper != null and not steam_mapper.lizard_mode_hint_changed.is_connected(
@@ -146,7 +224,12 @@ func _ready() -> void:
 		add_child(intro_sequence)
 	if not intro_sequence.intro_finished.is_connected(_on_intro_finished):
 		intro_sequence.intro_finished.connect(_on_intro_finished)
-	intro_sequence.start_intro(heli, camera_rig)
+
+	show_title_start_screen(force_interactive)
+	if title_overlay != null and title_overlay.is_open():
+		intro_sequence.was_skipped = true
+	else:
+		intro_sequence.start_intro(heli, camera_rig)
 
 	_update_cursor_capture()
 
@@ -165,9 +248,11 @@ func _exit_tree() -> void:
 			proving_ground.free()
 
 
-func _process(_delta: float) -> void:
-	if instruments != null and heli != null:
-		var tel := heli.get_telemetry()
+func _process(delta: float) -> void:
+	_sim_time_s += maxf(delta, 0.0)
+	var tel: Dictionary = {}
+	if heli != null:
+		tel = heli.get_telemetry()
 		if active_world_name == WORLD_STYLIZED and stylized_world != null:
 			if stylized_world.day_night_controller != null:
 				tel["local_time_hours"] = stylized_world.day_night_controller.time_of_day_hours
@@ -179,8 +264,12 @@ func _process(_delta: float) -> void:
 				heli.global_position.x, heli.global_position.z
 			)
 			tel["agl_m"] = maxf(heli.global_position.y - pg_y, 0.0)
+	if instruments != null and heli != null:
 		_sync_instruments_target()
 		instruments.update_telemetry(tel)
+	M5OpsCoordinator.sync_vhf_clock(self)
+	M5OpsCoordinator.step_cockpit_warnings(self, delta, tel)
+	M5OpsCoordinator.step_rotor_wash_and_beacon(self, _sim_time_s)
 	if (
 		pause_menu != null
 		and not pause_menu.is_open()
@@ -193,7 +282,7 @@ func _process(_delta: float) -> void:
 			pause_menu.set_time_scale(dnc.time_scale)
 		if pause_menu.time_passing_enabled != dnc.time_passing:
 			pause_menu.set_time_passing(dnc.time_passing)
-	_step_m4_shift(_delta)
+	_step_m4_shift(delta)
 	_update_cursor_capture()
 
 
@@ -259,11 +348,14 @@ func switch_to_world(target_world: String) -> bool:
 			func(x: float, z: float) -> float:
 				return stylized_world.sample_height_at_pos(Vector3(x, 0.0, z))
 		)
+		if season_controller != null:
+			season_controller.apply_to_world(stylized_world, proving_ground)
 		var reg := brand.get_registration(heli.spec.id)
-		kneeboard.show_radio_callout(
+		transmit_radio_callout(
 			"%s Dispatch: %s cleared at %s (1,620 m)."
 			% [brand.company_name, reg, brand.home_base_name],
-			5.0
+			5.0,
+			{"sender": "DISPATCH"},
 		)
 		world_switch_requested.emit(active_world_name)
 		return true
@@ -308,11 +400,14 @@ func switch_to_world(target_world: String) -> bool:
 		pg_landmarks,
 		Callable(ProvingGroundBuilder, "sample_height_at")
 	)
+	if season_controller != null:
+		season_controller.apply_to_world(stylized_world, proving_ground)
 	var reg_pg := brand.get_registration(heli.spec.id)
-	kneeboard.show_radio_callout(
+	transmit_radio_callout(
 		"%s Dispatch: %s cleared at Alpine Proving Ground (1,620 m)."
 		% [brand.company_name, reg_pg],
-		5.0
+		5.0,
+		{"sender": "DISPATCH"},
 	)
 	world_switch_requested.emit(active_world_name)
 	return true
@@ -320,8 +415,8 @@ func switch_to_world(target_world: String) -> bool:
 
 func _wire_pause_menu() -> void:
 	pause_menu.set_sas_enabled(heli.sas_enabled)
-	if not pause_menu.resume_requested.is_connected(_update_cursor_capture):
-		pause_menu.resume_requested.connect(_update_cursor_capture)
+	if not pause_menu.resume_requested.is_connected(_on_pause_resume_requested):
+		pause_menu.resume_requested.connect(_on_pause_resume_requested)
 	if not pause_menu.reset_requested.is_connected(heli.reset_to_pad):
 		pause_menu.reset_requested.connect(heli.reset_to_pad)
 	if not pause_menu.world_switch_requested.is_connected(toggle_world):
@@ -349,6 +444,8 @@ func _wire_pause_menu() -> void:
 		)
 		if audio_synth != null:
 			audio_synth.muted = not music_player.sfx_enabled
+		if radio_audio_synth != null:
+			radio_audio_synth.muted = not music_player.sfx_enabled
 	if not pause_menu.quit_requested.is_connected(_on_quit_requested):
 		pause_menu.quit_requested.connect(_on_quit_requested)
 	if not pause_menu.external_fov_changed.is_connected(camera_rig.set_external_fov):
@@ -359,6 +456,12 @@ func _wire_pause_menu() -> void:
 		pause_menu.follow_cam_altimeter_changed.connect(
 			flight_hud.set_follow_cam_altimeter_enabled
 		)
+	if not pause_menu.photo_mode_changed.is_connected(camera_rig.set_photo_orbit_mode):
+		pause_menu.photo_mode_changed.connect(camera_rig.set_photo_orbit_mode)
+	if not pause_menu.main_menu_requested.is_connected(_on_pause_main_menu_requested):
+		pause_menu.main_menu_requested.connect(_on_pause_main_menu_requested)
+	if not pause_menu.season_selected.is_connected(_on_pause_season_selected):
+		pause_menu.season_selected.connect(_on_pause_season_selected)
 
 
 func _sync_pause_menu_world_nodes() -> void:
@@ -381,15 +484,31 @@ func _sync_pause_menu_world_nodes() -> void:
 
 
 func _sync_instruments_target() -> void:
-	if instruments == null or winch_controller == null or winch_controller.mission_spawner == null:
+	if instruments == null and flight_hud == null:
 		return
-	var jobs := winch_controller.mission_spawner.jobs
+	if _vhf_nav_pin_active:
+		if instruments != null:
+			instruments.set_active_target(_vhf_nav_pin_pos, _vhf_nav_pin_label)
+		if flight_hud != null:
+			flight_hud.set_navigation_target(true, _vhf_nav_pin_pos, _vhf_nav_pin_label)
+		return
+	var jobs := (
+		winch_controller.mission_spawner.jobs
+		if winch_controller != null and winch_controller.mission_spawner != null
+		else null
+	)
 	if jobs != null and jobs.status == ProvingJobs.JobStatus.ACTIVE:
-		instruments.set_active_target(
-			jobs.get_active_target_position(), jobs.get_job_title(jobs.active_job)
-		)
+		var target_pos := jobs.get_active_target_position()
+		var target_title := jobs.get_job_title(jobs.active_job)
+		if instruments != null:
+			instruments.set_active_target(target_pos, target_title)
+		if flight_hud != null:
+			flight_hud.set_navigation_target(true, target_pos, target_title)
 	else:
-		instruments.clear_active_target()
+		if instruments != null:
+			instruments.clear_active_target()
+		if flight_hud != null:
+			flight_hud.set_navigation_target(false)
 
 
 func _on_cockpit_interact_hit(hit: Dictionary) -> void:
@@ -512,25 +631,33 @@ func _on_heli_crashed(_world_pos: Vector3, _reason: String) -> void:
 		return
 	if shift_director != null:
 		shift_director.on_helicopter_crashed({})
-	if kneeboard != null:
-		kneeboard.show_radio_callout(
-			"HELICOPTER DESTROYED — Press R / Reset to Respawn at Helipad", 10.0
-		)
+	transmit_radio_callout(
+		"HELICOPTER DESTROYED — Press R / Reset to Respawn at Helipad",
+		10.0,
+		{"sender": "DISPATCH", "priority": "emergency"},
+	)
 
 
 func _on_heli_reset() -> void:
+	if audio_synth != null:
+		audio_synth.reset_warning_state()
 	if camera_rig != null:
 		camera_rig.set_crash_focus(false)
 		camera_rig.recenter_look()
 	if m4_bridge != null:
 		m4_bridge.on_heli_reset()
-	if kneeboard != null:
-		kneeboard.show_radio_callout("Aircraft reset to active helipad.", 2.5)
+	transmit_radio_callout(
+		"Aircraft reset to active helipad.",
+		2.5,
+		{"sender": "PAD CREW"},
+	)
 
 
 func _on_pause_audio_muted_changed(is_muted: bool) -> void:
 	if audio_synth != null:
 		audio_synth.muted = is_muted
+	if radio_audio_synth != null:
+		radio_audio_synth.muted = is_muted
 
 
 func _on_pause_music_enabled_changed(enabled: bool) -> void:
@@ -548,6 +675,8 @@ func _on_pause_sfx_enabled_changed(enabled: bool) -> void:
 		music_player.set_sfx_enabled(enabled)
 	if audio_synth != null:
 		audio_synth.muted = not enabled
+	if radio_audio_synth != null:
+		radio_audio_synth.muted = not enabled
 
 
 func _on_pause_sfx_volume_changed(linear: float) -> void:
@@ -585,15 +714,20 @@ func _on_quit_requested() -> void:
 func _update_cursor_capture() -> void:
 	if _is_headless_or_gut():
 		return
+	var title_open := title_overlay != null and title_overlay.is_open()
 	var pause_open := pause_menu != null and pause_menu.is_open()
+	var photo_active := pause_menu != null and pause_menu.is_photo_mode
 	var hq_open := hq_overlay != null and hq_overlay.is_open()
 	var kb_open := kneeboard != null and kneeboard.is_open()
 	var cockpit_click := camera_rig != null and camera_rig.is_cockpit_interact_active()
-	var desired := (
-		Input.MOUSE_MODE_VISIBLE
-		if (pause_open or hq_open or kb_open or cockpit_click)
-		else Input.MOUSE_MODE_CAPTURED
+	var need_cursor := (
+		title_open
+		or (pause_open and not photo_active)
+		or hq_open
+		or kb_open
+		or cockpit_click
 	)
+	var desired := Input.MOUSE_MODE_VISIBLE if need_cursor else Input.MOUSE_MODE_CAPTURED
 	if Input.mouse_mode != desired:
 		Input.mouse_mode = desired
 
@@ -682,3 +816,172 @@ func decline_rescue_interrupt() -> Dictionary:
 	if m4_bridge != null:
 		return m4_bridge.decline_rescue_interrupt()
 	return {"ok": false, "reason": "M4 bridge unavailable."}
+
+
+func show_title_start_screen(p_force_interactive: bool = false) -> void:
+	if title_overlay == null:
+		return
+	var summary := get_career_save_summary()
+	var has_save := bool(summary.get("has_save", false))
+	title_overlay.start_title_screen(has_save, summary, p_force_interactive)
+	if title_overlay.is_open():
+		if m4_bridge != null:
+			m4_bridge.sync_heliport_stage_fleet()
+			m4_bridge.apply_stage_camera_view("title")
+	elif m4_bridge != null:
+		m4_bridge.release_stage_camera_if_idle()
+	_update_cursor_capture()
+
+
+func get_career_save_summary(path: String = "") -> Dictionary:
+	var target_path := path if not path.is_empty() else career_save_path
+	return M5OpsCoordinator.get_career_save_summary(target_path)
+
+
+func should_autosave_career() -> bool:
+	if not _is_headless_or_gut():
+		return true
+	return career_save_path != DEFAULT_CAREER_SAVE_PATH and not career_save_path.is_empty()
+
+
+func save_career(path: String = "") -> bool:
+	var target_path := path if not path.is_empty() else career_save_path
+	return M5OpsCoordinator.save_career(target_path, economy, season_controller)
+
+
+func autosave_career() -> bool:
+	if not should_autosave_career():
+		return false
+	return save_career()
+
+
+func load_career(path: String = "") -> bool:
+	var target_path := path if not path.is_empty() else career_save_path
+	return M5OpsCoordinator.load_career(target_path, economy, m4_bridge, self)
+
+
+func set_season(mode_or_id: String) -> String:
+	if season_controller == null:
+		return SeasonController.SEASON_SUMMER_AUTUMN
+	var day_num := economy.day_index if economy != null else 1
+	return season_controller.set_season(mode_or_id, day_num)
+
+
+func get_active_season_id() -> String:
+	if season_controller != null:
+		return season_controller.active_season_id
+	return SeasonController.SEASON_SUMMER_AUTUMN
+
+
+func transmit_radio_callout(
+	text: String,
+	duration_s: float = 4.5,
+	meta: Dictionary = {},
+) -> void:
+	if kneeboard != null:
+		kneeboard.show_radio_callout(text, duration_s)
+	if vhf_radio != null:
+		if text.strip_edges().is_empty():
+			vhf_radio.hide_strip()
+		else:
+			vhf_radio.transmit(text, duration_s, meta)
+	elif radio_audio_synth != null and bool(meta.get("pager_alert", false)):
+		radio_audio_synth.play_rescue_pager_alert()
+
+
+func _wire_title_overlay() -> void:
+	if title_overlay == null:
+		return
+	if not title_overlay.continue_career_requested.is_connected(_on_title_continue_career):
+		title_overlay.continue_career_requested.connect(_on_title_continue_career)
+	if not title_overlay.new_career_requested.is_connected(_on_title_new_career):
+		title_overlay.new_career_requested.connect(_on_title_new_career)
+	if not title_overlay.quick_free_flight_requested.is_connected(_on_title_quick_free_flight):
+		title_overlay.quick_free_flight_requested.connect(_on_title_quick_free_flight)
+	if not title_overlay.settings_requested.is_connected(_on_title_settings_requested):
+		title_overlay.settings_requested.connect(_on_title_settings_requested)
+	if not title_overlay.quit_requested.is_connected(_on_quit_requested):
+		title_overlay.quit_requested.connect(_on_quit_requested)
+
+
+func _on_title_continue_career() -> void:
+	_opened_settings_from_title = false
+	M5OpsCoordinator.handle_start_career(self, true)
+	_update_cursor_capture()
+
+
+func _on_title_new_career() -> void:
+	_opened_settings_from_title = false
+	M5OpsCoordinator.handle_start_career(self, false)
+	_update_cursor_capture()
+
+
+func _on_title_quick_free_flight(aircraft_id: String, season_id: String) -> void:
+	_opened_settings_from_title = false
+	M5OpsCoordinator.handle_quick_free_flight(self, aircraft_id, season_id)
+	_update_cursor_capture()
+
+
+func _on_title_settings_requested() -> void:
+	_opened_settings_from_title = true
+	if pause_menu != null:
+		pause_menu.set_paused(true)
+	_update_cursor_capture()
+
+
+func _on_pause_resume_requested() -> void:
+	_opened_settings_from_title = false
+	_update_cursor_capture()
+
+
+func _on_pause_main_menu_requested() -> void:
+	_opened_settings_from_title = false
+	M5OpsCoordinator.handle_return_to_main_menu(self)
+
+
+func _on_pause_season_selected(pause_season_id: String) -> void:
+	const MAP := {
+		"summer": SeasonController.SEASON_SUMMER_AUTUMN,
+		"autumn": SeasonController.SEASON_EARLY_WINTER,
+		"winter": SeasonController.SEASON_DEEP_WINTER,
+	}
+	var mapped := String(MAP.get(pause_season_id, SeasonController.SEASON_SUMMER_AUTUMN))
+	set_season(mapped)
+
+
+func _on_season_changed(season_id: String, snowline_m: float, _winter_amount: float) -> void:
+	if season_controller != null:
+		season_controller.apply_to_world(stylized_world, proving_ground)
+	if rotor_wash_vfx != null:
+		rotor_wash_vfx.set_snowline_elevation(snowline_m)
+	if pause_menu != null:
+		const PAUSE_MAP := {
+			SeasonController.SEASON_SUMMER_AUTUMN: "summer",
+			SeasonController.SEASON_EARLY_WINTER: "autumn",
+			SeasonController.SEASON_DEEP_WINTER: "winter",
+		}
+		pause_menu.set_season_id(String(PAUSE_MAP.get(season_id, "summer")))
+	if hq_overlay != null and season_controller != null:
+		hq_overlay.set_season_id(season_controller.season_mode)
+
+
+func _on_vhf_nav_pin_requested(target_pos: Vector3, label: String) -> void:
+	_vhf_nav_pin_active = true
+	_vhf_nav_pin_pos = target_pos
+	_vhf_nav_pin_label = label
+	_sync_instruments_target()
+
+
+func _on_vhf_radio_action_requested(action_id: String, _entry: Dictionary) -> void:
+	match action_id:
+		"rescue_divert":
+			accept_rescue_divert()
+		"rescue_ai":
+			dispatch_rescue_ai()
+		"hq_prep":
+			open_hq_operations()
+
+
+func _on_winch_job_started(_job_type: int, _title: String) -> void:
+	_vhf_nav_pin_active = false
+	_sync_instruments_target()

@@ -14,12 +14,14 @@ const PAD_RIG_BUTTONS := [
 	{"id": "belly_hook", "label": "Hook"},
 	{"id": "belly_longline", "label": "Longline"},
 	{"id": "side_hoist", "label": "Hoist"},
+	{"id": "ski_basket", "label": "Ski"},
 ]
 const RIG_DISPLAY_NAMES := {
 	"vip": "VIP Cabin",
 	"belly_hook": "Belly Hook",
 	"belly_longline": "Belly Longline",
 	"side_hoist": "EMS Side Hoist",
+	"ski_basket": "Ski Basket",
 }
 
 var brand: BrandCatalog = null

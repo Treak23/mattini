@@ -9,7 +9,7 @@ static func apply_rig_to_winch(winch_controller: WinchController, rig_id: String
 	if winch_controller.active_rig != null and winch_controller.active_rig.has_load():
 		winch_controller.active_rig.unhook_load()
 	match rig_id:
-		ShiftContractBoard.RIG_VIP:
+		ShiftContractBoard.RIG_VIP, ShiftContractBoard.RIG_SKI_BASKET:
 			winch_controller.active_rig = winch_controller.sling_rig
 			winch_controller.sling_rig.set_cable_length(0.0)
 		ShiftContractBoard.RIG_BELLY_HOOK:
@@ -118,7 +118,9 @@ static func build_hq_morning_state(
 	staff_roster: StaffRoster,
 	p_ai_routes: Dictionary,
 	p_fuel_fraction_pref: float,
-	wind_vec: Vector3
+	wind_vec: Vector3,
+	contracts: Array = [],
+	season_id: String = SeasonController.MODE_AUTO_CAREER,
 ) -> Dictionary:
 	var active_ac := fleet_manager.active_aircraft_id
 	var ship := fleet_manager.get_aircraft(active_ac)
@@ -128,18 +130,9 @@ static func build_hq_morning_state(
 		float(ship.get("fuel_kg", cap * p_fuel_fraction_pref)) / cap, 0.15, 1.0
 	)
 
-	var fleet_dict := {}
-	for ac_id in FleetManager.ROSTER_ORDER:
-		var item := fleet_manager.get_aircraft(ac_id)
-		fleet_dict[ac_id] = {
-			"owned": bool(item.get("owned", false)),
-			"grounded_days_remaining": int(item.get("grounded_days_remaining", 0)),
-			"airworthy": fleet_manager.is_airworthy(ac_id),
-			"purchasable": fleet_manager.is_purchasable(ac_id),
-			"purchase_cost_chf": int(item.get("purchase_price_chf", 0)),
-			"assigned_route": String(p_ai_routes.get(ac_id, "none")),
-			"wear_hours": float(item.get("wear_hours", 0.0)),
-		}
+	var fleet_dict := M5OpsCoordinator.build_fleet_stage_dict(fleet_manager)
+	for ac_id in fleet_dict.keys():
+		(fleet_dict[ac_id] as Dictionary)["assigned_route"] = String(p_ai_routes.get(ac_id, "none"))
 
 	var upg_dict := {}
 	for uid in CompanyEconomy.UPGRADE_IDS:
@@ -160,6 +153,8 @@ static func build_hq_morning_state(
 		"day_index": economy.day_index,
 		"balance_chf": economy.balance_chf,
 		"reputation": economy.reputation.duplicate(),
+		"season_id": season_id,
+		"contracts": contracts.duplicate(true),
 		"weather": {
 			"wind_dir_deg": wind_dir,
 			"wind_speed_kmh": wind_kmh,

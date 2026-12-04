@@ -3,7 +3,13 @@ extends RefCounted
 ## Fleet roster, career progression, rig assignment, and workshop repairs (SPEC §9 & §10).
 
 const ROSTER_ORDER: Array[String] = ["lama", "h125", "h130", "bell429"]
-const RIG_TYPES: Array[String] = ["vip", "belly_hook", "belly_longline", "side_hoist"]
+const RIG_TYPES: Array[String] = [
+	"vip",
+	"belly_hook",
+	"belly_longline",
+	"side_hoist",
+	"ski_basket",
+]
 const DEFAULT_FUEL_FRACTION := 0.65
 
 const AIRCRAFT_PRICES_CHF := {

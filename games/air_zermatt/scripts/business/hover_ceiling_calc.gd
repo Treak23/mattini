@@ -12,6 +12,7 @@ const RIG_MASS_KG := {
 	"belly_hook": 25.0,
 	"belly_longline": 55.0,
 	"side_hoist": 65.0,
+	"ski_basket": 40.0,
 }
 
 

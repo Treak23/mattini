@@ -16,6 +16,7 @@ signal stage_tab_changed(tab_id: String)
 signal season_selected(season_id: String)
 signal contract_selected(contract_id: String)
 signal rush_repair_requested(aircraft_id: String)
+signal overlay_closed
 
 const FLEET_ORDER: Array[String] = ["lama", "h125", "h130", "bell429"]
 const DEFAULT_PRICES := {"lama": 0, "h125": 18500, "h130": 26000, "bell429": 44000}
@@ -153,6 +154,8 @@ func hide_overlay() -> void:
 		_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if was_open and _can_manage_cursor() and (get_tree() == null or not get_tree().paused):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if was_open:
+		overlay_closed.emit()
 
 
 func is_open() -> bool:

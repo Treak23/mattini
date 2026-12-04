@@ -32,6 +32,7 @@ const VALID_RIGS := [
 	ShiftContractBoard.RIG_BELLY_HOOK,
 	ShiftContractBoard.RIG_BELLY_LONGLINE,
 	ShiftContractBoard.RIG_SIDE_HOIST,
+	ShiftContractBoard.RIG_SKI_BASKET,
 ]
 
 @export var time_scale: float = DEFAULT_TIME_SCALE
@@ -106,7 +107,8 @@ func enter_morning_prep(
 	target_day: int = -1,
 	landmarks: Array = [],
 	rep_overrides: Dictionary = {},
-	heliport_pos_override: Variant = null
+	heliport_pos_override: Variant = null,
+	season_id: String = SeasonController.SEASON_SUMMER_AUTUMN,
 ) -> Array[Dictionary]:
 	if target_day >= 1:
 		day_index = target_day
@@ -129,7 +131,10 @@ func enter_morning_prep(
 		day_index,
 		landmarks,
 		reputations,
-		heliport_pos_override
+		heliport_pos_override,
+		6,
+		0,
+		season_id,
 	)
 
 	var resolved_base := ProvingGroundBuilder.VALLEY_PAD_POS
