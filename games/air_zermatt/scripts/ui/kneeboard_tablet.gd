@@ -5,12 +5,18 @@ extends CanvasLayer
 signal job_dispatch_requested(job_id: int)
 signal world_switch_requested
 
+const TAP_TOGGLE_MAX_S := 0.32
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
 const CREW_AVATAR_PATHS := {
 	"dispatch": "res://assets/ui/crew_avatars/dispatch.png",
 	"medic": "res://assets/ui/crew_avatars/medic.png",
 	"marshaller": "res://assets/ui/crew_avatars/marshaller.png",
 }
+const TAB_DEFS := [
+	{"id": "dispatch", "label": "Dispatch & Shift"},
+	{"id": "radio", "label": "VHF Radio Log"},
+	{"id": "nav", "label": "Nav & Controls"},
+]
 
 var target_heli: HeliBody
 var brand: BrandCatalog
@@ -29,9 +35,22 @@ var _avatar_rect: TextureRect
 var _crew_avatars: Dictionary = {}
 var _subtitle_timer: float = 0.0
 var _forced_open: bool = false
+var _toggled_open: bool = false
+var _prev_raw_pressed: bool = false
+var _press_elapsed_s: float = 0.0
+var _press_started_closed: bool = false
+var _hold_peek_active: bool = false
 var _job_state: Dictionary = {}
 var _dispatch_buttons: Array[Button] = []
 var _world_switch_button: Button = null
+var _tab_buttons: Dictionary = {}
+var _active_tab: String = "dispatch"
+var _dispatch_section: VBoxContainer
+var _radio_section: VBoxContainer
+var _nav_section: VBoxContainer
+var _radio_placeholder_label: Label
+var _radio_log_widget: VBoxContainer = null
+var _radio_comms: VhfRadioComms = null
 
 
 func _ready() -> void:
@@ -47,9 +66,10 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	var held := Input.is_action_pressed("kneeboard_hold") or _forced_open
-	_set_tablet_visible(held)
-	if held:
+	var paused := get_tree() != null and get_tree().paused
+	var raw_pressed := Input.is_action_pressed("kneeboard_hold") and not paused
+	var open_state := step_input_state(delta, raw_pressed)
+	if open_state:
 		_refresh_tablet()
 	if _subtitle_timer > 0.0:
 		_subtitle_timer -= delta
@@ -57,6 +77,113 @@ func _process(delta: float) -> void:
 			_subtitle_label.visible = false
 			if _avatar_rect != null:
 				_avatar_rect.visible = false
+
+
+func _input(event: InputEvent) -> void:
+	if _handle_ui_cancel_event(event):
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _handle_ui_cancel_event(event):
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
+
+
+func step_input_state(delta: float, raw_pressed: bool) -> bool:
+	if raw_pressed and not _prev_raw_pressed:
+		if _toggled_open:
+			_toggled_open = false
+			_hold_peek_active = false
+			_press_started_closed = false
+			_press_elapsed_s = 0.0
+		else:
+			_press_started_closed = true
+			_press_elapsed_s = 0.0
+			_hold_peek_active = true
+	elif raw_pressed and _prev_raw_pressed:
+		if _press_started_closed:
+			_press_elapsed_s += maxf(delta, 0.0)
+			_hold_peek_active = true
+	elif not raw_pressed and _prev_raw_pressed:
+		if _press_started_closed:
+			if _press_elapsed_s <= TAP_TOGGLE_MAX_S:
+				_toggled_open = true
+			else:
+				_toggled_open = false
+			_hold_peek_active = false
+		_press_started_closed = false
+		_press_elapsed_s = 0.0
+	else:
+		_hold_peek_active = false
+		_press_started_closed = false
+
+	_prev_raw_pressed = raw_pressed
+	var should_open := _toggled_open or _hold_peek_active or _forced_open
+	_set_tablet_visible(should_open)
+	return should_open
+
+
+func is_toggled_open() -> bool:
+	return _toggled_open
+
+
+func close_tablet() -> void:
+	_toggled_open = false
+	_hold_peek_active = false
+	_press_started_closed = false
+	_press_elapsed_s = 0.0
+	_forced_open = false
+	_set_tablet_visible(false)
+
+
+func set_active_tab(tab_id: String) -> void:
+	if tab_id not in ["dispatch", "radio", "nav"]:
+		return
+	_active_tab = tab_id
+	if _dispatch_section != null:
+		_dispatch_section.visible = tab_id == "dispatch"
+	if _radio_section != null:
+		_radio_section.visible = tab_id == "radio"
+	if _nav_section != null:
+		_nav_section.visible = tab_id == "nav"
+	if tab_id == "radio" and _radio_comms != null:
+		_radio_comms.mark_all_read()
+	_refresh_tab_buttons()
+
+
+func get_active_tab() -> String:
+	return _active_tab
+
+
+func attach_radio_comms(comms: VhfRadioComms) -> void:
+	if _radio_comms != null and is_instance_valid(_radio_comms):
+		if _radio_comms.unread_count_changed.is_connected(_on_radio_unread_changed):
+			_radio_comms.unread_count_changed.disconnect(_on_radio_unread_changed)
+	_radio_comms = comms
+	if _radio_log_widget != null and is_instance_valid(_radio_log_widget):
+		if _radio_log_widget.get_parent() != null:
+			_radio_log_widget.get_parent().remove_child(_radio_log_widget)
+		_radio_log_widget.queue_free()
+		_radio_log_widget = null
+
+	if _radio_comms != null:
+		if not _radio_comms.unread_count_changed.is_connected(_on_radio_unread_changed):
+			_radio_comms.unread_count_changed.connect(_on_radio_unread_changed)
+		if _radio_section != null:
+			if _radio_placeholder_label != null:
+				_radio_placeholder_label.visible = false
+			_radio_log_widget = _radio_comms.create_log_panel()
+			_radio_section.add_child(_radio_log_widget)
+		if _active_tab == "radio":
+			_radio_comms.mark_all_read()
+	elif _radio_placeholder_label != null:
+		_radio_placeholder_label.visible = true
+
+	_refresh_tab_buttons()
 
 
 func show_radio_callout(text: String, duration_s: float = 4.5) -> void:
@@ -78,7 +205,7 @@ func is_open() -> bool:
 
 func set_forced_open(open_state: bool) -> void:
 	_forced_open = open_state
-	_set_tablet_visible(open_state)
+	_set_tablet_visible(_toggled_open or _hold_peek_active or _forced_open)
 
 
 func _set_tablet_visible(open_state: bool) -> void:
@@ -90,8 +217,18 @@ func _set_tablet_visible(open_state: bool) -> void:
 		if _controls_label != null:
 			_controls_label.text = ControllerSettings.format_kneeboard_controls_text()
 		_refresh_tablet()
-		if not _dispatch_buttons.is_empty() and _dispatch_buttons[0].is_inside_tree():
+		if _active_tab == "radio" and _radio_comms != null:
+			_radio_comms.mark_all_read()
+		if (
+			_active_tab == "dispatch"
+			and not _dispatch_buttons.is_empty()
+			and _dispatch_buttons[0].is_inside_tree()
+		):
 			_dispatch_buttons[0].grab_focus()
+		elif _tab_buttons.has(_active_tab):
+			var tab_btn: Button = _tab_buttons[_active_tab]
+			if tab_btn != null and tab_btn.is_inside_tree():
+				tab_btn.grab_focus()
 		if _can_manage_cursor():
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif not open_state and was_open:
@@ -291,17 +428,39 @@ func _build_ui() -> void:
 	_header_label.add_theme_color_override("font_color", brand.secondary_white)
 	header_row.add_child(_header_label)
 
+	var tab_row := HBoxContainer.new()
+	tab_row.name = "KneeboardTabsRow"
+	tab_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(tab_row)
+
+	_tab_buttons.clear()
+	for tdef in TAB_DEFS:
+		var tid := str(tdef["id"])
+		var tbtn := Button.new()
+		tbtn.name = "TabBtn_%s" % tid
+		tbtn.text = str(tdef["label"])
+		tbtn.focus_mode = Control.FOCUS_ALL
+		tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tbtn.pressed.connect(func() -> void: set_active_tab(tid))
+		tab_row.add_child(tbtn)
+		_tab_buttons[tid] = tbtn
+
+	_dispatch_section = VBoxContainer.new()
+	_dispatch_section.name = "DispatchSection"
+	_dispatch_section.add_theme_constant_override("separation", 10)
+	vbox.add_child(_dispatch_section)
+
 	_flight_label = Label.new()
 	_flight_label.add_theme_font_size_override("font_size", 14)
 	_flight_label.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
-	vbox.add_child(_flight_label)
+	_dispatch_section.add_child(_flight_label)
 
 	_job_label = Label.new()
 	_job_label.name = "JobStatusLabel"
 	_job_label.add_theme_font_size_override("font_size", 14)
 	_job_label.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42))
 	_job_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vbox.add_child(_job_label)
+	_dispatch_section.add_child(_job_label)
 	_refresh_job_label()
 
 	var btn_row := GridContainer.new()
@@ -309,7 +468,7 @@ func _build_ui() -> void:
 	btn_row.columns = 2
 	btn_row.add_theme_constant_override("h_separation", 8)
 	btn_row.add_theme_constant_override("v_separation", 6)
-	vbox.add_child(btn_row)
+	_dispatch_section.add_child(btn_row)
 	var job_labels := [
 		"1. VIP Tour",
 		"2. Hut Supply (350kg)",
@@ -321,7 +480,11 @@ func _build_ui() -> void:
 		btn.name = "DispatchJob%d" % (idx + 1)
 		btn.text = job_labels[idx]
 		var job_num := idx + 1
-		btn.pressed.connect(func() -> void: job_dispatch_requested.emit(job_num))
+		btn.pressed.connect(func() -> void:
+			if _toggled_open:
+				close_tablet()
+			job_dispatch_requested.emit(job_num)
+		)
 		btn_row.add_child(btn)
 		_dispatch_buttons.append(btn)
 
@@ -329,16 +492,39 @@ func _build_ui() -> void:
 	_world_switch_button.name = "WorldSwitchButton"
 	_world_switch_button.text = "F2: Switch World"
 	_world_switch_button.pressed.connect(func() -> void: world_switch_requested.emit())
-	vbox.add_child(_world_switch_button)
+	_dispatch_section.add_child(_world_switch_button)
 
 	m4_extension = KneeboardM4Extension.new()
 	m4_extension.brand = brand
-	vbox.add_child(m4_extension)
+	_dispatch_section.add_child(m4_extension)
+
+	_radio_section = VBoxContainer.new()
+	_radio_section.name = "RadioSection"
+	_radio_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_radio_section.add_theme_constant_override("separation", 8)
+	_radio_section.visible = false
+	vbox.add_child(_radio_section)
+
+	_radio_placeholder_label = Label.new()
+	_radio_placeholder_label.name = "RadioPlaceholderLabel"
+	_radio_placeholder_label.text = "VHF Radio transceiver not attached."
+	_radio_placeholder_label.add_theme_font_size_override("font_size", 13)
+	_radio_placeholder_label.add_theme_color_override("font_color", Color(0.66, 0.72, 0.80))
+	_radio_section.add_child(_radio_placeholder_label)
+
+	if _radio_comms != null:
+		attach_radio_comms(_radio_comms)
+
+	_nav_section = VBoxContainer.new()
+	_nav_section.name = "NavSection"
+	_nav_section.add_theme_constant_override("separation", 10)
+	_nav_section.visible = false
+	vbox.add_child(_nav_section)
 
 	_nav_label = Label.new()
 	_nav_label.add_theme_font_size_override("font_size", 14)
 	_nav_label.add_theme_color_override("font_color", Color(0.74, 0.88, 0.78))
-	vbox.add_child(_nav_label)
+	_nav_section.add_child(_nav_label)
 
 	_controls_label = Label.new()
 	_controls_label.name = "ControlsHelpLabel"
@@ -346,7 +532,9 @@ func _build_ui() -> void:
 	_controls_label.add_theme_color_override("font_color", Color(0.68, 0.73, 0.80))
 	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_controls_label.text = ControllerSettings.format_kneeboard_controls_text()
-	vbox.add_child(_controls_label)
+	_nav_section.add_child(_controls_label)
+
+	set_active_tab(_active_tab)
 
 	# Optional crew avatar beside bottom radio callout subtitle.
 	_avatar_rect = TextureRect.new()
@@ -376,3 +564,32 @@ func _build_ui() -> void:
 	sub_style.set_content_margin_all(6)
 	_subtitle_label.add_theme_stylebox_override("normal", sub_style)
 	add_child(_subtitle_label)
+
+
+func _handle_ui_cancel_event(event: InputEvent) -> bool:
+	if not _toggled_open:
+		return false
+	if get_tree() != null and get_tree().paused:
+		return false
+	if event.is_action_pressed("ui_cancel") and not event.is_echo():
+		close_tablet()
+		return true
+	return false
+
+
+func _on_radio_unread_changed(_unread_count: int) -> void:
+	if _active_tab == "radio" and is_open() and _radio_comms != null:
+		_radio_comms.mark_all_read()
+	_refresh_tab_buttons()
+
+
+func _refresh_tab_buttons() -> void:
+	for tdef in TAB_DEFS:
+		var tid := str(tdef["id"])
+		var base_lbl := str(tdef["label"])
+		var btn: Button = _tab_buttons.get(tid)
+		if btn == null:
+			continue
+		if tid == "radio" and _radio_comms != null and _radio_comms.get_unread_count() > 0:
+			base_lbl = "%s (%d)" % [base_lbl, _radio_comms.get_unread_count()]
+		btn.text = "[%s]" % base_lbl if tid == _active_tab else base_lbl
