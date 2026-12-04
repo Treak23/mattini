@@ -8,6 +8,8 @@ uniform vec4 albedo_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float matte_roughness = 0.90;
 uniform float snow_roughness = 0.34;
 uniform float water_roughness = 0.16;
+uniform float snowline_elevation_m = 2950.0;
+uniform float winter_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying flat vec3 v_col;
 varying flat float v_mat_kind;
@@ -87,18 +89,35 @@ void fragment() {
 		base_albedo *= (1.0 + rock_mask * strata * 0.065);
 	}
 
+	float winter_snow_mask = 0.0;
+	if (winter_amount > 0.001 && !(v_mat_kind >= 1.5 && v_mat_kind < 2.5)) {
+		float snow_warp = (value_noise(v_world_pos.xz * 0.015) - 0.5) * 90.0
+			+ (value_noise(v_world_pos.xz * 0.07) - 0.5) * 26.0;
+		float elev_mask = smoothstep(
+			snowline_elevation_m - 45.0,
+			snowline_elevation_m + 65.0,
+			v_world_pos.y + snow_warp
+		);
+		// Shed snow off steep granite cliff faces (slope > 0.56).
+		float slope_shed = 1.0 - smoothstep(0.36, 0.56, slope);
+		winter_snow_mask = clamp(elev_mask * slope_shed * winter_amount, 0.0, 1.0);
+		vec3 alpine_snow = vec3(0.93, 0.96, 1.0) * (1.0 + micro_grain * 0.035);
+		base_albedo = mix(base_albedo, alpine_snow, winter_snow_mask);
+	}
+
 	ALBEDO = clamp(base_albedo, vec3(0.01), vec3(1.0));
-	SPECULAR = 0.25;
+	float base_spec = 0.25;
+	float base_rough = matte_roughness;
 	METALLIC = 0.0;
 	if (v_mat_kind > 0.5 && v_mat_kind < 1.5) {
-		ROUGHNESS = snow_roughness;
-		SPECULAR = 0.45;
+		base_rough = snow_roughness;
+		base_spec = 0.45;
 	} else if (v_mat_kind >= 1.5 && v_mat_kind < 2.5) {
-		ROUGHNESS = water_roughness;
-		SPECULAR = 0.55;
+		base_rough = water_roughness;
+		base_spec = 0.55;
 	} else if (v_mat_kind >= 2.5) {
-		ROUGHNESS = 0.78;
-	} else {
-		ROUGHNESS = matte_roughness;
+		base_rough = 0.78;
 	}
+	ROUGHNESS = mix(base_rough, snow_roughness, winter_snow_mask);
+	SPECULAR = mix(base_spec, 0.45, winter_snow_mask);
 }

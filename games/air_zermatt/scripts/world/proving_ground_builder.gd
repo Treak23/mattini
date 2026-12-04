@@ -9,11 +9,59 @@ const VALLEY_PAD_POS := Vector3(0.0, VALLEY_ALT, 0.0)
 const CLIFF_LEDGE_POS := Vector3(-460.0, CLIFF_ALT, -520.0)
 const RIDGE_PAD_POS := Vector3(560.0, RIDGE_ALT, -680.0)
 
+const _CONIFER_SNOW_SHADER := """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+uniform float snowline_elevation_m = 2950.0;
+uniform float winter_amount : hint_range(0.0, 1.0) = 0.0;
+varying flat vec3 v_col;
+varying vec3 v_world_pos;
+varying float v_local_y;
+vec3 srgb_to_linear(vec3 c) {
+	return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+}
+void vertex() {
+	vec3 c = COLOR.rgb;
+	if (!OUTPUT_IS_SRGB) { c = srgb_to_linear(c); }
+	v_col = c;
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_local_y = VERTEX.y;
+}
+void fragment() {
+	vec3 face_n = cross(dFdx(VERTEX), dFdy(VERTEX));
+	float n_len = length(face_n);
+	if (n_len > 1e-6) {
+		face_n /= n_len;
+		if (dot(face_n, NORMAL) < 0.0) { face_n = -face_n; }
+		NORMAL = face_n;
+	}
+	vec3 world_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	vec3 out_col = v_col;
+	float out_rough = 0.88;
+	if (winter_amount > 0.001 && v_local_y > 2.4 && world_n.y > 0.05) {
+		float elev_t = smoothstep(
+			snowline_elevation_m - 40.0,
+			snowline_elevation_m + 60.0,
+			v_world_pos.y
+		);
+		float branch_t = smoothstep(0.05, 0.55, world_n.y);
+		float snow_t = clamp(elev_t * branch_t * winter_amount, 0.0, 1.0);
+		out_col = mix(v_col, vec3(0.92, 0.96, 1.0), snow_t);
+		out_rough = mix(0.88, 0.42, snow_t);
+	}
+	ALBEDO = out_col; ROUGHNESS = out_rough; SPECULAR = 0.22; METALLIC = 0.0;
+}
+"""
+
 var wind_field: WindField = WindField.new()
 var _windsocks: Array[Dictionary] = []
 var _strobe_light: OmniLight3D
 var _strobe_bulb: MeshInstance3D
 var _time: float = 0.0
+var _terrain_material: ShaderMaterial = null
+var _tree_material: ShaderMaterial = null
+var _snowline_elevation_m: float = 2950.0
+var _winter_amount: float = 0.0
 
 
 func _ready() -> void:
@@ -91,6 +139,26 @@ func get_landmarks() -> Array[Dictionary]:
 	]
 
 
+## Updates dynamic snowline elevation and winter blend across Proving Ground materials.
+func set_season_snowline(snowline_m: float, winter_amt: float) -> void:
+	_snowline_elevation_m = snowline_m
+	_winter_amount = clampf(winter_amt, 0.0, 1.0)
+	if _terrain_material != null:
+		_terrain_material.set_shader_parameter("snowline_elevation_m", _snowline_elevation_m)
+		_terrain_material.set_shader_parameter("winter_amount", _winter_amount)
+	if _tree_material != null:
+		_tree_material.set_shader_parameter("snowline_elevation_m", _snowline_elevation_m)
+		_tree_material.set_shader_parameter("winter_amount", _winter_amount)
+
+
+func get_terrain_material() -> ShaderMaterial:
+	return _terrain_material
+
+
+func get_tree_material() -> ShaderMaterial:
+	return _tree_material
+
+
 func build_proving_ground() -> void:
 	if get_node_or_null("TerrainBody") != null:
 		return
@@ -148,9 +216,13 @@ func _build_terrain_mesh() -> void:
 
 	st.generate_normals()
 	var mesh := st.commit()
-	var shader := ResourceLoader.load("res://shaders/stylized_flat.gdshader") as Shader
+	var shader := ResourceLoader.load(StylizedWorldLoader.TERRAIN_SHADER_PATH) as Shader
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	mat.set_shader_parameter("has_albedo_tex", false)
+	mat.set_shader_parameter("snowline_elevation_m", _snowline_elevation_m)
+	mat.set_shader_parameter("winter_amount", _winter_amount)
+	_terrain_material = mat
 	mesh.surface_set_material(0, mat)
 
 	var body := StaticBody3D.new()
@@ -477,10 +549,13 @@ func _build_conifer_mesh() -> ArrayMesh:
 
 	st.generate_normals()
 	var mesh := st.commit()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 0.9
+	var sh := Shader.new()
+	sh.code = _CONIFER_SNOW_SHADER
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("snowline_elevation_m", _snowline_elevation_m)
+	mat.set_shader_parameter("winter_amount", _winter_amount)
+	_tree_material = mat
 	mesh.surface_set_material(0, mat)
 	return mesh
 

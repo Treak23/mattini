@@ -1,9 +1,10 @@
 class_name ShiftContractBoard
 extends RefCounted
-## Daily valley contract manifest generator across all 4 ProvingJobs archetypes.
+## Daily valley contract manifest generator across all ProvingJobs archetypes.
 ##
 ## Consumes real Stylized Zermatt landmark arrays (hut, peak, pass, station,
-## heliport) with automatic Proving Ground fallback and reputation-scaled payouts.
+## heliport) with automatic Proving Ground fallback, seasonal winter expansion,
+## and reputation-scaled payouts.
 
 const RIG_VIP := "vip"
 const RIG_BELLY_HOOK := "belly_hook"
@@ -24,6 +25,8 @@ const DEFAULT_PAYOUTS_CHF := {
 	ProvingJobs.JobType.HUT_SUPPLY: 2600,
 	ProvingJobs.JobType.CONSTRUCTION_LONGLINE: 4200,
 	ProvingJobs.JobType.SIDE_HOIST_RESCUE: 5400,
+	ProvingJobs.JobType.HELI_SKI_DROP: 3400,
+	ProvingJobs.JobType.AVALANCHE_CONTROL: 4600,
 }
 
 const DEFAULT_PAYLOADS_KG := {
@@ -31,6 +34,8 @@ const DEFAULT_PAYLOADS_KG := {
 	ProvingJobs.JobType.HUT_SUPPLY: 350.0,
 	ProvingJobs.JobType.CONSTRUCTION_LONGLINE: 800.0,
 	ProvingJobs.JobType.SIDE_HOIST_RESCUE: 180.0,
+	ProvingJobs.JobType.HELI_SKI_DROP: 320.0,
+	ProvingJobs.JobType.AVALANCHE_CONTROL: 120.0,
 }
 
 const ARCHETYPE_ORDER := [
@@ -38,6 +43,15 @@ const ARCHETYPE_ORDER := [
 	ProvingJobs.JobType.HUT_SUPPLY,
 	ProvingJobs.JobType.CONSTRUCTION_LONGLINE,
 	ProvingJobs.JobType.SIDE_HOIST_RESCUE,
+]
+
+const WINTER_ARCHETYPE_ORDER := [
+	ProvingJobs.JobType.HELI_SKI_DROP,
+	ProvingJobs.JobType.AVALANCHE_CONTROL,
+	ProvingJobs.JobType.SIDE_HOIST_RESCUE,
+	ProvingJobs.JobType.HUT_SUPPLY,
+	ProvingJobs.JobType.VIP_SIGHTSEEING,
+	ProvingJobs.JobType.CONSTRUCTION_LONGLINE,
 ]
 
 var _contracts: Array[Dictionary] = []
@@ -48,20 +62,20 @@ var _heliport_name: String = "Valley Heliport"
 
 static func get_pillar_for_job_type(job_type: int) -> String:
 	match job_type:
-		ProvingJobs.JobType.VIP_SIGHTSEEING:
+		ProvingJobs.JobType.VIP_SIGHTSEEING, ProvingJobs.JobType.HELI_SKI_DROP:
 			return PILLAR_TOURISM
 		ProvingJobs.JobType.HUT_SUPPLY, ProvingJobs.JobType.CONSTRUCTION_LONGLINE:
 			return PILLAR_CONSTRUCTION
-		ProvingJobs.JobType.SIDE_HOIST_RESCUE:
+		ProvingJobs.JobType.SIDE_HOIST_RESCUE, ProvingJobs.JobType.AVALANCHE_CONTROL:
 			return PILLAR_RESCUE
 	return PILLAR_TOURISM
 
 
 static func get_required_rig_for_job_type(job_type: int) -> String:
 	match job_type:
-		ProvingJobs.JobType.VIP_SIGHTSEEING:
+		ProvingJobs.JobType.VIP_SIGHTSEEING, ProvingJobs.JobType.HELI_SKI_DROP:
 			return RIG_VIP
-		ProvingJobs.JobType.HUT_SUPPLY:
+		ProvingJobs.JobType.HUT_SUPPLY, ProvingJobs.JobType.AVALANCHE_CONTROL:
 			return RIG_BELLY_HOOK
 		ProvingJobs.JobType.CONSTRUCTION_LONGLINE:
 			return RIG_BELLY_LONGLINE
@@ -121,7 +135,8 @@ func generate_daily_manifest(
 	reputations: Dictionary = {},
 	heliport_pos_override: Variant = null,
 	count: int = 6,
-	seed_offset: int = 0
+	seed_offset: int = 0,
+	season_id: String = SeasonController.SEASON_SUMMER_AUTUMN
 ) -> Array[Dictionary]:
 	_day_index = maxi(day_index, 1)
 	_contracts.clear()
@@ -140,19 +155,46 @@ func generate_daily_manifest(
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(_day_index * 7919 + seed_offset * 104729 + 42)
 
+	var is_winter := season_id in [
+		SeasonController.SEASON_EARLY_WINTER,
+		SeasonController.SEASON_DEEP_WINTER,
+	]
+	var archetype_order: Array = WINTER_ARCHETYPE_ORDER if is_winter else ARCHETYPE_ORDER
 	var target_count := maxi(count, ARCHETYPE_ORDER.size())
 	for slot_idx in range(target_count):
-		var job_type: int = ARCHETYPE_ORDER[slot_idx % ARCHETYPE_ORDER.size()]
+		var job_type: int = archetype_order[slot_idx % archetype_order.size()]
 		var contract := _build_contract_for_slot(
 			slot_idx,
 			job_type,
 			buckets,
 			reputations,
-			rng
+			rng,
+			season_id
 		)
 		_contracts.append(contract)
 
 	return get_contracts()
+
+
+## Alias for `generate_daily_manifest` supporting seasonal contract generation.
+func generate_daily_contracts(
+	day_index: int,
+	landmarks: Array = [],
+	reputations: Dictionary = {},
+	heliport_pos_override: Variant = null,
+	count: int = 6,
+	seed_offset: int = 0,
+	season_id: String = SeasonController.SEASON_SUMMER_AUTUMN
+) -> Array[Dictionary]:
+	return generate_daily_manifest(
+		day_index,
+		landmarks,
+		reputations,
+		heliport_pos_override,
+		count,
+		seed_offset,
+		season_id
+	)
 
 
 func get_contracts() -> Array[Dictionary]:
@@ -202,6 +244,12 @@ func configure_mission_spawner(spawner: MissionSpawner, contract: Dictionary) ->
 		else ProvingGroundBuilder.RIDGE_PAD_POS + Vector3(-16.0, 0.0, 14.0),
 		"rescue_cliff": target_pos if job_type == ProvingJobs.JobType.SIDE_HOIST_RESCUE else (
 			ProvingGroundBuilder.CLIFF_LEDGE_POS
+		),
+		"heli_ski_drop": target_pos if job_type == ProvingJobs.JobType.HELI_SKI_DROP else (
+			ProvingGroundBuilder.RIDGE_PAD_POS
+		),
+		"avalanche_blast": target_pos if job_type == ProvingJobs.JobType.AVALANCHE_CONTROL else (
+			Vector3(520.0, 3260.0, -740.0)
 		),
 	}
 	var vps: Variant = contract.get("viewpoints", [])
@@ -324,13 +372,18 @@ func _build_contract_for_slot(
 	job_type: int,
 	buckets: Dictionary,
 	reputations: Dictionary,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	season_id: String = SeasonController.SEASON_SUMMER_AUTUMN
 ) -> Dictionary:
 	var pillar := get_pillar_for_job_type(job_type)
 	var rep := clampf(float(reputations.get(pillar, 0.0)), 0.0, 100.0)
 	var tier := compute_tier_for_reputation(rep)
 	var difficulty := get_difficulty_label(tier)
 	var required_rig := get_required_rig_for_job_type(job_type)
+	var is_winter := season_id in [
+		SeasonController.SEASON_EARLY_WINTER,
+		SeasonController.SEASON_DEEP_WINTER,
+	]
 
 	var site := _pick_site_for_job(job_type, tier, slot_idx, buckets, rng)
 	var site_name := String(site["name"])
@@ -381,11 +434,38 @@ func _build_contract_for_slot(
 		ProvingJobs.JobType.SIDE_HOIST_RESCUE:
 			cable_len_m = 2.0
 			payload_kg = 180.0
-			title = "Alpine Side-Hoist Rescue: %s" % site_name
+			if is_winter:
+				title = (
+					"Winter Glacier Rescue: %s" % site_name
+					if slot_idx % 2 == 0
+					else "Winter Piste Rescue: %s" % site_name
+				)
+				briefing = (
+					"Winter emergency! Fly with EMS medic to %s (%.0f m ASL), spot orange "
+					+ "smoke over snow/glacier, lower stretcher via side hoist, and return to %s."
+				) % [site_name, target_alt_m, _heliport_name]
+			else:
+				title = "Alpine Side-Hoist Rescue: %s" % site_name
+				briefing = (
+					"Fly with EMS medic to %s (%.0f m ASL), spot orange smoke & strobe, "
+					+ "lower stretcher via side hoist, and return patient to %s."
+				) % [site_name, target_alt_m, _heliport_name]
+		ProvingJobs.JobType.HELI_SKI_DROP:
+			cable_len_m = 0.0
+			payload_kg = 280.0 + float(tier - 1) * 50.0
+			title = "Heli-Ski Summit Drop: %s" % site_name
 			briefing = (
-				"Fly with EMS medic to %s (%.0f m ASL), spot orange smoke & strobe, "
-				+ "lower stretcher via side hoist, and return patient to %s."
-			) % [site_name, target_alt_m, _heliport_name]
+				"Fly ski party (%.0f kg) smoothly from %s to %s summit drop (%.0f m ASL). "
+				+ "Hold steady low hover or light skid touch for disembark."
+			) % [payload_kg, _heliport_name, site_name, target_alt_m]
+		ProvingJobs.JobType.AVALANCHE_CONTROL:
+			cable_len_m = 14.0
+			payload_kg = 120.0
+			title = "Avalanche Control Drop: %s" % site_name
+			briefing = (
+				"Hook %.0f kg orange explosive charge canister on %s pad (%.0f m belly sling), "
+				+ "fly 8-40 m over %s cornice (%.0f m ASL), and release for snow-plume blast."
+			) % [payload_kg, _heliport_name, cable_len_m, site_name, target_alt_m]
 
 	var base_raw := int(DEFAULT_PAYOUTS_CHF.get(job_type, 2000))
 	var scaled_payout := compute_scaled_payout(
@@ -417,6 +497,7 @@ func _build_contract_for_slot(
 		"distance_m": dist_m,
 		"viewpoints": viewpoints,
 		"briefing_text": briefing,
+		"season_id": season_id,
 		"status": STATUS_AVAILABLE,
 	}
 
@@ -437,6 +518,15 @@ func _pick_site_for_job(
 		ProvingJobs.JobType.CONSTRUCTION_LONGLINE:
 			pool = _merge_pools(buckets["stations"], buckets["huts"])
 		ProvingJobs.JobType.SIDE_HOIST_RESCUE:
+			pool = _merge_pools(buckets["passes"], buckets["peaks"])
+		ProvingJobs.JobType.HELI_SKI_DROP:
+			var raw_ski := _merge_pools(buckets["peaks"], buckets["passes"])
+			for cand in raw_ski:
+				if float(cand.get("alt_m", 0.0)) >= ProvingJobs.HELI_SKI_MIN_ELEV_M:
+					pool.append(cand)
+			if pool.is_empty():
+				pool = raw_ski
+		ProvingJobs.JobType.AVALANCHE_CONTROL:
 			pool = _merge_pools(buckets["passes"], buckets["peaks"])
 
 	if pool.is_empty():
