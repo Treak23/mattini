@@ -705,20 +705,27 @@ static func _build_exterior_lights(root: Node3D) -> Dictionary:
 
 	var red_c := Color(1.0, 0.14, 0.12)
 	var grn_c := Color(0.14, 0.98, 0.30)
+	var tail_c := Color(0.96, 0.98, 1.0)
 	var strb_c := Color(1.0, 0.20, 0.15)
 	var p_port := Vector3(-1.09, 1.38, 5.46)
 	var p_stbd := Vector3(1.09, 1.38, 5.46)
+	var p_tail := Vector3(0.0, 1.38, 7.24)
 	var p_top := Vector3(0.0, 2.75, 7.82)
 	var p_bel := Vector3(0.0, 0.44, 0.95)
-	_ensure_light_bulb(root, "NavBulbPort", p_port, 0.032, red_c, true)
-	_ensure_light_bulb(root, "NavBulbStarboard", p_stbd, 0.032, grn_c, true)
 	return {
 		"searchlight_spot": spot,
 		"searchlight_bulb": _ensure_light_bulb(
 			root, "SearchlightBulb", Vector3(0.0, 0.45, -1.84), 0.055, Color(0.95, 0.97, 1.0)
 		),
-		"nav_port": _ensure_omni_light(root, "NavLightPort", p_port, red_c, 5.0, 1.8),
-		"nav_starboard": _ensure_omni_light(root, "NavLightStarboard", p_stbd, grn_c, 5.0, 1.8),
+		"nav_port": _ensure_omni_light(root, "NavLightPort", p_port, red_c, 1.5, 0.03, 1.8),
+		"nav_starboard": _ensure_omni_light(
+			root, "NavLightStarboard", p_stbd, grn_c, 1.5, 0.03, 1.8
+		),
+		"nav_port_bulb": _ensure_light_bulb(root, "NavBulbPort", p_port, 0.026, red_c, true),
+		"nav_starboard_bulb": _ensure_light_bulb(
+			root, "NavBulbStarboard", p_stbd, 0.026, grn_c, true
+		),
+		"nav_tail_bulb": _ensure_light_bulb(root, "NavBulbTail", p_tail, 0.026, tail_c, true),
 		"strobe_top": _ensure_omni_light(root, "StrobeBeaconTop", p_top, strb_c, 14.0, 0.0),
 		"strobe_top_bulb": _ensure_light_bulb(root, "StrobeBulbTop", p_top, 0.042, strb_c, true),
 		"strobe_belly": _ensure_omni_light(root, "StrobeBeaconBelly", p_bel, strb_c, 12.0, 0.0),
@@ -727,7 +734,8 @@ static func _build_exterior_lights(root: Node3D) -> Dictionary:
 
 
 static func _ensure_omni_light(
-	parent: Node3D, node_name: String, pos: Vector3, col: Color, lrange: float, energy: float
+	parent: Node3D, node_name: String, pos: Vector3, col: Color,
+	lrange: float, energy: float, attenuation: float = 1.0
 ) -> OmniLight3D:
 	var light := parent.get_node_or_null(node_name) as OmniLight3D
 	if light == null:
@@ -736,6 +744,7 @@ static func _ensure_omni_light(
 		light.position = pos
 		light.light_color = col
 		light.omni_range = lrange
+		light.omni_attenuation = attenuation
 		light.light_energy = energy
 		light.shadow_enabled = false
 		parent.add_child(light)

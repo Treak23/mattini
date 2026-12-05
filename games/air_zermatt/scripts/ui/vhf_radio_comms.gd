@@ -208,6 +208,7 @@ func create_log_panel() -> VBoxContainer:
 		"root": root,
 		"unread_label": unread_lbl,
 		"entries_box": list_box,
+		"clear_button": clear_btn,
 	}
 	_embedded_panels.append(panel_rec)
 	_populate_log_panel(panel_rec)
@@ -473,6 +474,12 @@ func _populate_log_panel(rec: Dictionary) -> void:
 	var box := rec.get("entries_box") as VBoxContainer
 	if box == null or not is_instance_valid(box):
 		return
+	var vp := box.get_viewport()
+	var focus_owner := vp.gui_get_focus_owner() if vp != null else null
+	var had_focus := focus_owner != null and box.is_ancestor_of(focus_owner)
+	var saved_name: String = str(focus_owner.name) if had_focus else ""
+	var saved_entry_id := int(focus_owner.get_meta("entry_id", -1)) if had_focus else -1
+
 	for child in box.get_children():
 		box.remove_child(child)
 		child.queue_free()
@@ -484,12 +491,51 @@ func _populate_log_panel(rec: Dictionary) -> void:
 		empty_lbl.add_theme_font_size_override("font_size", 12)
 		empty_lbl.add_theme_color_override("font_color", Color(0.64, 0.70, 0.78))
 		box.add_child(empty_lbl)
+		if had_focus:
+			var clear_btn := rec.get("clear_button") as Button
+			if clear_btn != null and is_instance_valid(clear_btn) and clear_btn.is_inside_tree():
+				clear_btn.grab_focus()
 		return
 
 	# Newest entries first so urgent calls and action buttons are immediately accessible.
 	for i in range(_log_entries.size() - 1, -1, -1):
 		var entry := _log_entries[i]
 		box.add_child(_build_log_entry_row(entry))
+
+	if had_focus:
+		_restore_log_panel_focus(box, rec.get("clear_button") as Button, saved_name, saved_entry_id)
+
+
+func _restore_log_panel_focus(
+	box: VBoxContainer,
+	clear_btn: Button,
+	saved_name: String,
+	saved_entry_id: int,
+) -> void:
+	var exact := box.find_child(saved_name, true, false) as Control
+	if exact != null and exact.is_inside_tree() and exact.focus_mode != Control.FOCUS_NONE:
+		exact.grab_focus()
+		return
+	var first_btn: Button = null
+	var same_entry_btn: Button = null
+	var stack: Array[Node] = [box]
+	while not stack.is_empty():
+		var cur := stack.pop_back() as Node
+		if cur is Button:
+			var btn := cur as Button
+			if btn.visible and not btn.disabled and btn.focus_mode != Control.FOCUS_NONE:
+				if first_btn == null:
+					first_btn = btn
+				if saved_entry_id >= 0 and int(btn.get_meta("entry_id", -1)) == saved_entry_id:
+					same_entry_btn = btn
+					break
+		for ch in cur.get_children():
+			stack.append(ch)
+	var target: Control = same_entry_btn if same_entry_btn != null else first_btn
+	if target == null:
+		target = clear_btn
+	if target != null and is_instance_valid(target) and target.is_inside_tree():
+		target.grab_focus()
 
 
 func _build_log_entry_row(entry: Dictionary) -> PanelContainer:
@@ -548,6 +594,7 @@ func _build_log_entry_row(entry: Dictionary) -> PanelContainer:
 			pin_btn.name = "PinNavBtn_%d" % entry_id
 			pin_btn.text = "[Pin to Nav]"
 			pin_btn.focus_mode = Control.FOCUS_ALL
+			pin_btn.set_meta("entry_id", entry_id)
 			var tpos: Vector3 = entry.get("target_pos", Vector3.ZERO)
 			var tlabel := str(entry.get("target_label", entry.get("sender", "Radio Site")))
 			pin_btn.pressed.connect(func() -> void: nav_pin_requested.emit(tpos, tlabel))
@@ -559,6 +606,7 @@ func _build_log_entry_row(entry: Dictionary) -> PanelContainer:
 			var act_lbl := str(entry.get("action_label", "Respond"))
 			resp_btn.text = "[%s]" % act_lbl
 			resp_btn.focus_mode = Control.FOCUS_ALL
+			resp_btn.set_meta("entry_id", entry_id)
 			var entry_copy := entry.duplicate(true)
 			resp_btn.pressed.connect(
 				func() -> void: radio_action_requested.emit(action_id, entry_copy)

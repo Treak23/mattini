@@ -31,6 +31,8 @@ const FOLLOW_SMOOTH_K := 10.5
 const LEAD_SMOOTH_K := 5.0
 const FOV_SMOOTH_K := 6.0
 const WINCH_BLEND_K := 3.0
+const DIORAMA_LOOK_SMOOTH_K := 14.0
+const DIORAMA_GROUND_CLEARANCE_M := 2.2
 const IDLE_PITCH_K := 1.2
 const CRASH_FOCUS_DISTANCE_M := 16.0
 const CRASH_ORBIT_SPEED_RAD := 0.32
@@ -53,6 +55,9 @@ var _winch_active: bool = false
 var _winch_cable_len: float = 0.0
 var _winch_load_pos: Vector3 = Vector3.ZERO
 var _winch_blend: float = 0.0
+var _winch_rig: WinchRig = null
+var _diorama_look_anchor: Vector3 = Vector3.ZERO
+var _has_diorama_look_anchor: bool = false
 
 # Crash orbit & intro sequence camera overrides (v0.4.0).
 var _crash_focus_active: bool = false
@@ -168,8 +173,14 @@ func _process(delta: float) -> void:
 		if current_mode == Mode.DIORAMA and _orbit_idle_timer > 4.0:
 			_orbit_pitch = lerpf(_orbit_pitch, 0.0, exp_smooth(IDLE_PITCH_K, delta))
 
+	var winch_target_active := _winch_active
+	if _winch_rig != null and is_instance_valid(_winch_rig):
+		if _winch_rig.is_hoist_docked:
+			winch_target_active = false
+		else:
+			_winch_load_pos = _winch_rig.get_probe_world_position_interpolated()
 	_winch_blend = lerpf(
-		_winch_blend, 1.0 if _winch_active else 0.0, exp_smooth(WINCH_BLEND_K, delta)
+		_winch_blend, 1.0 if winch_target_active else 0.0, exp_smooth(WINCH_BLEND_K, delta)
 	)
 
 	match current_mode:
@@ -258,10 +269,16 @@ func recenter_look() -> void:
 
 
 ## Dynamic Winch Framing hook ready for M2 (SPEC §4).
-func set_winch_focus(active: bool, cable_len: float, load_pos: Vector3) -> void:
+func set_winch_focus(
+	active: bool,
+	cable_len: float,
+	load_pos: Vector3,
+	winch_rig: WinchRig = null
+) -> void:
 	_winch_active = active
 	_winch_cable_len = maxf(cable_len, 0.0)
 	_winch_load_pos = load_pos
+	_winch_rig = winch_rig
 
 
 func set_diorama_orbit(yaw_rad: float, pitch_rad: float = 0.0) -> void:
@@ -274,6 +291,7 @@ func set_crash_focus(crashed: bool) -> void:
 		_crash_orbit_yaw = _orbit_yaw
 	_crash_focus_active = crashed
 	if not crashed:
+		_has_diorama_look_anchor = false
 		_apply_mode_fov()
 
 
@@ -293,6 +311,7 @@ func set_intro_override(
 		camera.global_transform = _intro_cam_xf
 		camera.fov = _intro_fov_deg
 	elif not active:
+		_has_diorama_look_anchor = false
 		_apply_mode_fov()
 
 
@@ -326,6 +345,7 @@ func set_stage_override(
 			camera.global_transform = _stage_target_xf
 			camera.fov = _stage_target_fov
 	elif not active:
+		_has_diorama_look_anchor = false
 		_apply_mode_fov()
 
 
@@ -412,14 +432,22 @@ func _update_diorama(delta: float, heli_xf: Transform3D) -> void:
 	var desired_lead := horiz_vel.limit_length(24.0) * 0.35
 	_velocity_lead = _velocity_lead.lerp(desired_lead, exp_smooth(LEAD_SMOOTH_K, delta))
 
-	var anchor := heli_pos + Vector3(0.0, 1.2, 0.0) + _velocity_lead
+	var desired_anchor := heli_pos + Vector3(0.0, 1.2, 0.0) + _velocity_lead
 	var extra_dist := 0.0
 	var extra_pitch := 0.0
 	if _winch_blend > 0.01:
 		var mid := heli_pos.lerp(_winch_load_pos, 0.45 * _winch_blend)
-		anchor = anchor.lerp(mid + _velocity_lead * 0.5, _winch_blend)
+		desired_anchor = desired_anchor.lerp(mid + _velocity_lead * 0.5, _winch_blend)
 		extra_dist = clampf(_winch_cable_len * 0.75, 0.0, 28.0) * _winch_blend
 		extra_pitch = 0.16 * _winch_blend
+
+	if not _has_diorama_look_anchor or _diorama_look_anchor.distance_to(desired_anchor) > 120.0:
+		_diorama_look_anchor = desired_anchor
+		_has_diorama_look_anchor = true
+	else:
+		_diorama_look_anchor = _diorama_look_anchor.lerp(
+			desired_anchor, exp_smooth(DIORAMA_LOOK_SMOOTH_K, delta)
+		)
 
 	var pitch_rad := deg_to_rad(DIORAMA_PITCH_DEG) + _orbit_pitch + extra_pitch
 	var dist := DIORAMA_DISTANCE_M + extra_dist
@@ -429,17 +457,67 @@ func _update_diorama(delta: float, heli_xf: Transform3D) -> void:
 		cos(_orbit_yaw) * cos(pitch_rad)
 	) * dist
 
-	var desired_pos := anchor + offset
+	var desired_pos := _apply_diorama_terrain_clearance(
+		_diorama_look_anchor + offset, _diorama_look_anchor
+	)
 	if camera.global_position.distance_to(desired_pos) > 120.0:
 		camera.global_position = desired_pos
 	else:
-		camera.global_position = camera.global_position.lerp(
+		var next_pos := camera.global_position.lerp(
 			desired_pos, exp_smooth(FOLLOW_SMOOTH_K, delta)
 		)
-	camera.look_at(anchor, Vector3.UP)
+		camera.global_position = _apply_diorama_terrain_clearance(next_pos, _diorama_look_anchor)
+	camera.look_at(_diorama_look_anchor, Vector3.UP)
 
 	var desired_fov := _external_fov_override if _has_external_fov_override else DIORAMA_BASE_FOV
 	camera.fov = lerpf(camera.fov, desired_fov, exp_smooth(FOV_SMOOTH_K, delta))
+
+
+func _apply_diorama_terrain_clearance(cam_pos: Vector3, anchor: Vector3) -> Vector3:
+	if camera == null or not camera.is_inside_tree():
+		return cam_pos
+	var world := camera.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return cam_pos
+	var space := world.direct_space_state
+	var exclude: Array[RID] = []
+	if target_heli != null and is_instance_valid(target_heli):
+		exclude.append(target_heli.get_rid())
+	if _winch_rig != null and is_instance_valid(_winch_rig) and _winch_rig.has_load():
+		exclude.append(_winch_rig.active_load.get_rid())
+
+	var out_pos := cam_pos
+	var sight_delta := out_pos - anchor
+	var sight_len := sight_delta.length()
+	if sight_len > 0.5:
+		var los_q := PhysicsRayQueryParameters3D.create(anchor, out_pos)
+		los_q.collide_with_areas = false
+		los_q.collide_with_bodies = true
+		los_q.exclude = exclude
+		var los_hit := space.intersect_ray(los_q)
+		if not los_hit.is_empty():
+			var hit_pt: Vector3 = los_hit["position"]
+			var hit_n: Vector3 = los_hit.get("normal", Vector3.UP)
+			var safe_pt := hit_pt + hit_n * 1.2 - (sight_delta / sight_len) * 0.6
+			if anchor.distance_to(safe_pt) >= 3.5:
+				out_pos = safe_pt
+			else:
+				out_pos.y = maxf(out_pos.y, hit_pt.y + DIORAMA_GROUND_CLEARANCE_M)
+
+	var top_y := maxf(out_pos.y, anchor.y) + 120.0
+	var bot_y := out_pos.y - 250.0
+	var gnd_q := PhysicsRayQueryParameters3D.create(
+		Vector3(out_pos.x, top_y, out_pos.z),
+		Vector3(out_pos.x, bot_y, out_pos.z)
+	)
+	gnd_q.collide_with_areas = false
+	gnd_q.collide_with_bodies = true
+	gnd_q.exclude = exclude
+	var gnd_hit := space.intersect_ray(gnd_q)
+	if not gnd_hit.is_empty():
+		var ground_y := float((gnd_hit["position"] as Vector3).y)
+		out_pos.y = maxf(out_pos.y, ground_y + DIORAMA_GROUND_CLEARANCE_M)
+	return out_pos
 
 
 func _update_tail_chase(delta: float, heli_xf: Transform3D) -> void:

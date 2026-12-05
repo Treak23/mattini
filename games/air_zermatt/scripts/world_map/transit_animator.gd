@@ -7,11 +7,19 @@ const TRANSIT_GLB_DIR := "res://assets/models/transit"
 const TRAIN_CAR_GLB := "res://assets/models/transit/train_car.glb"
 const GONDOLA_CABIN_GLB := "res://assets/models/transit/gondola_cabin.glb"
 const PENDELBAHN_CABIN_GLB := "res://assets/models/transit/pendelbahn_cabin.glb"
+const TRICABLE_3S_CABIN_GLB := "res://assets/models/transit/tricable_3s_cabin.glb"
+const CHAIRLIFT_GLB := "res://assets/models/transit/chairlift.glb"
 
 const TRAIN_CAR_SPACING_M := 12.8
-const GONDOLA_LATERAL_OFFSET_M := 2.6
+const GONDOLA_LATERAL_OFFSET_M := 1.4
 const GONDOLA_CABIN_SPACING_M := 115.0
 const GONDOLA_SPEED_MPS := 5.6
+const TRICABLE_3S_LATERAL_OFFSET_M := 2.4
+const TRICABLE_3S_CABIN_SPACING_M := 260.0
+const TRICABLE_3S_SPEED_MPS := 7.5
+const CHAIRLIFT_LATERAL_OFFSET_M := 1.4
+const CHAIRLIFT_SPACING_M := 55.0
+const CHAIRLIFT_SPEED_MPS := 5.0
 const PENDELBAHN_LATERAL_OFFSET_M := 3.2
 const PENDELBAHN_SPEED_MPS := 9.2
 const TRAIN_SPEED_COG_MPS := 7.8
@@ -77,21 +85,31 @@ var _cable_cabin_material: ShaderMaterial = null
 var _rail_routes: Array[Dictionary] = []
 var _gondola_routes: Array[Dictionary] = []
 var _pendelbahn_routes: Array[Dictionary] = []
+var _tricable_3s_routes: Array[Dictionary] = []
+var _chairlift_routes: Array[Dictionary] = []
 
 var _train_units: Array[Dictionary] = []
 var _gondola_units: Array[Dictionary] = []
 var _pendelbahn_units: Array[Dictionary] = []
+var _tricable_3s_units: Array[Dictionary] = []
+var _chairlift_units: Array[Dictionary] = []
 
 var _train_mmi: MultiMeshInstance3D = null
 var _gondola_mmi: MultiMeshInstance3D = null
 var _pendelbahn_mmi: MultiMeshInstance3D = null
+var _tricable_3s_mmi: MultiMeshInstance3D = null
+var _chairlift_mmi: MultiMeshInstance3D = null
 
 var _train_buf := PackedFloat32Array()
 var _gondola_buf := PackedFloat32Array()
 var _pendelbahn_buf := PackedFloat32Array()
+var _tricable_3s_buf := PackedFloat32Array()
+var _chairlift_buf := PackedFloat32Array()
 var _train_colors: Array[Color] = []
 var _gondola_colors: Array[Color] = []
 var _pendelbahn_colors: Array[Color] = []
+var _tricable_3s_colors: Array[Color] = []
+var _chairlift_colors: Array[Color] = []
 
 
 func _init() -> void:
@@ -107,32 +125,52 @@ func _process(delta: float) -> void:
 	advance(delta)
 
 
-## Loads `rail_routes`, `gondola_routes`, and `pendelbahn_routes` from `manifest["transit"]`.
+## Loads all transit and 4-class aerialway routes from `manifest["transit"]`.
 func load_from_manifest_dict(transit_dict: Dictionary) -> int:
 	var rails: Variant = transit_dict.get("rail_routes", [])
 	var gondolas: Variant = transit_dict.get("gondola_routes", [])
 	var pendels: Variant = transit_dict.get("pendelbahn_routes", [])
+	var tricable: Variant = transit_dict.get("tricable_3s_routes", [])
+	var chairs: Variant = transit_dict.get("chairlift_routes", [])
 	return setup_from_routes(
 		rails if rails is Array else [],
 		gondolas if gondolas is Array else [],
 		pendels if pendels is Array else [],
+		tricable if tricable is Array else [],
+		chairs if chairs is Array else [],
 	)
 
 
 ## Builds batched MultiMesh instances directly from route arrays (supports mock test splines).
-func setup_from_routes(rail: Array, gondola: Array, pendelbahn: Array) -> int:
+func setup_from_routes(
+	rail: Array,
+	gondola: Array,
+	pendelbahn: Array,
+	tricable_3s: Array = [],
+	chairlift: Array = [],
+) -> int:
 	clear_transit()
 	_ensure_material()
 
 	_rail_routes = _parse_routes(rail, true)
 	_gondola_routes = _parse_routes(gondola, false)
 	_pendelbahn_routes = _parse_routes(pendelbahn, false)
+	_tricable_3s_routes = _parse_routes(tricable_3s, false)
+	_chairlift_routes = _parse_routes(chairlift, false)
 
 	_build_trains()
 	_build_gondolas()
+	_build_tricable_3s()
+	_build_chairlifts()
 	_build_pendelbahns()
 	advance(0.0)
-	return _rail_routes.size() + _gondola_routes.size() + _pendelbahn_routes.size()
+	return (
+		_rail_routes.size()
+		+ _gondola_routes.size()
+		+ _pendelbahn_routes.size()
+		+ _tricable_3s_routes.size()
+		+ _chairlift_routes.size()
+	)
 
 
 ## Clears all spawned transit MultiMeshes and route state.
@@ -143,29 +181,50 @@ func clear_transit() -> void:
 	_rail_routes.clear()
 	_gondola_routes.clear()
 	_pendelbahn_routes.clear()
+	_tricable_3s_routes.clear()
+	_chairlift_routes.clear()
 	_train_units.clear()
 	_gondola_units.clear()
 	_pendelbahn_units.clear()
+	_tricable_3s_units.clear()
+	_chairlift_units.clear()
 	_train_mmi = null
 	_gondola_mmi = null
 	_pendelbahn_mmi = null
+	_tricable_3s_mmi = null
+	_chairlift_mmi = null
 	_train_buf = PackedFloat32Array()
 	_gondola_buf = PackedFloat32Array()
 	_pendelbahn_buf = PackedFloat32Array()
+	_tricable_3s_buf = PackedFloat32Array()
+	_chairlift_buf = PackedFloat32Array()
 	_train_colors.clear()
 	_gondola_colors.clear()
 	_pendelbahn_colors.clear()
+	_tricable_3s_colors.clear()
+	_chairlift_colors.clear()
 
 
-## Advances all trains, gondolas, and Pendelbahn cabins by [param delta] seconds.
+## Advances all trains and 4-class aerialways by [param delta] seconds.
 func advance(delta: float) -> void:
 	_sim_time += maxf(delta, 0.0)
 	_update_trains()
-	_update_gondolas()
+	_update_circulating_units(
+		_gondola_units, _gondola_routes, _gondola_buf, _gondola_colors,
+		_gondola_mmi, GONDOLA_LATERAL_OFFSET_M,
+	)
+	_update_circulating_units(
+		_tricable_3s_units, _tricable_3s_routes, _tricable_3s_buf, _tricable_3s_colors,
+		_tricable_3s_mmi, TRICABLE_3S_LATERAL_OFFSET_M,
+	)
+	_update_circulating_units(
+		_chairlift_units, _chairlift_routes, _chairlift_buf, _chairlift_colors,
+		_chairlift_mmi, CHAIRLIFT_LATERAL_OFFSET_M,
+	)
 	_update_pendelbahns()
 
 
-## Updates window glow on the train ShaderMaterial; gondolas & Pendelbahns stay dark at night.
+## Updates window glow on the train ShaderMaterial; aerialways stay dark at night.
 func set_night_factor(nf: float) -> void:
 	_ensure_material()
 	_train_material.set_shader_parameter("night_factor", clampf(nf, 0.0, 1.0))
@@ -195,6 +254,8 @@ func get_route_counts() -> Dictionary:
 		"rail": _rail_routes.size(),
 		"gondola": _gondola_routes.size(),
 		"pendelbahn": _pendelbahn_routes.size(),
+		"tricable_3s": _tricable_3s_routes.size(),
+		"chairlift": _chairlift_routes.size(),
 	}
 
 
@@ -210,6 +271,14 @@ func get_pendelbahn_count() -> int:
 	return _pendelbahn_units.size()
 
 
+func get_tricable_3s_count() -> int:
+	return _tricable_3s_units.size()
+
+
+func get_chairlift_count() -> int:
+	return _chairlift_units.size()
+
+
 func get_train_multimesh() -> MultiMeshInstance3D:
 	return _train_mmi
 
@@ -220,6 +289,14 @@ func get_gondola_multimesh() -> MultiMeshInstance3D:
 
 func get_pendelbahn_multimesh() -> MultiMeshInstance3D:
 	return _pendelbahn_mmi
+
+
+func get_tricable_3s_multimesh() -> MultiMeshInstance3D:
+	return _tricable_3s_mmi
+
+
+func get_chairlift_multimesh() -> MultiMeshInstance3D:
+	return _chairlift_mmi
 
 
 ## Reads the live instance origin directly from the MultiMesh PackedFloat32Array buffer.
@@ -332,40 +409,114 @@ func _build_trains() -> void:
 
 
 func _build_gondolas() -> void:
-	if _gondola_routes.is_empty():
+	var built := _build_circulating_aerialway(
+		_gondola_routes,
+		GONDOLA_CABIN_SPACING_M,
+		GONDOLA_SPEED_MPS,
+		4,
+		48,
+		"GondolasMultiMesh",
+		GONDOLA_CABIN_GLB,
+		_build_gondola_cabin_mesh(),
+		func(idx: int) -> Color:
+			return Color(0.82, 0.12, 0.15) if (idx % 3 != 0) else Color(0.22, 0.25, 0.30),
+	)
+	if built.is_empty():
 		return
-	var cabin_colors: Array[Color] = []
-	for r_idx in _gondola_routes.size():
-		var route := _gondola_routes[r_idx]
+	_gondola_units = built["units"]
+	_gondola_colors = built["colors"]
+	_gondola_buf = built["buf"]
+	_gondola_mmi = built["mmi"]
+
+
+func _build_tricable_3s() -> void:
+	var built := _build_circulating_aerialway(
+		_tricable_3s_routes,
+		TRICABLE_3S_CABIN_SPACING_M,
+		TRICABLE_3S_SPEED_MPS,
+		4,
+		32,
+		"Tricable3SMultiMesh",
+		TRICABLE_3S_CABIN_GLB,
+		_build_tricable_3s_cabin_mesh(),
+		func(idx: int) -> Color:
+			return Color(0.20, 0.22, 0.26) if (idx % 5 != 0) else Color(0.62, 0.14, 0.16),
+	)
+	if built.is_empty():
+		return
+	_tricable_3s_units = built["units"]
+	_tricable_3s_colors = built["colors"]
+	_tricable_3s_buf = built["buf"]
+	_tricable_3s_mmi = built["mmi"]
+
+
+func _build_chairlifts() -> void:
+	var built := _build_circulating_aerialway(
+		_chairlift_routes,
+		CHAIRLIFT_SPACING_M,
+		CHAIRLIFT_SPEED_MPS,
+		6,
+		72,
+		"ChairliftsMultiMesh",
+		CHAIRLIFT_GLB,
+		_build_chairlift_mesh(),
+		func(idx: int) -> Color:
+			return Color(0.18, 0.22, 0.28) if (idx % 2 == 0) else Color(0.78, 0.16, 0.16),
+	)
+	if built.is_empty():
+		return
+	_chairlift_units = built["units"]
+	_chairlift_colors = built["colors"]
+	_chairlift_buf = built["buf"]
+	_chairlift_mmi = built["mmi"]
+
+
+func _build_circulating_aerialway(
+	routes: Array[Dictionary],
+	spacing_m: float,
+	speed_mps: float,
+	min_count: int,
+	max_count: int,
+	mmi_name: String,
+	glb_path: String,
+	fallback_mesh: ArrayMesh,
+	color_fn: Callable,
+) -> Dictionary:
+	if routes.is_empty():
+		return {}
+	var units: Array[Dictionary] = []
+	var colors: Array[Color] = []
+	for r_idx in routes.size():
+		var route := routes[r_idx]
 		var loop_len: float = float(route["length_m"]) * 2.0
-		var count := clampi(int(floor(loop_len / GONDOLA_CABIN_SPACING_M)), 4, 48)
-		for g_idx in count:
-			_gondola_units.append({
+		var count := clampi(int(floor(loop_len / spacing_m)), min_count, max_count)
+		for idx in count:
+			units.append({
 				"route_idx": r_idx,
-				"phase": float(g_idx) / float(count),
-				"speed": GONDOLA_SPEED_MPS,
-				"inst_idx": cabin_colors.size(),
+				"phase": float(idx) / float(count),
+				"speed": speed_mps,
+				"inst_idx": colors.size(),
 			})
-			var accent := Color(0.82, 0.12, 0.15) if (g_idx % 3 != 0) else Color(0.22, 0.25, 0.30)
-			cabin_colors.append(accent)
+			colors.append(color_fn.call(idx))
 
-	if cabin_colors.is_empty():
-		return
+	if colors.is_empty():
+		return {}
 
-	_gondola_colors = cabin_colors
-	_gondola_buf.resize(cabin_colors.size() * 16)
+	var buf := PackedFloat32Array()
+	buf.resize(colors.size() * 16)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = _load_glb_mesh_or_fallback(GONDOLA_CABIN_GLB, _build_gondola_cabin_mesh())
-	mm.instance_count = cabin_colors.size()
+	mm.mesh = _load_glb_mesh_or_fallback(glb_path, fallback_mesh)
+	mm.instance_count = colors.size()
 
-	_gondola_mmi = MultiMeshInstance3D.new()
-	_gondola_mmi.name = "GondolasMultiMesh"
-	_gondola_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	_gondola_mmi.multimesh = mm
-	_gondola_mmi.material_override = _cable_cabin_material
-	add_child(_gondola_mmi)
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = mmi_name
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	mmi.multimesh = mm
+	mmi.material_override = _cable_cabin_material
+	add_child(mmi)
+	return {"units": units, "colors": colors, "buf": buf, "mmi": mmi}
 
 
 func _build_pendelbahns() -> void:
@@ -430,11 +581,18 @@ func _update_trains() -> void:
 	_train_mmi.multimesh.buffer = _train_buf
 
 
-func _update_gondolas() -> void:
-	if _gondola_mmi == null:
+func _update_circulating_units(
+	units: Array[Dictionary],
+	routes: Array[Dictionary],
+	buf: PackedFloat32Array,
+	colors: Array[Color],
+	mmi: MultiMeshInstance3D,
+	lateral_offset_m: float,
+) -> void:
+	if mmi == null:
 		return
-	for unit in _gondola_units:
-		var route := _gondola_routes[int(unit["route_idx"])]
+	for unit in units:
+		var route := routes[int(unit["route_idx"])]
 		var len_m: float = route["length_m"]
 		var loop_len := len_m * 2.0
 		var u := fposmod(
@@ -461,11 +619,11 @@ func _update_gondolas() -> void:
 		else:
 			horiz = horiz.normalized()
 		var right := horiz.cross(Vector3.UP).normalized()
-		var pos := (sample["position"] as Vector3) + right * (side_sign * GONDOLA_LATERAL_OFFSET_M)
+		var pos := (sample["position"] as Vector3) + right * (side_sign * lateral_offset_m)
 		var basis := Basis.looking_at(horiz, Vector3.UP)
 		var idx := int(unit["inst_idx"])
-		_write_mm_entry(_gondola_buf, idx, basis, pos, _gondola_colors[idx])
-	_gondola_mmi.multimesh.buffer = _gondola_buf
+		_write_mm_entry(buf, idx, basis, pos, colors[idx])
+	mmi.multimesh.buffer = buf
 
 
 func _update_pendelbahns() -> void:
@@ -651,6 +809,54 @@ static func _build_pendelbahn_cabin_mesh() -> ArrayMesh:
 	_add_box(st, Vector3(0.0, -2.2, 0.0), Vector3(2.9, 0.24, 5.2), silver, false)
 	_add_box(st, Vector3(0.0, -4.15, 0.0), Vector3(3.0, 1.15, 5.4), red_col, false)
 	_add_box(st, Vector3(0.0, -3.0, 0.0), Vector3(2.88, 1.25, 5.1), glass, true)
+	st.generate_normals()
+	return st.commit()
+
+
+static func _build_tricable_3s_cabin_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var body_col := Color(1.0, 1.0, 1.0, 1.0)
+	var steel := Color(0.22, 0.25, 0.29, 1.0)
+	var silver := Color(0.72, 0.76, 0.80, 1.0)
+	var glass := Color(0.08, 0.11, 0.16, 1.0)
+
+	# Dual-track 3S carriage hanger + twin overhead track runners
+	_add_box(st, Vector3(-0.45, 0.0, 0.0), Vector3(0.24, 0.26, 1.9), steel, false)
+	_add_box(st, Vector3(0.45, 0.0, 0.0), Vector3(0.24, 0.26, 1.9), steel, false)
+	_add_box(st, Vector3(0.0, 0.04, 0.0), Vector3(1.10, 0.14, 1.4), silver, false)
+	_add_box(st, Vector3(-0.36, -0.78, 0.0), Vector3(0.12, 1.45, 0.22), steel, false)
+	_add_box(st, Vector3(0.36, -0.78, 0.0), Vector3(0.12, 1.45, 0.22), steel, false)
+	# Panoramic Pininfarina 28p cabin (3.4 x 2.45 x 2.35 m)
+	_add_box(st, Vector3(0.0, -1.56, 0.0), Vector3(2.38, 0.22, 3.25), body_col, false)
+	_add_box(st, Vector3(0.0, -2.35, 0.0), Vector3(2.35, 1.35, 3.20), glass, true)
+	_add_box(st, Vector3(0.0, -3.41, 0.0), Vector3(2.45, 0.78, 3.40), body_col, false)
+	_add_box(st, Vector3(0.0, -2.98, 0.0), Vector3(2.48, 0.12, 3.42), silver, false)
+	st.generate_normals()
+	return st.commit()
+
+
+static func _build_chairlift_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var seat_col := Color(1.0, 1.0, 1.0, 1.0)
+	var steel := Color(0.26, 0.29, 0.33, 1.0)
+	var cushion := Color(0.12, 0.13, 0.16, 1.0)
+	var bubble := Color(0.14, 0.18, 0.24, 1.0)
+
+	# Grip + curved overhead hanger bar down from cable (y=0)
+	_add_box(st, Vector3(0.0, 0.0, 0.0), Vector3(0.28, 0.20, 0.42), steel, false)
+	_add_box(st, Vector3(0.0, -0.68, 0.18), Vector3(0.10, 1.25, 0.12), steel, false)
+	_add_box(st, Vector3(0.0, -1.30, 0.0), Vector3(0.14, 0.12, 0.48), steel, false)
+	# 4/6-seater open bench (~2.2 x 1.3 x 1.5 m) + backrest + smoked weather bubble
+	_add_box(st, Vector3(0.0, -2.38, 0.02), Vector3(2.20, 0.16, 0.56), cushion, false)
+	_add_box(st, Vector3(0.0, -1.96, 0.28), Vector3(2.20, 0.68, 0.14), seat_col, false)
+	_add_box(st, Vector3(-1.05, -2.14, -0.04), Vector3(0.08, 0.42, 0.62), steel, false)
+	_add_box(st, Vector3(1.05, -2.14, -0.04), Vector3(0.08, 0.42, 0.62), steel, false)
+	_add_box(st, Vector3(0.0, -2.68, -0.34), Vector3(1.98, 0.06, 0.08), steel, false)
+	_add_box(st, Vector3(0.0, -1.78, -0.14), Vector3(2.14, 0.72, 0.96), bubble, true)
 	st.generate_normals()
 	return st.commit()
 

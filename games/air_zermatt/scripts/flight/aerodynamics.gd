@@ -21,8 +21,10 @@ const VRS_MAX_LIFT_LOSS := 0.28
 const LATERAL_ASSIST_MAX_KMH := 90.0
 const LATERAL_ASSIST_ACCEL_MPS2 := 5.8
 const TURN_COORD_MIN_FWD_MPS := 14.0
-const CLIMB_MAX_VSI_MPS := 8.0
-const DUMP_MAX_VSI_MPS := 23.0
+const DEFAULT_CLIMB_MAX_VSI_MPS := 9.6
+const PRECISION_LOWER_MAX_VSI_MPS := 4.5
+const PRECISION_LOWER_INPUT_SPLIT := 0.70
+const DEFAULT_DUMP_MAX_VSI_MPS := 12.0
 
 
 static func isa_air_density(altitude_m: float) -> float:
@@ -226,6 +228,62 @@ static func compute_lateral_cyclic_assist_force(
 	return yaw_basis.x * force_mag
 
 
-static func compute_target_vsi(throttle_cmd: float) -> float:
-	## Power-restricted climb (+8 m/s) vs rapid collective-dump descent (-23 m/s).
-	return throttle_cmd * (CLIMB_MAX_VSI_MPS if throttle_cmd >= 0.0 else DUMP_MAX_VSI_MPS)
+static func compute_max_climb_roc_mps(
+	spec: HeliSpec,
+	altitude_m: float,
+	horiz_airspeed_mps: float = 0.0,
+	total_mass_kg: float = 0.0
+) -> float:
+	var sl_roc := spec.sea_level_max_roc_mps if spec != null else DEFAULT_CLIMB_MAX_VSI_MPS
+	var ceiling_m := spec.service_ceiling_m if spec != null else 7010.0
+	var vy_spd := spec.vy_speed_mps if spec != null else 28.0
+	var vy_bonus_max := spec.vy_climb_bonus_mps if spec != null else 1.4
+
+	var sigma := isa_density_ratio(maxf(altitude_m, 0.0))
+	var alt_frac := clampf(maxf(altitude_m, 0.0) / maxf(ceiling_m, 2000.0), 0.0, 1.25)
+	var alt_factor := pow(maxf(sigma, 0.15), 1.10) * clampf(
+		1.0 - 0.36 * pow(alt_frac, 1.55), 0.08, 1.0
+	)
+
+	var weight_scale := 1.0
+	if spec != null and total_mass_kg > 0.0:
+		var ref_mass := spec.get_default_payload_mass_kg(0.65)
+		var payload_span := maxf(spec.max_takeoff_weight_kg - spec.mass_empty_kg, 200.0)
+		var mass_delta_ratio := (total_mass_kg - ref_mass) / payload_span
+		weight_scale = clampf(1.0 - 0.42 * mass_delta_ratio, 0.45, 1.18)
+
+	var vy_bonus := 0.0
+	if vy_spd > 1.0 and vy_bonus_max > 0.0 and horiz_airspeed_mps > 0.1:
+		var spd_ratio := clampf(horiz_airspeed_mps / vy_spd, 0.0, 2.2)
+		var vy_curve := 0.0
+		if spd_ratio <= 1.0:
+			vy_curve = spd_ratio * spd_ratio * (3.0 - 2.0 * spd_ratio)
+		else:
+			vy_curve = maxf(1.0 - 0.45 * pow(spd_ratio - 1.0, 1.5), 0.15)
+		vy_bonus = vy_bonus_max * vy_curve * clampf(
+			pow(maxf(sigma, 0.2), 0.5) * weight_scale, 0.35, 1.15
+		)
+
+	return maxf(sl_roc * alt_factor * weight_scale + vy_bonus, 0.5)
+
+
+static func compute_target_vsi(
+	throttle_cmd: float,
+	spec: HeliSpec = null,
+	altitude_m: float = 0.0,
+	horiz_airspeed_mps: float = 0.0,
+	total_mass_kg: float = 0.0
+) -> float:
+	## POH altitude/weight-aware climb with Vy lift bonus vs two-stage progressive lowering.
+	var cmd := clampf(throttle_cmd, -1.0, 1.0)
+	if cmd >= 0.0:
+		var max_roc := compute_max_climb_roc_mps(
+			spec, altitude_m, horiz_airspeed_mps, total_mass_kg
+		)
+		return cmd * max_roc
+	var down := -cmd
+	if down <= PRECISION_LOWER_INPUT_SPLIT:
+		return -PRECISION_LOWER_MAX_VSI_MPS * (down / PRECISION_LOWER_INPUT_SPLIT)
+	var dump_max := spec.max_descent_rate_mps if spec != null else DEFAULT_DUMP_MAX_VSI_MPS
+	var stage2_t := (down - PRECISION_LOWER_INPUT_SPLIT) / (1.0 - PRECISION_LOWER_INPUT_SPLIT)
+	return -lerpf(PRECISION_LOWER_MAX_VSI_MPS, dump_max, clampf(stage2_t, 0.0, 1.0))

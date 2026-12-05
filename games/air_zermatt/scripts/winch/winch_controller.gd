@@ -17,6 +17,7 @@ var sling_rig: WinchRig = null
 var hoist_rig: WinchRig = null
 var active_rig: WinchRig = null
 var mission_spawner: MissionSpawner = null
+var input_locked: bool = false
 
 var _sim_time: float = 0.0
 var _prev_heli_vel: Vector3 = Vector3.ZERO
@@ -30,6 +31,17 @@ var _initialized: bool = false
 
 func _ready() -> void:
 	_ensure_children()
+
+
+func set_input_locked(locked: bool) -> void:
+	input_locked = locked
+	if locked:
+		_wheel_reel_pulse = 0.0
+		_hook_hold_s = 0.0
+		_jettison_fired = false
+		if active_rig != null:
+			active_rig.set_reel_input(0.0)
+			active_rig.update_jettison_hold(0.0, false)
 
 
 func setup(
@@ -127,13 +139,18 @@ func dispatch_job(job_id: int) -> void:
 		ProvingJobs.JobType.SIDE_HOIST_RESCUE:
 			active_rig = hoist_rig
 			active_rig.configure_rig(WinchRig.RigType.SIDE_HOIST)
-			active_rig.set_cable_length(2.0)
+			active_rig.set_cable_length(WinchRig.HOIST_DOCK_STOWED_LEN_M)
 			if cargo != null:
 				if heli != null:
+					cargo.global_basis = heli.global_basis
 					cargo.global_position = (
-						active_rig.get_mount_world_position() + Vector3(0.0, -2.0, 0.0)
+						active_rig.get_mount_world_position()
+						+ heli.global_basis * (
+							Vector3(0.0, WinchRig.HOIST_DOCK_CLEARANCE_Y_M, 0.0)
+							- cargo.get_hook_local_offset()
+						)
 					)
-				active_rig.hook_load(cargo, 2.0)
+				active_rig.hook_load(cargo, WinchRig.HOIST_DOCK_STOWED_LEN_M)
 		ProvingJobs.JobType.HELI_SKI_DROP:
 			active_rig = sling_rig
 			active_rig.set_cable_length(0.0)
@@ -169,6 +186,8 @@ func try_hook_or_unhook() -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if input_locked:
+		return
 	if event is InputEventMouseButton and event.pressed:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -228,8 +247,10 @@ func _physics_process(delta: float) -> void:
 	heli.set_cable_readout(cable_len, tension_n)
 
 	if camera_rig != null:
-		var focus_on := use_winch and (rig.has_load() or cable_len > 1.0)
-		camera_rig.set_winch_focus(focus_on, cable_len, probe_pos)
+		var focus_on := (
+			use_winch and (rig.has_load() or cable_len > 1.0) and not rig.is_hoist_docked
+		)
+		camera_rig.set_winch_focus(focus_on, cable_len, probe_pos, rig)
 
 	# Compute G-load, bank rate, and forgiving skid landing impact delta-V
 	if _touchdown_debounce_s > 0.0:
@@ -265,6 +286,13 @@ func _physics_process(delta: float) -> void:
 
 func _handle_winch_inputs(delta: float) -> void:
 	if active_rig == null:
+		return
+	if input_locked:
+		_wheel_reel_pulse = 0.0
+		_hook_hold_s = 0.0
+		_jettison_fired = false
+		active_rig.set_reel_input(0.0)
+		active_rig.update_jettison_hold(delta, false)
 		return
 
 	var reel_axis := 0.0

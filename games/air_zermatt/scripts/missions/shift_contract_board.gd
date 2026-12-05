@@ -230,6 +230,74 @@ func mark_contract_status(contract_id: String, new_status: String) -> bool:
 	return false
 
 
+func pin_certification_contract(
+	card: Dictionary,
+	landmarks: Array = [],
+	heliport_pos_override: Variant = null,
+	season_id: String = SeasonController.SEASON_SUMMER_AUTUMN
+) -> Dictionary:
+	var equip_id := String(card.get("equip_id", "training"))
+	var job_type := int(card.get("cert_job_type", ProvingJobs.JobType.VIP_SIGHTSEEING))
+	var required_rig := String(
+		card.get("required_rig", get_required_rig_for_job_type(job_type))
+	)
+	var brand := BrandCatalog.load_default()
+	var fallback_base := (
+		brand.home_base_name
+		if brand != null and not brand.home_base_name.is_empty()
+		else "Valley Heliport"
+	)
+	var buckets := _classify_landmarks(landmarks, fallback_base, heliport_pos_override)
+	var base_pos := buckets["heliport_pos"] as Vector3
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242 + equip_id.hash()
+	var site := _pick_site_for_job(job_type, 1, 0, buckets, rng)
+	var target_pos: Vector3 = site.get("pos", ProvingGroundBuilder.RIDGE_PAD_POS)
+	var target_alt_m := float(site.get("alt_m", target_pos.y))
+	var site_name := String(site.get("name", "Training Site"))
+	var contract_id := "cert_%s" % equip_id
+
+	for idx in range(_contracts.size() - 1, -1, -1):
+		if String(_contracts[idx].get("contract_id", "")) == contract_id:
+			_contracts.remove_at(idx)
+
+	var viewpoints: Array[Dictionary] = []
+	if job_type == ProvingJobs.JobType.VIP_SIGHTSEEING:
+		viewpoints = _build_vip_viewpoints(buckets, 1, 0)
+
+	var contract := {
+		"contract_id": contract_id,
+		"day_index": _day_index,
+		"job_type": job_type,
+		"title": String(card.get("cert_title", "CERTIFICATION: %s" % equip_id)),
+		"site_name": site_name,
+		"target_pos": target_pos,
+		"target_alt_m": target_alt_m,
+		"pickup_pos": base_pos + Vector3(7.5, 0.05, 7.5),
+		"heliport_pos": base_pos,
+		"required_rig": required_rig,
+		"cable_length_m": float(card.get("cert_cable_m", 0.0)),
+		"payload_kg": float(card.get("cert_payload_kg", DEFAULT_PAYLOADS_KG.get(job_type, 220.0))),
+		"base_payout_chf": 1200,
+		"reputation_pillar": get_pillar_for_job_type(job_type),
+		"tier": 1,
+		"difficulty": "certification",
+		"is_certification": true,
+		"risk_free": true,
+		"equip_id": equip_id,
+		"distance_m": Vector2(target_pos.x - base_pos.x, target_pos.z - base_pos.z).length(),
+		"viewpoints": viewpoints,
+		"briefing_text": (
+			"CERTIFICATION (Risk-Free): %s — %s"
+			% [String(card.get("controls_hint", "")), String(card.get("technique", ""))]
+		),
+		"season_id": season_id,
+		"status": STATUS_AVAILABLE,
+	}
+	_contracts.push_front(contract)
+	return contract.duplicate(true)
+
+
 func configure_mission_spawner(spawner: MissionSpawner, contract: Dictionary) -> void:
 	if spawner == null or contract.is_empty():
 		return
@@ -415,8 +483,8 @@ func _build_contract_for_slot(
 				).length()
 			title = "VIP Alpine Charter: %s" % site_name
 			briefing = (
-				"Depart %s with %d VIP guests (%.0f kg). Maintain gentle G-load and bank rates "
-				+ "over %s (%.0f m) before returning smoothly to base."
+				"Depart %s with %d VIP guests (%.0f kg). Skim ridges and carve dynamic "
+				+ "alpine turns near %s (%.0f m) to boost VIP Thrill before returning to base."
 			) % [_heliport_name, tier + 1, payload_kg, site_name, target_alt_m]
 		ProvingJobs.JobType.HUT_SUPPLY:
 			cable_len_m = 16.0

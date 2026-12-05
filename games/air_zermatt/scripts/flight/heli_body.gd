@@ -55,6 +55,15 @@ var spawn_transform: Transform3D = Transform3D.IDENTITY
 var hull_integrity: float = 100.0
 var is_crashed: bool = false
 var g_load: float = 1.0
+var pad_parked: bool = false
+var cabin_payload_mass_kg: float = 0.0
+var rig_mass_kg: float = 0.0
+var night_factor: float = 0.0:
+	set(value):
+		night_factor = clampf(value, 0.0, 1.0)
+		_manual_night_override = true
+		if is_inside_tree():
+			_update_lights_visuals()
 
 var _eff_cyclic: Vector2 = Vector2.ZERO
 var _eff_yaw: float = 0.0
@@ -76,6 +85,8 @@ var _has_prev_pos: bool = false
 var _impact_cooldown_s: float = 0.0
 var _intro_spool_active: bool = false
 var _crash_fx: CrashExplosionFx = null
+var _manual_night_override: bool = false
+var _dnc_ref: WeakRef = null
 
 
 func _ready() -> void:
@@ -86,9 +97,9 @@ func _ready() -> void:
 	if brand == null:
 		brand = BrandCatalog.load_default()
 
-	mass = spec.get_default_payload_mass_kg(0.65)
-	inertia = Vector3(3800.0, 5400.0, 4200.0)
 	fuel_kg = spec.fuel_capacity_kg * 0.65
+	inertia = Vector3(3800.0, 5400.0, 4200.0)
+	mass = spec.get_default_payload_mass_kg(0.65) + cabin_payload_mass_kg + rig_mass_kg
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0.0, 0.85, 0.0)
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
@@ -136,7 +147,7 @@ func _physics_process(delta: float) -> void:
 	g_load = 1.0 if teleported else clampf(raw_g, 0.0, 16.0)
 	if _impact_cooldown_s > 0.0:
 		_impact_cooldown_s = maxf(_impact_cooldown_s - delta, 0.0)
-	if not is_crashed and not teleported and not _intro_spool_active:
+	if not is_crashed and not teleported and not _intro_spool_active and not pad_parked:
 		_check_crash_and_hull_damage(delta_v)
 	_prev_vel = linear_velocity
 	_prev_pos = global_position
@@ -159,6 +170,18 @@ func _physics_process(delta: float) -> void:
 			_rotor_wash.emitting = false
 		if read_player_input and Input.is_action_just_pressed("reset_heli"):
 			reset_to_pad()
+		return
+
+	if pad_parked:
+		freeze = true
+		_zero_flight_state(spawn_transform.origin)
+		torque_pct = 12.0 * clampf(rotor_rpm_pct, 0.0, 1.0)
+		if is_inside_tree():
+			global_transform = spawn_transform
+		_update_rotor_visuals(delta)
+		_update_cockpit_controls()
+		_update_lights_visuals()
+		_update_rotor_wash()
 		return
 
 	if _intro_spool_active:
@@ -189,9 +212,7 @@ func _physics_process(delta: float) -> void:
 	# Burn fuel gently with collective power.
 	var burn_rate := (spec.fuel_burn_kg_per_min / 60.0) * (0.35 + 0.65 * collective)
 	fuel_kg = maxf(fuel_kg - burn_rate * delta, 0.0)
-	var active_mass := spec.mass_empty_kg + 85.0 + fuel_kg
-	if absf(mass - active_mass) > 2.0:
-		mass = active_mass
+	_sync_active_mass()
 
 	# Fast, responsive rotor disc tilt driven by smoothed cyclic.
 	var max_tilt := 0.56
@@ -215,7 +236,9 @@ func _physics_process(delta: float) -> void:
 
 	# Spring-centered Auto-Hover Collective & Rapid Collective-Dump Descent.
 	if not _manual_collective_override:
-		var target_vsi := Aerodynamics.compute_target_vsi(throttle_cmd)
+		var target_vsi := Aerodynamics.compute_target_vsi(
+			throttle_cmd, spec, alt_m, horiz_air, mass
+		)
 		var tilt_cos := maxf(world_thrust_dir.y, 0.25)
 		var cable_down_n := (
 			_pending_cable_down_n
@@ -403,60 +426,35 @@ func _poll_inputs(delta: float) -> void:
 
 
 func toggle_sas() -> void:
-	set_sas_enabled(not sas_enabled)
-
-
-func set_sas_enabled(enabled: bool) -> void:
-	if sas_enabled != enabled:
-		sas_enabled = enabled
-		sas_changed.emit(sas_enabled)
-		systems_changed.emit()
+	sas_enabled = not sas_enabled
+	sas_changed.emit(sas_enabled)
+	systems_changed.emit()
 
 
 func toggle_searchlight() -> void:
-	_set_searchlight_enabled(not searchlight_enabled)
-
-
-func _set_searchlight_enabled(enabled: bool) -> void:
-	if searchlight_enabled != enabled:
-		searchlight_enabled = enabled
-		_update_lights_visuals()
-		searchlight_changed.emit(searchlight_enabled)
-		systems_changed.emit()
+	searchlight_enabled = not searchlight_enabled
+	_update_lights_visuals()
+	searchlight_changed.emit(searchlight_enabled)
+	systems_changed.emit()
 
 
 func toggle_strobes() -> void:
-	_set_strobes_enabled(not strobes_enabled)
-
-
-func _set_strobes_enabled(enabled: bool) -> void:
-	if strobes_enabled != enabled:
-		strobes_enabled = enabled
-		_update_lights_visuals()
-		strobes_changed.emit(strobes_enabled)
-		systems_changed.emit()
+	strobes_enabled = not strobes_enabled
+	_update_lights_visuals()
+	strobes_changed.emit(strobes_enabled)
+	systems_changed.emit()
 
 
 func toggle_nvg() -> void:
-	_set_nvg_enabled(not nvg_enabled)
-
-
-func _set_nvg_enabled(enabled: bool) -> void:
-	if nvg_enabled != enabled:
-		nvg_enabled = enabled
-		nvg_changed.emit(nvg_enabled)
-		systems_changed.emit()
+	nvg_enabled = not nvg_enabled
+	nvg_changed.emit(nvg_enabled)
+	systems_changed.emit()
 
 
 func toggle_hoist_power() -> void:
-	_set_hoist_enabled(not hoist_enabled)
-
-
-func _set_hoist_enabled(enabled: bool) -> void:
-	if hoist_enabled != enabled:
-		hoist_enabled = enabled
-		hoist_power_changed.emit(hoist_enabled)
-		systems_changed.emit()
+	hoist_enabled = not hoist_enabled
+	hoist_power_changed.emit(hoist_enabled)
+	systems_changed.emit()
 
 
 func trigger_jettison() -> void:
@@ -492,36 +490,90 @@ func set_wind_field(wf: WindField) -> void:
 
 func set_spawn_pad(xf: Transform3D) -> void:
 	spawn_transform = xf
+	if pad_parked:
+		if is_inside_tree():
+			global_transform = spawn_transform
+			reset_physics_interpolation()
+		else:
+			transform = spawn_transform
+
+
+func set_pad_parked(parked: bool) -> void:
+	pad_parked = parked
+	freeze = parked
+	if parked:
+		_zero_flight_state(spawn_transform.origin)
+		if is_inside_tree():
+			global_transform = spawn_transform
+			reset_physics_interpolation()
+		else:
+			transform = spawn_transform
+	else:
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		_prev_vel = Vector3.ZERO
+		_prev_pos = global_position if is_inside_tree() else position
+		_has_prev_pos = true
+		g_load = 1.0
+		_impact_cooldown_s = 0.0
+		if not is_crashed:
+			rotor_rpm_pct = 1.0
+
+
+func set_cabin_payload_mass_kg(kg: float) -> void:
+	cabin_payload_mass_kg = maxf(kg, 0.0)
+	_sync_active_mass()
+
+
+func set_rig_mass_kg(kg: float) -> void:
+	rig_mass_kg = maxf(kg, 0.0)
+	_sync_active_mass()
+
+
+func _zero_flight_state(origin_pos: Vector3) -> void:
+	cyclic_input = Vector2.ZERO
+	yaw_input = 0.0
+	_eff_cyclic = Vector2.ZERO
+	_eff_yaw = 0.0
+	_disc_tilt = Vector2.ZERO
+	throttle_cmd = 0.0
+	collective = 0.0
+	_manual_collective_override = false
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_prev_pos = origin_pos
+	_has_prev_pos = true
+	g_load = 1.0
+	vrs_intensity = 0.0
+	_pending_cable_forces.clear()
+	_last_cable_tension = 0.0
+	_pending_cable_down_n = 0.0
+
+
+func _sync_active_mass() -> void:
+	if spec == null:
+		return
+	var active_mass := (
+		spec.mass_empty_kg + 85.0 + fuel_kg + cabin_payload_mass_kg + rig_mass_kg
+	)
+	if absf(mass - active_mass) > 0.5:
+		mass = active_mass
 
 
 func reset_to_pad() -> void:
 	global_transform = spawn_transform
 	if is_inside_tree():
 		reset_physics_interpolation()
-	linear_velocity = Vector3.ZERO
-	angular_velocity = Vector3.ZERO
-	collective = 0.0
-	throttle_cmd = 0.0
-	_manual_collective_override = false
-	cyclic_input = Vector2.ZERO
-	yaw_input = 0.0
-	_eff_cyclic = Vector2.ZERO
-	_eff_yaw = 0.0
-	_disc_tilt = Vector2.ZERO
-	vrs_intensity = 0.0
+	freeze = pad_parked
+	_zero_flight_state(spawn_transform.origin)
 	hull_integrity = 100.0
 	is_crashed = false
 	rotor_rpm_pct = 1.0
-	g_load = 1.0
 	_intro_spool_active = false
 	_impact_cooldown_s = 0.0
-	_prev_vel = Vector3.ZERO
-	_prev_pos = spawn_transform.origin
-	_has_prev_pos = true
 	fuel_kg = spec.fuel_capacity_kg * 0.65
-	_pending_cable_forces.clear()
-	_last_cable_tension = 0.0
-	_pending_cable_down_n = 0.0
+	_sync_active_mass()
 	_last_cable_vertical_load_n = 0.0
 	if _crash_fx != null and is_instance_valid(_crash_fx):
 		if _crash_fx.get_parent() != null:
@@ -587,7 +639,7 @@ func set_cable_readout(length_m: float, tension_n: float) -> void:
 
 
 func get_telemetry() -> Dictionary:
-	var heading_rad := atan2(-global_basis.z.x, -global_basis.z.z)
+	var heading_rad := atan2(-global_basis.z.x, global_basis.z.z)
 	var heading_deg := fposmod(rad_to_deg(heading_rad), 360.0)
 	var pitch_rad := asin(clampf(-global_basis.z.y, -1.0, 1.0))
 	var roll_rad := atan2(-global_basis.x.y, global_basis.y.y)
@@ -670,22 +722,16 @@ func _check_crash_and_hull_damage(delta_v: float) -> void:
 
 
 func _set_rotors_intact_visible(visible_flag: bool) -> void:
-	var main_sock := get_node_or_null("MainRotorSocket") as Node3D
-	if main_sock != null:
-		var main_blades := main_sock.get_node_or_null("MainRotorBlades") as Node3D
-		if main_blades != null:
-			main_blades.visible = visible_flag
-		var main_disc := main_sock.get_node_or_null("MainRotorBlurDisc") as Node3D
-		if main_disc != null:
-			main_disc.visible = visible_flag and rotor_rpm_pct > 0.2
-	var tail_sock := get_node_or_null("TailRotorSocket") as Node3D
-	if tail_sock != null:
-		var tail_blades := tail_sock.get_node_or_null("TailRotorBlades") as Node3D
-		if tail_blades != null:
-			tail_blades.visible = visible_flag
-		var tail_disc := tail_sock.get_node_or_null("TailRotorBlurDisc") as Node3D
-		if tail_disc != null:
-			tail_disc.visible = visible_flag and rotor_rpm_pct > 0.2
+	for prefix in ["Main", "Tail"]:
+		var sock := get_node_or_null("%sRotorSocket" % prefix) as Node3D
+		if sock == null:
+			continue
+		var blades := sock.get_node_or_null("%sRotorBlades" % prefix) as Node3D
+		if blades != null:
+			blades.visible = visible_flag
+		var disc := sock.get_node_or_null("%sRotorBlurDisc" % prefix) as Node3D
+		if disc != null:
+			disc.visible = visible_flag and rotor_rpm_pct > 0.2
 
 
 func _apply_crashed_hull_tint(charred: bool) -> void:
@@ -701,7 +747,6 @@ func _apply_crashed_hull_tint(charred: bool) -> void:
 			fuse.material_override = fmat
 		else:
 			fuse.material_override = null
-
 	var canopy := get_node_or_null("CanopyMesh") as MeshInstance3D
 	if canopy != null:
 		if charred:
@@ -763,45 +808,33 @@ func _update_rotor_visuals(delta: float) -> void:
 					dmat.albedo_color.a = clampf((rpm - 0.2) / 0.8, 0.0, 1.0)
 
 
+func _get_visual_node(vkey: String, fallback_name: String) -> Node:
+	var n := _visuals.get(vkey) as Node
+	return n if n != null else get_node_or_null(fallback_name)
+
+
 func _update_cockpit_controls() -> void:
-	var cyclic_pivot := _visuals.get("cyclic_pivot") as Node3D
-	if cyclic_pivot == null:
-		cyclic_pivot = get_node_or_null("CyclicStickPivot") as Node3D
+	var cyclic_pivot := _get_visual_node("cyclic_pivot", "CyclicStickPivot") as Node3D
 	if cyclic_pivot != null:
 		cyclic_pivot.rotation = Vector3(
-			-_eff_cyclic.y * deg_to_rad(18.0),
-			0.0,
-			-_eff_cyclic.x * deg_to_rad(18.0)
+			-_eff_cyclic.y * deg_to_rad(18.0), 0.0, -_eff_cyclic.x * deg_to_rad(18.0)
 		)
-
-	var col_pivot := _visuals.get("collective_pivot") as Node3D
-	if col_pivot == null:
-		col_pivot = get_node_or_null("CollectiveLeverPivot") as Node3D
+	var col_pivot := _get_visual_node("collective_pivot", "CollectiveLeverPivot") as Node3D
 	if col_pivot != null:
 		col_pivot.rotation.x = deg_to_rad(lerpf(-8.0, 22.0, collective))
-
-	var pedal_l := _visuals.get("pedal_left_pivot") as Node3D
-	if pedal_l == null:
-		pedal_l = get_node_or_null("PedalLeftPivot") as Node3D
-	var pedal_r := _visuals.get("pedal_right_pivot") as Node3D
-	if pedal_r == null:
-		pedal_r = get_node_or_null("PedalRightPivot") as Node3D
+	var pedal_l := _get_visual_node("pedal_left_pivot", "PedalLeftPivot") as Node3D
 	if pedal_l != null:
 		pedal_l.position.z = -1.58 + _eff_yaw * 0.06
+	var pedal_r := _get_visual_node("pedal_right_pivot", "PedalRightPivot") as Node3D
 	if pedal_r != null:
 		pedal_r.position.z = -1.58 - _eff_yaw * 0.06
-
-	var brake_pivot := _visuals.get("rotor_brake_pivot") as Node3D
-	if brake_pivot == null:
-		brake_pivot = get_node_or_null("RotorBrakePivot") as Node3D
+	var brake_pivot := _get_visual_node("rotor_brake_pivot", "RotorBrakePivot") as Node3D
 	if brake_pivot != null:
 		brake_pivot.rotation.x = deg_to_rad(32.0 if rotor_rpm_pct < 0.2 else 0.0)
 
 
 func _update_lights_visuals() -> void:
-	var spot := _visuals.get("searchlight_spot") as SpotLight3D
-	if spot == null:
-		spot = get_node_or_null("SearchlightSpot") as SpotLight3D
+	var spot := _get_visual_node("searchlight_spot", "SearchlightSpot") as SpotLight3D
 	if spot != null:
 		spot.visible = searchlight_enabled
 
@@ -811,12 +844,26 @@ func _update_lights_visuals() -> void:
 		smat.emission_enabled = searchlight_enabled
 		smat.emission_energy_multiplier = 4.5 if searchlight_enabled else 0.0
 
-	var nav_port := _visuals.get("nav_port") as OmniLight3D
-	var nav_stbd := _visuals.get("nav_starboard") as OmniLight3D
-	if nav_port != null:
-		nav_port.visible = strobes_enabled
-	if nav_stbd != null:
-		nav_stbd.visible = strobes_enabled
+	var nf := night_factor
+	if not _manual_night_override:
+		var dnc := _find_day_night_controller()
+		if dnc != null:
+			nf = clampf(float(dnc.get("night_factor")), 0.0, 1.0)
+	var nav_energy := lerpf(0.03, 0.18, nf)
+
+	for pair in [["nav_port", "NavLightPort"], ["nav_starboard", "NavLightStarboard"]]:
+		var nl := _get_visual_node(str(pair[0]), str(pair[1])) as OmniLight3D
+		if nl != null:
+			nl.visible = strobes_enabled
+			nl.omni_range = 1.5
+			nl.omni_attenuation = 1.8
+			nl.light_energy = nav_energy
+	for bulb_key in ["nav_port_bulb", "nav_starboard_bulb", "nav_tail_bulb"]:
+		var nbulb := _visuals.get(bulb_key) as MeshInstance3D
+		if nbulb != null and nbulb.material_override is StandardMaterial3D:
+			var nbmat := nbulb.material_override as StandardMaterial3D
+			nbmat.emission_enabled = strobes_enabled
+			nbmat.emission_energy_multiplier = lerpf(1.6, 2.8, nf) if strobes_enabled else 0.0
 
 	var strobe_phase := fmod(_sim_time, 1.2)
 	var pulse_on := strobes_enabled and (
@@ -832,6 +879,27 @@ func _update_lights_visuals() -> void:
 		if bulb != null and bulb.material_override is StandardMaterial3D:
 			var bmat := bulb.material_override as StandardMaterial3D
 			bmat.emission_energy_multiplier = 6.0 if pulse_on else (0.35 if strobes_enabled else 0.0)
+
+
+func _find_day_night_controller() -> Node:
+	if _dnc_ref != null:
+		var cached := _dnc_ref.get_ref() as Node
+		if cached != null and is_instance_valid(cached):
+			return cached
+	if not is_inside_tree():
+		return null
+	var parent := get_parent()
+	if parent != null:
+		var sw: Variant = parent.get("stylized_world")
+		if sw is Object and (sw as Object).get("day_night_controller") is Node:
+			var dnc := (sw as Object).get("day_night_controller") as Node
+			_dnc_ref = weakref(dnc)
+			return dnc
+		for child in parent.get_children():
+			if child is DayNightController:
+				_dnc_ref = weakref(child)
+				return child
+	return null
 
 
 func _update_rotor_wash() -> void:
@@ -903,7 +971,6 @@ func _ensure_rotor_wash() -> void:
 	_rotor_wash.lifetime = 0.85
 	_rotor_wash.emitting = false
 	_rotor_wash.top_level = true
-
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
 	pmat.emission_ring_radius = 4.2
@@ -919,7 +986,6 @@ func _ensure_rotor_wash() -> void:
 	pmat.scale_max = 1.1
 	pmat.color = Color(0.88, 0.90, 0.92, 0.45)
 	_rotor_wash.process_material = pmat
-
 	var puff := SphereMesh.new()
 	puff.radius = 0.35
 	puff.height = 0.55

@@ -494,15 +494,55 @@ def test_stylized_transit_extraction_and_stitching(tmp_path: Path):
         },
     ]
     cableway_features = [
-        # Gondola (OBJEKTART == 0)
+        # Pendelbahn (OBJEKTART == 0)
         {
-            "properties": {"OBJEKTART": 0, "NAME": "Zermatt-Furi", "AUSSER_BETRIEB": 1},
+            "properties": {
+                "OBJEKTART": 0,
+                "BETRIEBSBAHN": 1,
+                "NAME": "Furi-Trockener Steg",
+                "AUSSER_BETRIEB": 1,
+            },
             "parts": [[(2624000.0, 1096000.0, 1620.0), (2623200.0, 1094800.0, 1870.0)]],
         },
-        # Pendelbahn (OBJEKTART == 1)
+        # Utility cableway (BETRIEBSBAHN == 2, e.g. Zermatt-Zmutt) must be excluded
         {
-            "properties": {"OBJEKTART": 1, "NAME": "Matterhorn-Express", "AUSSER_BETRIEB": 1},
+            "properties": {
+                "OBJEKTART": 0,
+                "BETRIEBSBAHN": 2,
+                "NAME": "Zermatt-Zmutt",
+                "AUSSER_BETRIEB": 1,
+            },
+            "parts": [[(2624000.0, 1096000.0, 1620.0), (2623200.0, 1095500.0, 1800.0)]],
+        },
+        # Circulating Gondola (OBJEKTART == 1, no 3S)
+        {
+            "properties": {
+                "OBJEKTART": 1,
+                "BETRIEBSBAHN": 1,
+                "NAME": "Matterhorn-Express I Zermatt-Furi",
+                "AUSSER_BETRIEB": 1,
+            },
             "parts": [[(2623600.0, 1095900.0, 1630.0), (2622800.0, 1094500.0, 1875.0)]],
+        },
+        # 3S Tricable (OBJEKTART == 1 with "3S" in name)
+        {
+            "properties": {
+                "OBJEKTART": 1,
+                "BETRIEBSBAHN": 1,
+                "NAME": "3S Zermatt Trockener Steg-Klein Matterhorn",
+                "AUSSER_BETRIEB": 1,
+            },
+            "parts": [[(2623100.0, 1095200.0, 2900.0), (2623300.0, 1093500.0, 3820.0)]],
+        },
+        # Chairlift (OBJEKTART == 2)
+        {
+            "properties": {
+                "OBJEKTART": 2,
+                "BETRIEBSBAHN": 1,
+                "NAME": "Furggsattel",
+                "AUSSER_BETRIEB": 1,
+            },
+            "parts": [[(2623000.0, 1095100.0, 2800.0), (2623500.0, 1093300.0, 3365.0)]],
         },
         # Underground lift (OBJEKTART == 7) excluded
         {
@@ -526,11 +566,19 @@ def test_stylized_transit_extraction_and_stitching(tmp_path: Path):
     assert mgb["is_cog"] is False
     # GGB single path length is ~970 m (not doubled ~1940 m through passing loop)
     assert 900.0 < ggb["length_m"] < 1100.0
-    assert len(transit["gondola_routes"]) == 1
-    assert transit["gondola_routes"][0]["name"] == "Zermatt-Furi"
-    assert len(transit["pendelbahn_routes"]) == 1
-    assert transit["pendelbahn_routes"][0]["name"] == "Matterhorn-Express"
+    assert [r["name"] for r in transit["pendelbahn_routes"]] == ["Furi-Trockener Steg"]
+    assert [r["name"] for r in transit["gondola_routes"]] == ["Matterhorn-Express I Zermatt-Furi"]
+    assert [r["name"] for r in transit["tricable_3s_routes"]] == [
+        "3S Zermatt Trockener Steg-Klein Matterhorn"
+    ]
+    assert [r["name"] for r in transit["chairlift_routes"]] == ["Furggsattel"]
 
     # Also verify empty output when tlm_zip is None
     empty = stylized_transit.extract_transit_routes(None, world, selected)
-    assert empty == {"gondola_routes": [], "pendelbahn_routes": [], "rail_routes": []}
+    assert empty == {
+        "chairlift_routes": [],
+        "gondola_routes": [],
+        "pendelbahn_routes": [],
+        "rail_routes": [],
+        "tricable_3s_routes": [],
+    }

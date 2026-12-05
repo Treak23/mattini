@@ -25,6 +25,7 @@ signal hq_operations_requested
 signal photo_mode_changed(active: bool)
 signal main_menu_requested
 signal season_selected(season_id: String)
+signal title_settings_closed
 
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
 const BACKDROP_DEFAULT_COLOR := Color(0.03, 0.05, 0.08, 0.72)
@@ -79,8 +80,10 @@ var _joypad_label: Label
 var _controller_live_label: Label
 var _bindings_label: Label
 var _main_content: VBoxContainer
+var _scroll: ScrollContainer
 var _controller_panel: ControllerSettingsPanel
 
+var _back_to_title_button: Button
 var _resume_button: Button
 var _reset_button: Button
 var _switch_world_button: Button
@@ -96,6 +99,13 @@ var _hq_operations_button: Button
 var _photo_mode_button: Button
 var _main_menu_button: Button
 var _controller_settings_button: Button
+
+var _day_night_section_label: Label
+var _time_ctrl_row: HBoxContainer
+var _presets_row: HBoxContainer
+var _season_section_label: Label
+var _season_row: HBoxContainer
+var _opened_from_title_settings: bool = false
 
 var _time_passing_button: Button
 var _speed_buttons: Dictionary = {}
@@ -206,12 +216,22 @@ func is_open() -> bool:
 
 
 func set_paused(paused: bool) -> void:
+	_set_paused_internal(paused, false)
+
+
+func open_from_title_settings() -> void:
+	_set_paused_internal(true, true)
+
+
+func _set_paused_internal(paused: bool, from_title_settings: bool) -> void:
 	if _controller_panel != null:
 		_controller_panel.cancel_listening()
 		_controller_panel.settings_path = controller_settings_path
 	var was_photo := is_photo_mode
+	var was_from_title := _opened_from_title_settings
 	is_photo_mode = false
 	is_paused = paused
+	_opened_from_title_settings = paused and from_title_settings
 	if get_tree() != null:
 		get_tree().paused = paused
 	if _panel != null:
@@ -226,16 +246,57 @@ func set_paused(paused: bool) -> void:
 	if was_photo:
 		photo_mode_changed.emit(false)
 	if paused:
+		_apply_title_settings_visibility(_opened_from_title_settings)
 		_refresh_joypad_status()
 		_refresh_button_labels()
 		_refresh_controller_bindings_ui()
-		if _resume_button != null and _resume_button.is_inside_tree():
-			_resume_button.grab_focus()
+		var focus_btn := (
+			_back_to_title_button if _opened_from_title_settings else _resume_button
+		)
+		if focus_btn != null and focus_btn.is_inside_tree():
+			focus_btn.grab_focus()
 		if _can_manage_cursor():
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	else:
-		if _can_manage_cursor():
+		_apply_title_settings_visibility(false)
+		if was_from_title:
+			_restore_title_overlay_focus()
+			title_settings_closed.emit()
+		elif _can_manage_cursor():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _apply_title_settings_visibility(title_mode: bool) -> void:
+	if _title_label != null:
+		_title_label.text = (
+			"AIR ZERMATT  —  SETTINGS" if title_mode else "AIR ZERMATT v0.4.0  —  FLIGHT PAUSED"
+		)
+	if _back_to_title_button != null:
+		_back_to_title_button.visible = title_mode
+	for ctrl in [
+		_resume_button, _reset_button, _switch_world_button, _hq_operations_button,
+		_sas_toggle_button, _photo_mode_button, _main_menu_button,
+		_day_night_section_label, _time_ctrl_row, _presets_row, _season_section_label, _season_row,
+	]:
+		if ctrl != null:
+			ctrl.visible = not title_mode
+	if _sfx_volume_slider != null:
+		var top_target := _back_to_title_button if title_mode else _resume_button
+		if top_target != null:
+			top_target.focus_neighbor_top = _sfx_volume_slider.get_path()
+			_sfx_volume_slider.focus_neighbor_bottom = top_target.get_path()
+
+
+func _restore_title_overlay_focus() -> void:
+	if _can_manage_cursor():
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var parent := get_parent()
+	if parent == null:
+		return
+	for sibling in parent.get_children():
+		if sibling is TitleStartOverlay and (sibling as TitleStartOverlay).is_open():
+			(sibling as TitleStartOverlay).focus_settings_button()
+			return
 
 
 func set_photo_mode(active: bool) -> void:
@@ -536,31 +597,26 @@ func _refresh_button_labels() -> void:
 	if _sfx_volume_label != null:
 		_sfx_volume_label.text = "Sound Volume: %d%%" % roundi(sfx_volume * 100.0)
 	if _switch_world_button != null:
-		if world_name == "stylized_zermatt":
-			_switch_world_button.text = "Switch World (to Proving Ground)"
-		else:
-			_switch_world_button.text = "Switch World (to Stylized Zermatt)"
-	if _time_passing_button != null:
-		_time_passing_button.text = (
-			"Time Passing: ON" if time_passing_enabled else "Time Passing: OFF"
+		_switch_world_button.text = (
+			"Switch World (to Proving Ground)"
+			if world_name == "stylized_zermatt"
+			else "Switch World (to Stylized Zermatt)"
 		)
+	if _time_passing_button != null:
+		_time_passing_button.text = "Time Passing: ON" if time_passing_enabled else "Time Passing: OFF"
 	for scale_val in _speed_buttons.keys():
 		var btn: Button = _speed_buttons[scale_val]
-		var active := is_equal_approx(float(scale_val), time_scale_value)
 		var base_lbl := "%dx" % roundi(float(scale_val))
-		btn.text = "[%s]" % base_lbl if active else base_lbl
+		btn.text = "[%s]" % base_lbl if is_equal_approx(float(scale_val), time_scale_value) else base_lbl
 	if _fov_value_label != null:
 		_fov_value_label.text = "External FOV: %d°" % roundi(external_fov_deg)
 	if _follow_altimeter_button != null:
 		_follow_altimeter_button.text = (
-			"Follow-Cam Altimeter: ON"
-			if follow_cam_altimeter_enabled
-			else "Follow-Cam Altimeter: OFF"
+			"Follow-Cam Altimeter: ON" if follow_cam_altimeter_enabled else "Follow-Cam Altimeter: OFF"
 		)
 	for qname in _quality_buttons.keys():
 		var qbtn: Button = _quality_buttons[qname]
-		var active := str(qname) == graphics_quality
-		qbtn.text = "[%s]" % str(qname) if active else str(qname)
+		qbtn.text = "[%s]" % str(qname) if str(qname) == graphics_quality else str(qname)
 	for sdef in SEASONS:
 		var sid := str(sdef["id"])
 		var slbl := str(sdef["label"])
@@ -589,14 +645,12 @@ func _build_ui() -> void:
 	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_backdrop.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_backdrop)
-
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_backdrop.add_child(center)
-
 	_panel = PanelContainer.new()
 	_panel.name = "PausePanel"
-	_panel.custom_minimum_size = Vector2(980, 0)
+	_panel.custom_minimum_size = Vector2(980, 560)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.08, 0.10, 0.14, 0.96)
 	style.border_color = Color(0.8392, 0.1216, 0.1529)
@@ -605,40 +659,39 @@ func _build_ui() -> void:
 	style.set_content_margin_all(20)
 	_panel.add_theme_stylebox_override("panel", style)
 	center.add_child(_panel)
-
 	var root_vbox := VBoxContainer.new()
+	root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_vbox.add_theme_constant_override("separation", 10)
 	_panel.add_child(root_vbox)
-
 	_build_header(root_vbox)
 	_build_controller_strip(root_vbox)
-
+	_scroll = ScrollContainer.new()
+	_scroll.name = "PauseScrollContainer"
+	_scroll.follow_focus = true
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_vbox.add_child(_scroll)
 	_main_content = VBoxContainer.new()
 	_main_content.name = "PauseMainContent"
+	_main_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_main_content.add_theme_constant_override("separation", 10)
-	root_vbox.add_child(_main_content)
-
-	var columns := HBoxContainer.new()
-	columns.name = "PauseColumns"
-	columns.add_theme_constant_override("separation", 20)
-	_main_content.add_child(columns)
-
+	_scroll.add_child(_main_content)
+	var columns := _make_hbox(_main_content, "PauseColumns", 20)
 	var left_col := VBoxContainer.new()
 	left_col.name = "FlightActionsColumn"
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_col.add_theme_constant_override("separation", 8)
 	columns.add_child(left_col)
-
 	var right_col := VBoxContainer.new()
 	right_col.name = "SettingsColumn"
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_col.add_theme_constant_override("separation", 8)
 	columns.add_child(right_col)
-
 	_build_flight_actions(left_col)
 	_build_settings_sections(right_col)
 	_build_bindings_footer(_main_content)
-
 	_controller_panel = ControllerSettingsPanel.new()
 	_controller_panel.settings_path = controller_settings_path
 	_controller_panel.visible = false
@@ -648,10 +701,7 @@ func _build_ui() -> void:
 
 
 func _build_header(parent: VBoxContainer) -> void:
-	var header_row := HBoxContainer.new()
-	header_row.add_theme_constant_override("separation", 10)
-	parent.add_child(header_row)
-
+	var header_row := _make_hbox(parent, "", 10)
 	if ResourceLoader.exists(BRAND_EMBLEM_PATH):
 		var emblem_tex := ResourceLoader.load(BRAND_EMBLEM_PATH) as Texture2D
 		if emblem_tex != null:
@@ -662,7 +712,6 @@ func _build_header(parent: VBoxContainer) -> void:
 			emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			header_row.add_child(emblem)
-
 	_title_label = Label.new()
 	_title_label.name = "PauseTitleLabel"
 	_title_label.text = "AIR ZERMATT v0.4.0  —  FLIGHT PAUSED"
@@ -682,165 +731,131 @@ func _build_controller_strip(parent: VBoxContainer) -> void:
 	diag_style.set_content_margin_all(8)
 	diag_panel.add_theme_stylebox_override("panel", diag_style)
 	parent.add_child(diag_panel)
-
 	var diag_vbox := VBoxContainer.new()
 	diag_vbox.add_theme_constant_override("separation", 2)
 	diag_panel.add_child(diag_vbox)
+	_joypad_label = _make_diag_lbl(diag_vbox, "JoypadStatusLabel", 13, Color(0.72, 0.88, 0.78))
+	_controller_live_label = _make_diag_lbl(
+		diag_vbox, "ControllerLiveLabel", 12, Color(0.68, 0.80, 0.92)
+	)
 
-	_joypad_label = Label.new()
-	_joypad_label.name = "JoypadStatusLabel"
-	_joypad_label.add_theme_font_size_override("font_size", 13)
-	_joypad_label.add_theme_color_override("font_color", Color(0.72, 0.88, 0.78))
-	_joypad_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	diag_vbox.add_child(_joypad_label)
 
-	_controller_live_label = Label.new()
-	_controller_live_label.name = "ControllerLiveLabel"
-	_controller_live_label.add_theme_font_size_override("font_size", 12)
-	_controller_live_label.add_theme_color_override("font_color", Color(0.68, 0.80, 0.92))
-	_controller_live_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	diag_vbox.add_child(_controller_live_label)
+func _make_diag_lbl(parent: Control, lbl_name: String, sz: int, col: Color) -> Label:
+	var lbl := Label.new()
+	lbl.name = lbl_name
+	lbl.add_theme_font_size_override("font_size", sz)
+	lbl.add_theme_color_override("font_color", col)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	parent.add_child(lbl)
+	return lbl
 
 
 func _build_flight_actions(parent: VBoxContainer) -> void:
 	parent.add_child(_make_section_label("FLIGHT & DISPATCH"))
-
-	_resume_button = _make_button("ResumeButton", "Resume Flight")
-	_resume_button.pressed.connect(_on_resume_pressed)
-	parent.add_child(_resume_button)
-
-	_reset_button = _make_button("ResetButton", "Reset to Helipad")
-	_reset_button.pressed.connect(_on_reset_pressed)
-	parent.add_child(_reset_button)
-
-	_switch_world_button = _make_button("SwitchWorldButton", "Switch World")
-	_switch_world_button.pressed.connect(_on_switch_world_pressed)
-	parent.add_child(_switch_world_button)
-
-	_hq_operations_button = _make_button(
-		"HqOperationsButton", "HQ Operations / Fleet & Shift..."
+	_back_to_title_button = _add_btn(
+		parent, "BackToTitleButton", "Back to Title Screen", _on_resume_pressed
 	)
-	_hq_operations_button.pressed.connect(_on_hq_operations_pressed)
-	parent.add_child(_hq_operations_button)
-
-	_sas_toggle_button = _make_button("SasToggleButton", "SAS Flight Mode: ASSISTED (ON)")
-	_sas_toggle_button.pressed.connect(_on_sas_toggle_pressed)
-	parent.add_child(_sas_toggle_button)
-
-	_photo_mode_button = _make_button("PhotoModeButton", "Photo Orbit Mode (Hide Menu)")
-	_photo_mode_button.pressed.connect(_on_photo_mode_pressed)
-	parent.add_child(_photo_mode_button)
-
-	_main_menu_button = _make_button("MainMenuButton", "Return to Start Screen")
-	_main_menu_button.pressed.connect(_on_main_menu_pressed)
-	parent.add_child(_main_menu_button)
-
-	_quit_button = _make_button("QuitButton", "Quit to Desktop")
-	_quit_button.pressed.connect(_on_quit_pressed)
-	parent.add_child(_quit_button)
-
+	_back_to_title_button.visible = false
+	_resume_button = _add_btn(parent, "ResumeButton", "Resume Flight", _on_resume_pressed)
+	_reset_button = _add_btn(parent, "ResetButton", "Reset to Helipad", _on_reset_pressed)
+	_switch_world_button = _add_btn(
+		parent, "SwitchWorldButton", "Switch World", _on_switch_world_pressed
+	)
+	_hq_operations_button = _add_btn(
+		parent, "HqOperationsButton", "HQ Operations / Fleet & Shift...", _on_hq_operations_pressed
+	)
+	_sas_toggle_button = _add_btn(
+		parent, "SasToggleButton", "SAS Flight Mode: ASSISTED (ON)", _on_sas_toggle_pressed
+	)
+	_photo_mode_button = _add_btn(
+		parent, "PhotoModeButton", "Photo Orbit Mode (Hide Menu)", _on_photo_mode_pressed
+	)
+	_main_menu_button = _add_btn(
+		parent, "MainMenuButton", "Return to Start Screen", _on_main_menu_pressed
+	)
+	_quit_button = _add_btn(parent, "QuitButton", "Quit to Desktop", _on_quit_pressed)
 	parent.add_child(_make_section_label("AUDIO (MUSIC & SFX)"))
-
-	var music_row := HBoxContainer.new()
-	music_row.name = "MusicAudioRow"
-	music_row.add_theme_constant_override("separation", 8)
-	parent.add_child(music_row)
-
-	_music_toggle_button = _make_button("MusicToggleButton", "Music: ON")
-	_music_toggle_button.custom_minimum_size = Vector2(145, 32)
-	_music_toggle_button.pressed.connect(_on_music_toggle_pressed)
-	music_row.add_child(_music_toggle_button)
-
-	_music_volume_label = Label.new()
-	_music_volume_label.name = "MusicVolumeLabel"
-	_music_volume_label.text = "Music Volume: 70%"
-	_music_volume_label.custom_minimum_size = Vector2(140, 0)
-	_music_volume_label.add_theme_font_size_override("font_size", 13)
-	_music_volume_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
-	music_row.add_child(_music_volume_label)
-
-	_music_volume_slider = HSlider.new()
-	_music_volume_slider.name = "MusicVolumeSlider"
-	_music_volume_slider.min_value = 0.0
-	_music_volume_slider.max_value = 100.0
-	_music_volume_slider.step = 1.0
-	_music_volume_slider.value = roundf(music_volume * 100.0)
-	_music_volume_slider.focus_mode = Control.FOCUS_ALL
-	_music_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_music_volume_slider.value_changed.connect(_on_music_volume_slider_changed)
-	music_row.add_child(_music_volume_slider)
-
-	var sfx_row := HBoxContainer.new()
-	sfx_row.name = "SfxAudioRow"
-	sfx_row.add_theme_constant_override("separation", 8)
-	parent.add_child(sfx_row)
-
-	_sfx_toggle_button = _make_button("SfxToggleButton", "Sound (SFX): ON")
-	_sfx_toggle_button.custom_minimum_size = Vector2(145, 32)
-	_sfx_toggle_button.pressed.connect(_on_sfx_toggle_pressed)
-	sfx_row.add_child(_sfx_toggle_button)
-
-	_sfx_volume_label = Label.new()
-	_sfx_volume_label.name = "SfxVolumeLabel"
-	_sfx_volume_label.text = "Sound Volume: 85%"
-	_sfx_volume_label.custom_minimum_size = Vector2(140, 0)
-	_sfx_volume_label.add_theme_font_size_override("font_size", 13)
-	_sfx_volume_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
-	sfx_row.add_child(_sfx_volume_label)
-
-	_sfx_volume_slider = HSlider.new()
-	_sfx_volume_slider.name = "SfxVolumeSlider"
-	_sfx_volume_slider.min_value = 0.0
-	_sfx_volume_slider.max_value = 100.0
-	_sfx_volume_slider.step = 1.0
-	_sfx_volume_slider.value = roundf(sfx_volume * 100.0)
-	_sfx_volume_slider.focus_mode = Control.FOCUS_ALL
-	_sfx_volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sfx_volume_slider.value_changed.connect(_on_sfx_volume_slider_changed)
-	sfx_row.add_child(_sfx_volume_slider)
-
+	var mr := _build_audio_row(
+		parent, "MusicAudioRow", "MusicToggleButton", "Music: ON", "MusicVolumeLabel",
+		"Music Volume: 70%", "MusicVolumeSlider", music_volume,
+		_on_music_toggle_pressed, _on_music_volume_slider_changed
+	)
+	_music_toggle_button = mr["toggle"]
+	_music_volume_label = mr["label"]
+	_music_volume_slider = mr["slider"]
+	var sr := _build_audio_row(
+		parent, "SfxAudioRow", "SfxToggleButton", "Sound (SFX): ON", "SfxVolumeLabel",
+		"Sound Volume: 85%", "SfxVolumeSlider", sfx_volume,
+		_on_sfx_toggle_pressed, _on_sfx_volume_slider_changed
+	)
+	_sfx_toggle_button = sr["toggle"]
+	_sfx_volume_label = sr["label"]
+	_sfx_volume_slider = sr["slider"]
 	_resume_button.focus_neighbor_top = _sfx_volume_slider.get_path()
 	_sfx_volume_slider.focus_neighbor_bottom = _resume_button.get_path()
 
 
+func _add_btn(parent: Control, btn_name: String, label_text: String, cb: Callable) -> Button:
+	var btn := _make_button(btn_name, label_text)
+	btn.pressed.connect(cb)
+	parent.add_child(btn)
+	return btn
+
+
+func _build_audio_row(
+	parent: VBoxContainer, row_name: String, btn_name: String, btn_txt: String,
+	lbl_name: String, lbl_txt: String, slider_name: String, init_vol: float,
+	toggle_cb: Callable, slider_cb: Callable,
+) -> Dictionary:
+	var row := _make_hbox(parent, row_name, 8)
+	var tbtn := _add_btn(row, btn_name, btn_txt, toggle_cb)
+	tbtn.custom_minimum_size = Vector2(145, 32)
+	var vlbl := Label.new()
+	vlbl.name = lbl_name
+	vlbl.text = lbl_txt
+	vlbl.custom_minimum_size = Vector2(140, 0)
+	vlbl.add_theme_font_size_override("font_size", 13)
+	vlbl.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
+	row.add_child(vlbl)
+	var slider := HSlider.new()
+	slider.name = slider_name
+	slider.max_value = 100.0
+	slider.step = 1.0
+	slider.value = roundf(init_vol * 100.0)
+	slider.focus_mode = Control.FOCUS_ALL
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(slider_cb)
+	row.add_child(slider)
+	return {"toggle": tbtn, "label": vlbl, "slider": slider}
+
+
 func _build_settings_sections(parent: VBoxContainer) -> void:
-	parent.add_child(_make_section_label("DAY / NIGHT CYCLE"))
-
-	var time_ctrl_row := HBoxContainer.new()
-	time_ctrl_row.add_theme_constant_override("separation", 6)
-	parent.add_child(time_ctrl_row)
-
-	_time_passing_button = _make_button("TimePassingButton", "Time Passing: ON")
+	_day_night_section_label = _make_section_label("DAY / NIGHT CYCLE")
+	parent.add_child(_day_night_section_label)
+	_time_ctrl_row = _make_hbox(parent, "")
+	_time_passing_button = _add_btn(
+		_time_ctrl_row, "TimePassingButton", "Time Passing: ON", _on_time_passing_pressed
+	)
 	_time_passing_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_time_passing_button.pressed.connect(_on_time_passing_pressed)
-	time_ctrl_row.add_child(_time_passing_button)
-
 	for spec in TIME_SCALES:
-		var sbtn := _make_button(str(spec["name"]), str(spec["label"]))
-		var scale_val := float(spec["scale"])
+		var sv := float(spec["scale"])
+		var sbtn := _add_btn(
+			_time_ctrl_row, str(spec["name"]), str(spec["label"]),
+			func() -> void: _on_time_scale_pressed(sv)
+		)
 		sbtn.custom_minimum_size = Vector2(58, 32)
-		sbtn.pressed.connect(func() -> void: _on_time_scale_pressed(scale_val))
-		time_ctrl_row.add_child(sbtn)
-		_speed_buttons[scale_val] = sbtn
-
-	var presets_row := HBoxContainer.new()
-	presets_row.name = "TimePresetsRow"
-	presets_row.add_theme_constant_override("separation", 6)
-	parent.add_child(presets_row)
+		_speed_buttons[sv] = sbtn
+	_presets_row = _make_hbox(parent, "TimePresetsRow")
 	for preset in TIME_PRESETS:
-		var pbtn := _make_button(str(preset["name"]), str(preset["label"]))
+		var hrs := float(preset["hours"])
+		var pbtn := _add_btn(
+			_presets_row, str(preset["name"]), str(preset["label"]),
+			func() -> void: _on_time_preset_pressed(hrs)
+		)
 		pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var hours := float(preset["hours"])
-		pbtn.pressed.connect(func() -> void: _on_time_preset_pressed(hours))
-		presets_row.add_child(pbtn)
 		_preset_buttons.append(pbtn)
-
 	parent.add_child(_make_section_label("CAMERA & PER-CAMERA HUD"))
-
-	var fov_row := HBoxContainer.new()
-	fov_row.add_theme_constant_override("separation", 10)
-	parent.add_child(fov_row)
-
+	var fov_row := _make_hbox(parent, "", 10)
 	_fov_value_label = Label.new()
 	_fov_value_label.name = "ExternalFovValueLabel"
 	_fov_value_label.text = "External FOV: 72°"
@@ -848,7 +863,6 @@ func _build_settings_sections(parent: VBoxContainer) -> void:
 	_fov_value_label.add_theme_font_size_override("font_size", 13)
 	_fov_value_label.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98))
 	fov_row.add_child(_fov_value_label)
-
 	_fov_slider = HSlider.new()
 	_fov_slider.name = "ExternalFovSlider"
 	_fov_slider.min_value = 55.0
@@ -859,49 +873,44 @@ func _build_settings_sections(parent: VBoxContainer) -> void:
 	_fov_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fov_slider.value_changed.connect(_on_fov_slider_changed)
 	fov_row.add_child(_fov_slider)
-
-	_follow_altimeter_button = _make_button(
-		"FollowCamAltimeterButton", "Follow-Cam Altimeter: ON"
+	_follow_altimeter_button = _add_btn(
+		parent, "FollowCamAltimeterButton", "Follow-Cam Altimeter: ON", _on_follow_altimeter_pressed
 	)
-	_follow_altimeter_button.pressed.connect(_on_follow_altimeter_pressed)
-	parent.add_child(_follow_altimeter_button)
-
 	parent.add_child(_make_section_label("GRAPHICS QUALITY"))
-
-	var quality_row := HBoxContainer.new()
-	quality_row.name = "GraphicsQualityRow"
-	quality_row.add_theme_constant_override("separation", 6)
-	parent.add_child(quality_row)
+	var quality_row := _make_hbox(parent, "GraphicsQualityRow")
 	for qspec in GRAPHICS_QUALITIES:
 		var qname := str(qspec["label"])
-		var qbtn := _make_button(str(qspec["name"]), qname)
+		var qbtn := _add_btn(
+			quality_row, str(qspec["name"]), qname,
+			func() -> void: _on_graphics_quality_pressed(qname)
+		)
 		qbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		qbtn.pressed.connect(func() -> void: _on_graphics_quality_pressed(qname))
-		quality_row.add_child(qbtn)
 		_quality_buttons[qname] = qbtn
-
-	parent.add_child(_make_section_label("SEASON"))
-
-	var season_row := HBoxContainer.new()
-	season_row.name = "SeasonRow"
-	season_row.add_theme_constant_override("separation", 6)
-	parent.add_child(season_row)
+	_season_section_label = _make_section_label("SEASON")
+	parent.add_child(_season_section_label)
+	_season_row = _make_hbox(parent, "SeasonRow")
 	for sspec in SEASONS:
 		var sid := str(sspec["id"])
-		var slabel := str(sspec["label"])
-		var sbtn := _make_button(str(sspec["name"]), slabel)
+		var sbtn := _add_btn(
+			_season_row, str(sspec["name"]), str(sspec["label"]),
+			func() -> void: _on_season_pressed(sid)
+		)
 		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sbtn.pressed.connect(func() -> void: _on_season_pressed(sid))
-		season_row.add_child(sbtn)
 		_season_buttons[sid] = sbtn
-
 	parent.add_child(_make_section_label("CONTROLLER"))
-
-	_controller_settings_button = _make_button(
-		"ControllerSettingsButton", "Controller Settings & Remap..."
+	_controller_settings_button = _add_btn(
+		parent, "ControllerSettingsButton", "Controller Settings & Remap...",
+		_open_controller_settings
 	)
-	_controller_settings_button.pressed.connect(_open_controller_settings)
-	parent.add_child(_controller_settings_button)
+
+
+func _make_hbox(parent: Control, row_name: String, sep: int = 6) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	if not row_name.is_empty():
+		row.name = row_name
+	row.add_theme_constant_override("separation", sep)
+	parent.add_child(row)
+	return row
 
 
 func _build_bindings_footer(parent: VBoxContainer) -> void:
@@ -944,6 +953,8 @@ func _close_controller_settings() -> void:
 
 
 func _show_controller_settings(show_ctrl: bool) -> void:
+	if _scroll != null:
+		_scroll.visible = not show_ctrl
 	if _main_content != null:
 		_main_content.visible = not show_ctrl
 	if _controller_panel != null:

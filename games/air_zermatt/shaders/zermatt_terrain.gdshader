@@ -81,16 +81,36 @@ void fragment() {
 	base_albedo *= (1.0 + micro_grain * 0.085);
 
 	float slope = 1.0 - clamp(world_n.y, 0.0, 1.0);
+	vec3 relief_world_n = world_n;
 	float rock_mask = smoothstep(0.28, 0.56, slope);
 	if (rock_mask > 0.001) {
 		float strata_warp = value_noise(v_world_pos.xz * 0.06) * 2.4;
 		float strata_coord = v_world_pos.y * 0.65 + v_world_pos.x * 0.11 - v_world_pos.z * 0.08;
-		float strata = sin(strata_coord * 1.8 + strata_warp);
-		base_albedo *= (1.0 + rock_mask * strata * 0.065);
+		float strata_phase = strata_coord * 1.8 + strata_warp;
+		float strata = sin(strata_phase);
+		float strata_d = cos(strata_phase);
+		float fissure = value_noise(v_world_pos.xz * 0.24 + vec2(v_world_pos.y * 0.15, 0.0)) - 0.5;
+		base_albedo *= (1.0 + rock_mask * (strata * 0.075 + fissure * 0.09));
+		vec3 strata_grad = vec3(0.11, -0.58, -0.08) * strata_d + vec3(fissure * 0.35, 0.0, -fissure * 0.35);
+		relief_world_n = normalize(relief_world_n + strata_grad * rock_mask * 0.32);
+	}
+
+	bool is_glacier = (v_mat_kind > 0.5 && v_mat_kind < 1.5);
+	if (is_glacier && slope < 0.48) {
+		float crev_warp = value_noise(v_world_pos.xz * 0.018) * 2.2;
+		float crev_u = v_world_pos.x * 0.052 + v_world_pos.z * 0.039 + crev_warp;
+		float crev_wave = sin(crev_u * PI);
+		float crev_slot = smoothstep(0.76, 0.98, abs(crev_wave));
+		float crev_d = cos(crev_u * PI) * sign(crev_wave);
+		float glacier_flat = 1.0 - smoothstep(0.18, 0.48, slope);
+		base_albedo = mix(base_albedo, vec3(0.56, 0.77, 0.94), crev_slot * 0.42 * glacier_flat);
+		relief_world_n = normalize(
+			relief_world_n + vec3(0.52, 0.0, 0.39) * crev_d * crev_slot * glacier_flat * 0.45
+		);
 	}
 
 	float winter_snow_mask = 0.0;
-	if (winter_amount > 0.001 && !(v_mat_kind >= 1.5 && v_mat_kind < 2.5)) {
+	if (winter_amount > 0.001) {
 		float snow_warp = (value_noise(v_world_pos.xz * 0.015) - 0.5) * 90.0
 			+ (value_noise(v_world_pos.xz * 0.07) - 0.5) * 26.0;
 		float elev_mask = smoothstep(
@@ -105,11 +125,20 @@ void fragment() {
 		base_albedo = mix(base_albedo, alpine_snow, winter_snow_mask);
 	}
 
+	float snow_coverage = clamp(winter_snow_mask + (is_glacier ? 0.65 : 0.0), 0.0, 1.0);
+	float sparkle = 0.0;
+	if (snow_coverage > 0.2 && relief_world_n.y > 0.50) {
+		float sp_cell = hash21(floor(v_world_pos.xz * 7.5));
+		sparkle = smoothstep(0.935, 0.995, sp_cell) * snow_coverage;
+		base_albedo += vec3(0.14, 0.16, 0.20) * sparkle;
+	}
+
+	NORMAL = normalize((VIEW_MATRIX * vec4(relief_world_n, 0.0)).xyz);
 	ALBEDO = clamp(base_albedo, vec3(0.01), vec3(1.0));
 	float base_spec = 0.25;
 	float base_rough = matte_roughness;
 	METALLIC = 0.0;
-	if (v_mat_kind > 0.5 && v_mat_kind < 1.5) {
+	if (is_glacier) {
 		base_rough = snow_roughness;
 		base_spec = 0.45;
 	} else if (v_mat_kind >= 1.5 && v_mat_kind < 2.5) {
@@ -118,6 +147,7 @@ void fragment() {
 	} else if (v_mat_kind >= 2.5) {
 		base_rough = 0.78;
 	}
-	ROUGHNESS = mix(base_rough, snow_roughness, winter_snow_mask);
-	SPECULAR = mix(base_spec, 0.45, winter_snow_mask);
+	float final_rough = mix(base_rough, snow_roughness, winter_snow_mask);
+	ROUGHNESS = mix(final_rough, 0.08, sparkle);
+	SPECULAR = mix(mix(base_spec, 0.45, winter_snow_mask), 0.95, sparkle);
 }

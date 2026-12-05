@@ -45,6 +45,12 @@ const SHADOW_SPLIT_1 := 0.03
 const SHADOW_SPLIT_2 := 0.12
 const SHADOW_SPLIT_3 := 0.35
 
+const AMBIENT_SKY_CONTRIBUTION := 0.86
+const AMBIENT_LIGHT_COLOR := Color(0.22, 0.28, 0.38)
+const AMBIENT_LIGHT_ENERGY := 1.05
+const VALLEY_MIST_HEIGHT_M := 2050.0
+const PEAK_BOUNCE_SOURCE_DIR := Vector3(-0.62, 0.42, 0.66)
+
 @export_range(0.0, 24.0, 0.05) var time_of_day_hours: float = DEFAULT_TIME_HOURS
 @export var time_passing: bool = true
 @export var time_scale: float = DEFAULT_TIME_SCALE
@@ -58,12 +64,15 @@ var world_environment: WorldEnvironment = null
 var environment: Environment = null
 var sun_light: DirectionalLight3D = null
 var moon_light: DirectionalLight3D = null
+var peak_bounce_light: DirectionalLight3D = null
 var sky_material: ShaderMaterial = null
 var star_texture: ImageTexture = null
 
 var _registered_materials: Array[ShaderMaterial] = []
 var _initialized: bool = false
 var _last_sky_sun_elevation_deg: float = NAN
+var _winter_amount: float = 0.0
+var _needs_sky_bake: bool = true
 
 
 func _ready() -> void:
@@ -71,6 +80,7 @@ func _ready() -> void:
 	set_process(true)
 	set_process_unhandled_input(true)
 	_apply_cycle(true)
+	_bake_sky_once()
 
 
 func _process(delta: float) -> void:
@@ -108,9 +118,10 @@ func setup(
 		moon_light = target_moon
 	ensure_initialized()
 	_apply_cycle(true)
+	_bake_sky_once()
 
 
-## Ensures WorldEnvironment, physical sky material, starfield, Sun, and Moon exist.
+## Ensures WorldEnvironment, physical sky material, starfield, Sun, Moon, and PeakBounceLight exist.
 func ensure_initialized() -> void:
 	if world_environment == null or not is_instance_valid(world_environment):
 		world_environment = get_node_or_null("AlpineEnvironment") as WorldEnvironment
@@ -130,12 +141,15 @@ func ensure_initialized() -> void:
 	var sky := environment.sky
 	if sky == null:
 		sky = Sky.new()
-	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
 	sky.sky_material = sky_material
 	environment.sky = sky
 	environment.background_mode = Environment.BG_SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.38
+	environment.ambient_light_sky_contribution = AMBIENT_SKY_CONTRIBUTION
+	environment.ambient_light_color = AMBIENT_LIGHT_COLOR
+	environment.ambient_light_energy = AMBIENT_LIGHT_ENERGY
+	_needs_sky_bake = true
 
 	if sun_light == null or not is_instance_valid(sun_light):
 		sun_light = get_node_or_null("AlpineSun") as DirectionalLight3D
@@ -153,8 +167,29 @@ func ensure_initialized() -> void:
 			add_child(moon_light)
 	_configure_directional_light(moon_light, true)
 
+	if peak_bounce_light == null or not is_instance_valid(peak_bounce_light):
+		peak_bounce_light = get_node_or_null("PeakBounceLight") as DirectionalLight3D
+		if peak_bounce_light == null:
+			peak_bounce_light = DirectionalLight3D.new()
+			peak_bounce_light.name = "PeakBounceLight"
+			add_child(peak_bounce_light)
+	peak_bounce_light.shadow_enabled = false
+	peak_bounce_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	_point_light(peak_bounce_light, PEAK_BOUNCE_SOURCE_DIR.normalized())
+
 	_initialized = true
 	apply_graphics_quality(environment, graphics_quality, sun_light, moon_light)
+
+
+func _bake_sky_once() -> void:
+	if environment == null or environment.sky == null:
+		return
+	if is_inside_tree() and _needs_sky_bake:
+		environment.sky.process_mode = Sky.PROCESS_MODE_REALTIME
+		if DisplayServer.get_name() != "headless":
+			RenderingServer.force_draw(false)
+		_needs_sky_bake = false
+	environment.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 
 
 ## Registers a ShaderMaterial to receive `night_factor` updates each cycle step.
@@ -191,6 +226,23 @@ func set_preset(preset_name: String) -> bool:
 ## Enables or pauses continuous time-of-day progression.
 func set_time_passing(enabled: bool) -> void:
 	time_passing = enabled
+
+
+## Pauses or resumes continuous time-of-day progression.
+func set_time_paused(paused: bool) -> void:
+	set_time_passing(not paused)
+
+
+## Sets the winter snowline intensity (`0.0..1.0`) for PeakBounceLight scaling.
+func set_winter_amount(amount: float) -> void:
+	_winter_amount = clampf(amount, 0.0, 1.0)
+	if _initialized:
+		_apply_cycle(false)
+
+
+## Returns the current winter snowline intensity (`0.0..1.0`).
+func get_winter_amount() -> float:
+	return _winter_amount
 
 
 ## Sets the simulation time scale multiplier (e.g. `1.0`, `60.0`, `240.0`).
@@ -231,6 +283,7 @@ func get_state() -> Dictionary:
 		"night_factor": night_factor,
 		"sun_elevation_deg": sun_elevation_deg,
 		"graphics_quality": graphics_quality,
+		"winter_amount": _winter_amount,
 	}
 
 
@@ -239,7 +292,9 @@ static func create_ultra_rtx_environment() -> Environment:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.38
+	env.ambient_light_sky_contribution = AMBIENT_SKY_CONTRIBUTION
+	env.ambient_light_color = AMBIENT_LIGHT_COLOR
+	env.ambient_light_energy = AMBIENT_LIGHT_ENERGY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = EXPOSURE_DAY
 	env.tonemap_white = 6.0
@@ -248,8 +303,11 @@ static func create_ultra_rtx_environment() -> Environment:
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = 0.000018
 	env.fog_light_color = Color(0.72, 0.83, 0.94)
+	env.fog_sun_scatter = 0.25
 	env.fog_aerial_perspective = 0.58
 	env.fog_sky_affect = 0.0
+	env.fog_height = VALLEY_MIST_HEIGHT_M
+	env.fog_height_density = 0.0018
 
 	apply_graphics_quality(env, QUALITY_ULTRA_RTX)
 	return env
@@ -402,6 +460,7 @@ func _build_sky_material() -> ShaderMaterial:
 	mat.set_shader_parameter("mie_color", Color(0.78, 0.84, 0.94))
 	mat.set_shader_parameter("turbidity", 2.2)
 	mat.set_shader_parameter("day_exposure", 2.6)
+	mat.set_shader_parameter("exposure", 1.0)
 	mat.set_shader_parameter("ground_color", Color(0.45, 0.48, 0.52))
 	if star_texture == null:
 		var img := build_alpine_star_image()
@@ -453,6 +512,23 @@ func _apply_cycle(force_sky_update: bool = false) -> void:
 	moon_light.visible = moon_el >= 0.0
 	moon_light.light_energy = MOON_ENERGY * 0.85 * _smoothstep(0.0, 6.0, moon_el)
 
+	if peak_bounce_light != null and is_instance_valid(peak_bounce_light):
+		_point_light(peak_bounce_light, PEAK_BOUNCE_SOURCE_DIR.normalized())
+		var peaks_lit := _smoothstep(-3.5, 16.0, sun_elevation_deg)
+		var in_ridge_shadow := 1.0 - _smoothstep(18.0, 25.0, sun_elevation_deg)
+		var winter_boost := lerpf(1.0, 1.38, _winter_amount)
+		var bounce_energy := peaks_lit * (0.28 + 0.55 * in_ridge_shadow) * winter_boost
+		peak_bounce_light.light_energy = bounce_energy
+		peak_bounce_light.visible = bounce_energy > 0.001
+		var rose_col := Color(1.0, 0.68, 0.62)
+		var mid_col := Color(0.95, 0.89, 0.90)
+		var sky_white_col := Color(0.86, 0.92, 1.0)
+		var early_t := _smoothstep(-2.0, 6.0, sun_elevation_deg)
+		var late_t := _smoothstep(6.0, 22.0, sun_elevation_deg)
+		peak_bounce_light.light_color = rose_col.lerp(mid_col, early_t).lerp(
+			sky_white_col, late_t
+		)
+
 	var night_t := clampf((4.0 - sun_elevation_deg) / 8.0, 0.0, 1.0)
 	night_factor = night_t * night_t * (3.0 - 2.0 * night_t)
 
@@ -461,6 +537,11 @@ func _apply_cycle(force_sky_update: bool = false) -> void:
 	environment.fog_light_color = Color(0.72, 0.83, 0.94).lerp(
 		Color(0.06, 0.09, 0.17), night_factor
 	)
+	var mist_t := _smoothstep(-2.0, 8.0, sun_elevation_deg) * (
+		1.0 - _smoothstep(22.0, 38.0, sun_elevation_deg)
+	)
+	environment.fog_height = VALLEY_MIST_HEIGHT_M
+	environment.fog_height_density = lerpf(0.0010, 0.0022, mist_t) * (1.0 - night_factor * 0.4)
 	environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96).lerp(
 		Color(0.14, 0.19, 0.30), night_factor
 	)

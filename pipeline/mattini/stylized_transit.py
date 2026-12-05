@@ -1,10 +1,11 @@
-"""Transit spline extraction (`rail_routes`, `gondola_routes`, `pendelbahn_routes`) from swissTLM3D.
+"""Transit spline extraction (`rail_routes`, `pendelbahn_routes`, `tricable_3s_routes`,
+`gondola_routes`, `chairlift_routes`) from swissTLM3D.
 
 Reads 3D polylines from `TLM_EISENBAHN` (excluding `KUNSTBAUTE == 800` tunnels and
 `STANDSEILBAHN == 2` underground/funicular shuttles) and `TLM_UEBRIGE_BAHN` (excluding
-`OBJEKTART == 7` underground lifts) inside the selected Zermatt tile set, converts
-coordinates to Godot world-local space via 64-bit `world.to_local`, and returns the
-`manifest.json["transit"]` block.
+`OBJEKTART == 7` underground lifts and `BETRIEBSBAHN == 2` utility cableways) inside
+the selected Zermatt tile set, converts coordinates to Godot world-local space via 64-bit
+`world.to_local`, and returns the `manifest.json["transit"]` block.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from mattini.world import World
 TILE_M = 1000
 TUNNEL_KUNSTBAUTE = 800
 TLM_TRUE = 2
-GONDOLA_OBJEKTART = 0
-PENDELBAHN_OBJEKTART = 1
+PENDELBAHN_OBJEKTART = 0  # Luftseilbahn (large reversible Pendelbahn)
+GONDOLA_OBJEKTART = 1  # Gondelbahn (circulating gondola & 3S tricable)
+CHAIRLIFT_OBJEKTART = 2  # Sesselbahn (chairlift)
 UNDERGROUND_LIFT_OBJEKTART = 7
 RAIL_MIN_COMPONENT_M = 400.0
 CABLEWAY_MIN_LENGTH_M = 50.0
@@ -297,14 +299,18 @@ def extract_transit_from_features(
 
     rail_routes = _stitch_rail_routes(rail_segments, world)
 
-    gondola_raw: list[tuple[str, float, list[list[float]]]] = []
     pendelbahn_raw: list[tuple[str, float, list[list[float]]]] = []
+    tricable_3s_raw: list[tuple[str, float, list[list[float]]]] = []
+    gondola_raw: list[tuple[str, float, list[list[float]]]] = []
+    chairlift_raw: list[tuple[str, float, list[list[float]]]] = []
     for feat in cableway_features:
         props = feat.get("properties") or {}
         obj = props.get("OBJEKTART")
         if obj == UNDERGROUND_LIFT_OBJEKTART:
             continue
-        if obj not in (GONDOLA_OBJEKTART, PENDELBAHN_OBJEKTART):
+        if props.get("BETRIEBSBAHN") == TLM_TRUE:
+            continue
+        if obj not in (PENDELBAHN_OBJEKTART, GONDOLA_OBJEKTART, CHAIRLIFT_OBJEKTART):
             continue
         if props.get("AUSSER_BETRIEB") == TLM_TRUE:
             continue
@@ -318,10 +324,15 @@ def extract_transit_from_features(
             length_m = round(_polyline_length_3d(local_pts), 2)
             if length_m < CABLEWAY_MIN_LENGTH_M:
                 continue
-            if obj == GONDOLA_OBJEKTART:
-                gondola_raw.append((name, length_m, local_pts))
-            else:
+            if obj == PENDELBAHN_OBJEKTART:
                 pendelbahn_raw.append((name, length_m, local_pts))
+            elif obj == GONDOLA_OBJEKTART:
+                if "3s" in name.lower():
+                    tricable_3s_raw.append((name, length_m, local_pts))
+                else:
+                    gondola_raw.append((name, length_m, local_pts))
+            else:
+                chairlift_raw.append((name, length_m, local_pts))
 
     def _finalize_cableways(
         items: list[tuple[str, float, list[list[float]]]], kind_prefix: str
@@ -344,9 +355,11 @@ def extract_transit_from_features(
         return out
 
     return {
+        "chairlift_routes": _finalize_cableways(chairlift_raw, "chairlift"),
         "gondola_routes": _finalize_cableways(gondola_raw, "gondola"),
         "pendelbahn_routes": _finalize_cableways(pendelbahn_raw, "pendelbahn"),
         "rail_routes": rail_routes,
+        "tricable_3s_routes": _finalize_cableways(tricable_3s_raw, "tricable_3s"),
     }
 
 
@@ -355,9 +368,15 @@ def extract_transit_routes(
     world: World,
     selected_tiles: Sequence[str],
 ) -> dict[str, list[dict]]:
-    """Extract Zermatt rail, gondola, and pendelbahn 3D routes from `tlm_zip`."""
+    """Extract Zermatt rail, pendelbahn, 3S tricable, gondola, and chairlift 3D routes."""
     if tlm_zip is None or not selected_tiles:
-        return {"gondola_routes": [], "pendelbahn_routes": [], "rail_routes": []}
+        return {
+            "chairlift_routes": [],
+            "gondola_routes": [],
+            "pendelbahn_routes": [],
+            "rail_routes": [],
+            "tricable_3s_routes": [],
+        }
 
     import fiona
 

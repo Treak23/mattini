@@ -44,6 +44,7 @@ var shift_contract_board: ShiftContractBoard
 var rescue_interrupt_controller: RescueInterruptController
 var ai_fleet: AIFleetSpline
 var hq_overlay: HqShiftOverlay
+var tutorial_director: CareerTutorialDirector
 var m4_bridge: M4OpsBridge
 var active_world_name: String = WORLD_PROVING_GROUND
 var has_stylized_manifest: bool = false
@@ -53,6 +54,8 @@ var _vhf_nav_pin_active: bool = false
 var _vhf_nav_pin_pos: Vector3 = Vector3.ZERO
 var _vhf_nav_pin_label: String = ""
 var _opened_settings_from_title: bool = false
+var _modal_paused_dnc: bool = false
+var _dnc_time_passing_before_modal: bool = true
 
 
 func _enter_tree() -> void:
@@ -231,6 +234,7 @@ func _ready() -> void:
 	else:
 		intro_sequence.start_intro(heli, camera_rig)
 
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
@@ -270,9 +274,11 @@ func _process(delta: float) -> void:
 	M5OpsCoordinator.sync_vhf_clock(self)
 	M5OpsCoordinator.step_cockpit_warnings(self, delta, tel)
 	M5OpsCoordinator.step_rotor_wash_and_beacon(self, _sim_time_s)
+	sync_modal_input_locks()
 	if (
 		pause_menu != null
 		and not pause_menu.is_open()
+		and not _modal_paused_dnc
 		and active_world_name == WORLD_STYLIZED
 		and stylized_world != null
 		and stylized_world.day_night_controller != null
@@ -284,6 +290,17 @@ func _process(delta: float) -> void:
 			pause_menu.set_time_passing(dnc.time_passing)
 	_step_m4_shift(delta)
 	_update_cursor_capture()
+
+
+func sync_modal_input_locks() -> void:
+	M5OpsCoordinator.sync_modal_input_locks(self)
+
+
+func _get_active_day_night_controller() -> Node:
+	if active_world_name == WORLD_STYLIZED and stylized_world != null:
+		if stylized_world.day_night_controller != null:
+			return stylized_world.day_night_controller
+	return get_node_or_null("DayNightController")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -413,28 +430,23 @@ func switch_to_world(target_world: String) -> bool:
 	return true
 
 
+func _connect_once(sig: Signal, cb: Callable) -> void:
+	if not sig.is_connected(cb):
+		sig.connect(cb)
+
+
 func _wire_pause_menu() -> void:
 	pause_menu.set_sas_enabled(heli.sas_enabled)
-	if not pause_menu.resume_requested.is_connected(_on_pause_resume_requested):
-		pause_menu.resume_requested.connect(_on_pause_resume_requested)
-	if not pause_menu.reset_requested.is_connected(heli.reset_to_pad):
-		pause_menu.reset_requested.connect(heli.reset_to_pad)
-	if not pause_menu.world_switch_requested.is_connected(toggle_world):
-		pause_menu.world_switch_requested.connect(toggle_world)
-	if not pause_menu.hq_operations_requested.is_connected(open_hq_operations):
-		pause_menu.hq_operations_requested.connect(open_hq_operations)
-	if not pause_menu.sas_toggle_requested.is_connected(heli.toggle_sas):
-		pause_menu.sas_toggle_requested.connect(heli.toggle_sas)
-	if not pause_menu.audio_muted_changed.is_connected(_on_pause_audio_muted_changed):
-		pause_menu.audio_muted_changed.connect(_on_pause_audio_muted_changed)
-	if not pause_menu.music_enabled_changed.is_connected(_on_pause_music_enabled_changed):
-		pause_menu.music_enabled_changed.connect(_on_pause_music_enabled_changed)
-	if not pause_menu.music_volume_changed.is_connected(_on_pause_music_volume_changed):
-		pause_menu.music_volume_changed.connect(_on_pause_music_volume_changed)
-	if not pause_menu.sfx_enabled_changed.is_connected(_on_pause_sfx_enabled_changed):
-		pause_menu.sfx_enabled_changed.connect(_on_pause_sfx_enabled_changed)
-	if not pause_menu.sfx_volume_changed.is_connected(_on_pause_sfx_volume_changed):
-		pause_menu.sfx_volume_changed.connect(_on_pause_sfx_volume_changed)
+	_connect_once(pause_menu.resume_requested, _on_pause_resume_requested)
+	_connect_once(pause_menu.reset_requested, heli.reset_to_pad)
+	_connect_once(pause_menu.world_switch_requested, toggle_world)
+	_connect_once(pause_menu.hq_operations_requested, open_hq_operations)
+	_connect_once(pause_menu.sas_toggle_requested, heli.toggle_sas)
+	_connect_once(pause_menu.audio_muted_changed, _on_pause_audio_muted_changed)
+	_connect_once(pause_menu.music_enabled_changed, _on_pause_music_enabled_changed)
+	_connect_once(pause_menu.music_volume_changed, _on_pause_music_volume_changed)
+	_connect_once(pause_menu.sfx_enabled_changed, _on_pause_sfx_enabled_changed)
+	_connect_once(pause_menu.sfx_volume_changed, _on_pause_sfx_volume_changed)
 	if music_player != null:
 		pause_menu.sync_audio_settings(
 			music_player.music_enabled,
@@ -446,22 +458,15 @@ func _wire_pause_menu() -> void:
 			audio_synth.muted = not music_player.sfx_enabled
 		if radio_audio_synth != null:
 			radio_audio_synth.muted = not music_player.sfx_enabled
-	if not pause_menu.quit_requested.is_connected(_on_quit_requested):
-		pause_menu.quit_requested.connect(_on_quit_requested)
-	if not pause_menu.external_fov_changed.is_connected(camera_rig.set_external_fov):
-		pause_menu.external_fov_changed.connect(camera_rig.set_external_fov)
-	if not pause_menu.follow_cam_altimeter_changed.is_connected(
+	_connect_once(pause_menu.quit_requested, _on_quit_requested)
+	_connect_once(pause_menu.external_fov_changed, camera_rig.set_external_fov)
+	_connect_once(
+		pause_menu.follow_cam_altimeter_changed,
 		flight_hud.set_follow_cam_altimeter_enabled
-	):
-		pause_menu.follow_cam_altimeter_changed.connect(
-			flight_hud.set_follow_cam_altimeter_enabled
-		)
-	if not pause_menu.photo_mode_changed.is_connected(camera_rig.set_photo_orbit_mode):
-		pause_menu.photo_mode_changed.connect(camera_rig.set_photo_orbit_mode)
-	if not pause_menu.main_menu_requested.is_connected(_on_pause_main_menu_requested):
-		pause_menu.main_menu_requested.connect(_on_pause_main_menu_requested)
-	if not pause_menu.season_selected.is_connected(_on_pause_season_selected):
-		pause_menu.season_selected.connect(_on_pause_season_selected)
+	)
+	_connect_once(pause_menu.photo_mode_changed, camera_rig.set_photo_orbit_mode)
+	_connect_once(pause_menu.main_menu_requested, _on_pause_main_menu_requested)
+	_connect_once(pause_menu.season_selected, _on_pause_season_selected)
 
 
 func _sync_pause_menu_world_nodes() -> void:
@@ -830,6 +835,7 @@ func show_title_start_screen(p_force_interactive: bool = false) -> void:
 			m4_bridge.apply_stage_camera_view("title")
 	elif m4_bridge != null:
 		m4_bridge.release_stage_camera_if_idle()
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
@@ -846,7 +852,9 @@ func should_autosave_career() -> bool:
 
 func save_career(path: String = "") -> bool:
 	var target_path := path if not path.is_empty() else career_save_path
-	return M5OpsCoordinator.save_career(target_path, economy, season_controller)
+	return M5OpsCoordinator.save_career(
+		target_path, economy, season_controller, tutorial_director
+	)
 
 
 func autosave_career() -> bool:
@@ -892,51 +900,55 @@ func transmit_radio_callout(
 func _wire_title_overlay() -> void:
 	if title_overlay == null:
 		return
-	if not title_overlay.continue_career_requested.is_connected(_on_title_continue_career):
-		title_overlay.continue_career_requested.connect(_on_title_continue_career)
-	if not title_overlay.new_career_requested.is_connected(_on_title_new_career):
-		title_overlay.new_career_requested.connect(_on_title_new_career)
-	if not title_overlay.quick_free_flight_requested.is_connected(_on_title_quick_free_flight):
-		title_overlay.quick_free_flight_requested.connect(_on_title_quick_free_flight)
-	if not title_overlay.settings_requested.is_connected(_on_title_settings_requested):
-		title_overlay.settings_requested.connect(_on_title_settings_requested)
-	if not title_overlay.quit_requested.is_connected(_on_quit_requested):
-		title_overlay.quit_requested.connect(_on_quit_requested)
+	_connect_once(title_overlay.continue_career_requested, _on_title_continue_career)
+	_connect_once(title_overlay.new_career_requested, _on_title_new_career)
+	_connect_once(title_overlay.quick_free_flight_requested, _on_title_quick_free_flight)
+	_connect_once(title_overlay.settings_requested, _on_title_settings_requested)
+	_connect_once(title_overlay.quit_requested, _on_quit_requested)
 
 
 func _on_title_continue_career() -> void:
 	_opened_settings_from_title = false
 	M5OpsCoordinator.handle_start_career(self, true)
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
 func _on_title_new_career() -> void:
 	_opened_settings_from_title = false
 	M5OpsCoordinator.handle_start_career(self, false)
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
 func _on_title_quick_free_flight(aircraft_id: String, season_id: String) -> void:
 	_opened_settings_from_title = false
 	M5OpsCoordinator.handle_quick_free_flight(self, aircraft_id, season_id)
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
 func _on_title_settings_requested() -> void:
 	_opened_settings_from_title = true
 	if pause_menu != null:
-		pause_menu.set_paused(true)
+		if pause_menu.has_method("open_from_title_settings"):
+			pause_menu.call("open_from_title_settings")
+		else:
+			pause_menu.set_paused(true)
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
 func _on_pause_resume_requested() -> void:
 	_opened_settings_from_title = false
+	sync_modal_input_locks()
 	_update_cursor_capture()
 
 
 func _on_pause_main_menu_requested() -> void:
 	_opened_settings_from_title = false
 	M5OpsCoordinator.handle_return_to_main_menu(self)
+	sync_modal_input_locks()
 
 
 func _on_pause_season_selected(pause_season_id: String) -> void:

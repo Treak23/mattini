@@ -29,7 +29,7 @@ func _spawn_ground_pad(y_surface: float = 1620.0) -> StaticBody3D:
 func test_h125_spec_and_agile_lateral_strafe_without_turn_coord_drag() -> void:
 	var spec := ResourceLoader.load("res://data/helicopters/h125.tres") as HeliSpec
 	assert_almost_eq(spec.drag_area_side_m2, 2.0, 0.01)
-	assert_almost_eq(spec.drag_area_vert_m2, 2.4, 0.01)
+	assert_almost_eq(spec.drag_area_vert_m2, 5.2, 0.01)
 	assert_almost_eq(spec.roll_authority, 15500.0, 0.1)
 	assert_almost_eq(HeliBody.INPUT_SMOOTH_TAU_S, 0.045, 0.0001)
 
@@ -64,14 +64,14 @@ func test_power_restricted_climb_vs_rapid_collective_dump_descent_and_flare() ->
 	var heli := _spawn_test_heli(2400.0, true)
 	await get_tree().physics_frame
 
-	# Power-restricted climb caps around ~8 m/s.
+	# Power-restricted POH climb at 2,400 m caps around ~6.8 m/s for H125.
 	heli.set_throttle_command(1.0)
 	for _i in range(210):
 		await get_tree().physics_frame
 	assert_gt(heli.linear_velocity.y, 5.5)
-	assert_lt(heli.linear_velocity.y, 9.8, "Climb VSI should stay engine-limited around 8 m/s")
+	assert_lt(heli.linear_velocity.y, 8.2, "Climb VSI should follow H125 altitude-tapered curve")
 
-	# Full collective-dump descent (-1.0) drops collective rapidly and reaches -18..-23 m/s.
+	# Full collective-dump descent (-1.0) drops collective rapidly and settles near -12.0 m/s.
 	heli.set_throttle_command(-1.0)
 	for _i in range(25):
 		await get_tree().physics_frame
@@ -81,8 +81,8 @@ func test_power_restricted_climb_vs_rapid_collective_dump_descent_and_flare() ->
 	for _i in range(180):
 		await get_tree().physics_frame
 		min_vy = minf(min_vy, heli.linear_velocity.y)
-	assert_lt(min_vy, -17.0, "Collective dump must achieve rapid -18..-22 m/s descent")
-	assert_gt(min_vy, -26.0, "Collective dump must remain governed near -23 m/s")
+	assert_lt(min_vy, -10.5, "Full collective down must reach ~-12 m/s descent")
+	assert_gt(min_vy, -14.5, "Two-stage lowering must stay governed near -12 m/s")
 
 	# Releasing collective back to 0.0 flares smoothly back toward hover.
 	heli.set_throttle_command(0.0)
