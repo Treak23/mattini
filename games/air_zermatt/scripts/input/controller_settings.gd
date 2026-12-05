@@ -57,27 +57,70 @@ static var _custom_overrides: Dictionary = {}
 
 
 static func ensure_ui_joypad_navigation() -> void:
+	for action_name in ["ui_tab_prev", "ui_tab_next", "gtn_range_cycle"]:
+		if not InputMap.has_action(action_name):
+			InputMap.add_action(action_name, 0.2)
+
 	var ui_buttons := {
 		"ui_accept": JOY_BUTTON_A,
 		"ui_cancel": JOY_BUTTON_B,
+		"ui_up": JOY_BUTTON_DPAD_UP,
+		"ui_down": JOY_BUTTON_DPAD_DOWN,
+		"ui_left": JOY_BUTTON_DPAD_LEFT,
+		"ui_right": JOY_BUTTON_DPAD_RIGHT,
+		"ui_tab_prev": JOY_BUTTON_LEFT_SHOULDER,
+		"ui_tab_next": JOY_BUTTON_RIGHT_SHOULDER,
+		"gtn_range_cycle": JOY_BUTTON_LEFT_STICK,
 	}
 	for action_name in ui_buttons.keys():
-		if not InputMap.has_action(action_name):
-			continue
-		var target_btn := int(ui_buttons[action_name])
-		var has_btn := false
-		for ev in InputMap.action_get_events(action_name):
+		_ensure_joy_button_event(str(action_name), int(ui_buttons[action_name]))
+
+	var ui_axes := {
+		"ui_up": [JOY_AXIS_LEFT_Y, -1.0],
+		"ui_down": [JOY_AXIS_LEFT_Y, 1.0],
+		"ui_left": [JOY_AXIS_LEFT_X, -1.0],
+		"ui_right": [JOY_AXIS_LEFT_X, 1.0],
+	}
+	for action_name in ui_axes.keys():
+		var spec: Array = ui_axes[action_name]
+		_ensure_joy_axis_event(str(action_name), int(spec[0]), float(spec[1]))
+
+
+static func _ensure_joy_button_event(action_name: String, target_btn: int) -> void:
+	if not InputMap.has_action(action_name):
+		return
+	for ev in InputMap.action_get_events(action_name):
+		if (
+			ev is InputEventJoypadButton
+			and int((ev as InputEventJoypadButton).button_index) == target_btn
+		):
+			return
+	var jb := InputEventJoypadButton.new()
+	jb.device = -1
+	jb.button_index = target_btn as JoyButton
+	InputMap.action_add_event(action_name, jb)
+
+
+static func _ensure_joy_axis_event(
+	action_name: String,
+	target_axis: int,
+	target_val: float,
+) -> void:
+	if not InputMap.has_action(action_name):
+		return
+	for ev in InputMap.action_get_events(action_name):
+		if ev is InputEventJoypadMotion:
+			var jm := ev as InputEventJoypadMotion
 			if (
-				ev is InputEventJoypadButton
-				and int((ev as InputEventJoypadButton).button_index) == target_btn
+				int(jm.axis) == target_axis
+				and (jm.axis_value >= 0.0) == (target_val >= 0.0)
 			):
-				has_btn = true
-				break
-		if not has_btn:
-			var jb := InputEventJoypadButton.new()
-			jb.device = -1
-			jb.button_index = target_btn as JoyButton
-			InputMap.action_add_event(action_name, jb)
+				return
+	var axis_ev := InputEventJoypadMotion.new()
+	axis_ev.device = -1
+	axis_ev.axis = target_axis as JoyAxis
+	axis_ev.axis_value = 1.0 if target_val >= 0.0 else -1.0
+	InputMap.action_add_event(action_name, axis_ev)
 
 
 static func ensure_defaults_captured() -> void:

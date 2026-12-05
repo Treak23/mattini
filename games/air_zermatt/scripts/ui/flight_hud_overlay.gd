@@ -22,10 +22,13 @@ var _radar_label: Label
 var _ias_label: Label
 var _vsi_label: Label
 var _nav_label: Label
+var _passenger_label: Label
 
 var _nav_active: bool = false
 var _nav_target_pos: Vector3 = Vector3.ZERO
 var _nav_site_name: String = ""
+var _passenger_mode: String = ""
+var _passenger_pct: float = 0.0
 var _last_telemetry: Dictionary = {}
 
 
@@ -79,6 +82,42 @@ func set_navigation_target(
 
 func is_navigation_target_active() -> bool:
 	return _nav_active
+
+
+func set_passenger_metric(mode: String, pct: float) -> void:
+	_passenger_mode = mode.strip_edges().to_lower()
+	_passenger_pct = clampf(pct, 0.0, 100.0)
+	_refresh_passenger_readout()
+	_refresh_nav_layout()
+
+
+func get_passenger_metric_label() -> Label:
+	return _passenger_label
+
+
+func _refresh_passenger_readout() -> void:
+	if _passenger_label == null:
+		return
+	if _passenger_mode.is_empty():
+		_passenger_label.visible = false
+		_passenger_label.text = ""
+		return
+	_passenger_label.visible = true
+	var pct_i := roundi(_passenger_pct)
+	if _passenger_mode == "vip_thrill" or _passenger_mode == "vip":
+		_passenger_label.text = "VIP THRILL: %d%%" % pct_i
+		var col := (
+			Color(0.45, 0.96, 0.62) if pct_i >= 75
+			else (Color(0.98, 0.84, 0.32) if pct_i >= 45 else Color(0.96, 0.64, 0.28))
+		)
+		_passenger_label.add_theme_color_override("font_color", col)
+	else:
+		_passenger_label.text = "PATIENT: %d%%" % pct_i
+		var pcol := (
+			Color(0.45, 0.96, 0.62) if pct_i >= 75
+			else (Color(0.98, 0.74, 0.22) if pct_i >= 45 else Color(0.96, 0.28, 0.24))
+		)
+		_passenger_label.add_theme_color_override("font_color", pcol)
 
 
 func _process(_delta: float) -> void:
@@ -216,12 +255,20 @@ func _update_nav_readout(telemetry: Dictionary) -> void:
 func _refresh_nav_layout() -> void:
 	if _pill == null:
 		return
+	var has_pax := not _passenger_mode.is_empty()
 	_pill.offset_left = -356.0 if _nav_active else -316.0
-	_pill.offset_top = -118.0 if _nav_active else -92.0
+	var top_h := 92.0
+	if _nav_active:
+		top_h += 26.0
+	if has_pax:
+		top_h += 26.0
+	_pill.offset_top = -top_h
 	_pill.offset_right = -20.0
 	_pill.offset_bottom = -20.0
 	if _nav_label != null:
 		_nav_label.visible = _nav_active
+	if _passenger_label != null:
+		_passenger_label.visible = has_pax
 
 
 func _update_visibility() -> void:
@@ -286,6 +333,13 @@ func _build_ui() -> void:
 	_nav_label.add_theme_color_override("font_color", COLOR_NAV)
 	_nav_label.visible = false
 	vbox.add_child(_nav_label)
+
+	_passenger_label = _make_readout_label("PassengerMetricLabel", "")
+	_passenger_label.add_theme_font_size_override("font_size", 13)
+	_passenger_label.visible = false
+	vbox.add_child(_passenger_label)
+
+	_refresh_passenger_readout()
 	_refresh_nav_layout()
 	_update_nav_readout(_last_telemetry)
 

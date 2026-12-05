@@ -4,8 +4,11 @@ extends CanvasLayer
 
 signal job_dispatch_requested(job_id: int)
 signal world_switch_requested
+signal map_pin_requested(world_pos: Vector3, label: String)
+signal replay_guides_requested
 
 const TAP_TOGGLE_MAX_S := 0.32
+const TAB_ORDER: Array[String] = ["dispatch", "radio", "nav"]
 const BRAND_EMBLEM_PATH := "res://assets/ui/brand_emblem.png"
 const CREW_AVATAR_PATHS := {
 	"dispatch": "res://assets/ui/crew_avatars/dispatch.png",
@@ -27,6 +30,7 @@ var m4_extension: KneeboardM4Extension = null
 var _tablet_panel: PanelContainer
 var _header_label: Label
 var _flight_label: Label
+var _passenger_metric_label: Label
 var _job_label: Label
 var _nav_label: Label
 var _controls_label: Label
@@ -35,6 +39,7 @@ var _avatar_rect: TextureRect
 var _crew_avatars: Dictionary = {}
 var _subtitle_timer: float = 0.0
 var _forced_open: bool = false
+var _modal_blocked: bool = false
 var _toggled_open: bool = false
 var _prev_raw_pressed: bool = false
 var _press_elapsed_s: float = 0.0
@@ -45,12 +50,20 @@ var _dispatch_buttons: Array[Button] = []
 var _world_switch_button: Button = null
 var _tab_buttons: Dictionary = {}
 var _active_tab: String = "dispatch"
+var _scroll: ScrollContainer = null
 var _dispatch_section: VBoxContainer
 var _radio_section: VBoxContainer
 var _nav_section: VBoxContainer
+var _nav_map: AlpineMovingMapControl = null
+var _replay_guides_button: Button = null
 var _radio_placeholder_label: Label
 var _radio_log_widget: VBoxContainer = null
 var _radio_comms: VhfRadioComms = null
+var _passenger_mode: String = ""
+var _passenger_pct: float = 0.0
+var _nav_target_active: bool = false
+var _nav_target_pos: Vector3 = Vector3.ZERO
+var _nav_target_label: String = ""
 
 
 func _ready() -> void:
@@ -67,7 +80,11 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var paused := get_tree() != null and get_tree().paused
-	var raw_pressed := Input.is_action_pressed("kneeboard_hold") and not paused
+	var raw_pressed := (
+		Input.is_action_pressed("kneeboard_hold")
+		and not paused
+		and not _modal_blocked
+	)
 	var open_state := step_input_state(delta, raw_pressed)
 	if open_state:
 		_refresh_tablet()
@@ -80,6 +97,23 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _modal_blocked:
+		return
+	var paused := get_tree() != null and get_tree().paused
+	if not paused and is_open() and not event.is_echo():
+		var tab_dir := 0
+		if InputMap.has_action("ui_tab_prev") and event.is_action_pressed("ui_tab_prev"):
+			tab_dir = -1
+		elif InputMap.has_action("ui_tab_next") and event.is_action_pressed("ui_tab_next"):
+			tab_dir = 1
+		if tab_dir != 0:
+			var cur_idx := maxi(TAB_ORDER.find(_active_tab), 0)
+			var next_tab := TAB_ORDER[wrapi(cur_idx + tab_dir, 0, TAB_ORDER.size())]
+			set_active_tab(next_tab)
+			var vp_tab := get_viewport()
+			if vp_tab != null:
+				vp_tab.set_input_as_handled()
+			return
 	if _handle_ui_cancel_event(event):
 		var vp := get_viewport()
 		if vp != null:
@@ -94,6 +128,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func step_input_state(delta: float, raw_pressed: bool) -> bool:
+	if _modal_blocked:
+		close_tablet()
+		return false
 	if raw_pressed and not _prev_raw_pressed:
 		if _toggled_open:
 			_toggled_open = false
@@ -140,8 +177,44 @@ func close_tablet() -> void:
 	_set_tablet_visible(false)
 
 
+func set_modal_blocked(blocked: bool) -> void:
+	_modal_blocked = blocked
+	if blocked:
+		_prev_raw_pressed = false
+		close_tablet()
+
+
+func is_modal_blocked() -> bool:
+	return _modal_blocked
+
+
+func set_passenger_metric(mode: String, pct: float) -> void:
+	_passenger_mode = mode.strip_edges().to_lower()
+	_passenger_pct = clampf(pct, 0.0, 100.0)
+	_refresh_passenger_metric_label()
+
+
+func set_navigation_target(
+	active: bool,
+	target_pos: Vector3 = Vector3.ZERO,
+	site_name: String = "",
+) -> void:
+	_nav_target_active = active
+	_nav_target_pos = target_pos
+	_nav_target_label = site_name
+	if _nav_map != null:
+		_nav_map.has_active_target = active
+		_nav_map.active_target_pos = target_pos
+		_nav_map.active_target_name = site_name
+		_nav_map._redraw_all()
+
+
+func get_moving_map() -> AlpineMovingMapControl:
+	return _nav_map
+
+
 func set_active_tab(tab_id: String) -> void:
-	if tab_id not in ["dispatch", "radio", "nav"]:
+	if tab_id not in TAB_ORDER:
 		return
 	_active_tab = tab_id
 	if _dispatch_section != null:
@@ -153,6 +226,8 @@ func set_active_tab(tab_id: String) -> void:
 	if tab_id == "radio" and _radio_comms != null:
 		_radio_comms.mark_all_read()
 	_refresh_tab_buttons()
+	if is_open():
+		_focus_active_tab_control()
 
 
 func get_active_tab() -> String:
@@ -204,6 +279,8 @@ func is_open() -> bool:
 
 
 func set_forced_open(open_state: bool) -> void:
+	if _modal_blocked and open_state:
+		return
 	_forced_open = open_state
 	_set_tablet_visible(_toggled_open or _hold_peek_active or _forced_open)
 
@@ -211,6 +288,8 @@ func set_forced_open(open_state: bool) -> void:
 func _set_tablet_visible(open_state: bool) -> void:
 	if _tablet_panel == null:
 		return
+	if _modal_blocked:
+		open_state = false
 	var was_open := _tablet_panel.visible
 	_tablet_panel.visible = open_state
 	if open_state and not was_open:
@@ -219,21 +298,50 @@ func _set_tablet_visible(open_state: bool) -> void:
 		_refresh_tablet()
 		if _active_tab == "radio" and _radio_comms != null:
 			_radio_comms.mark_all_read()
-		if (
-			_active_tab == "dispatch"
-			and not _dispatch_buttons.is_empty()
-			and _dispatch_buttons[0].is_inside_tree()
-		):
-			_dispatch_buttons[0].grab_focus()
-		elif _tab_buttons.has(_active_tab):
-			var tab_btn: Button = _tab_buttons[_active_tab]
-			if tab_btn != null and tab_btn.is_inside_tree():
-				tab_btn.grab_focus()
+		_focus_active_tab_control()
 		if _can_manage_cursor():
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif not open_state and was_open:
 		if _can_manage_cursor() and (get_tree() == null or not get_tree().paused):
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _focus_active_tab_control() -> void:
+	if _active_tab == "dispatch" and not _dispatch_buttons.is_empty():
+		var first_disp := _dispatch_buttons[0]
+		if first_disp != null and first_disp.is_inside_tree() and not first_disp.disabled:
+			first_disp.grab_focus()
+			return
+	var section: Control = (
+		_dispatch_section if _active_tab == "dispatch"
+		else (_radio_section if _active_tab == "radio" else _nav_section)
+	)
+	var first_ctrl := _find_first_focusable_control(section)
+	if first_ctrl != null and first_ctrl.is_inside_tree():
+		first_ctrl.grab_focus()
+		return
+	if _tab_buttons.has(_active_tab):
+		var tab_btn: Button = _tab_buttons[_active_tab]
+		if tab_btn != null and tab_btn.is_inside_tree():
+			tab_btn.grab_focus()
+
+
+static func _find_first_focusable_control(root_ctrl: Control) -> Control:
+	if root_ctrl == null:
+		return null
+	for child in root_ctrl.get_children():
+		if child is Control:
+			var ctrl := child as Control
+			if not ctrl.visible:
+				continue
+			if ctrl is BaseButton and (ctrl as BaseButton).disabled:
+				continue
+			if ctrl.focus_mode != Control.FOCUS_NONE:
+				return ctrl
+			var nested := _find_first_focusable_control(ctrl)
+			if nested != null:
+				return nested
+	return null
 
 
 func _can_manage_cursor() -> bool:
@@ -327,6 +435,7 @@ func _refresh_job_label() -> void:
 
 
 func _refresh_tablet() -> void:
+	_sync_nav_map()
 	if target_heli == null:
 		return
 	var ac_name := brand.get_aircraft_name(target_heli.spec.id)
@@ -405,6 +514,8 @@ func _build_ui() -> void:
 	add_child(_tablet_panel)
 
 	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_theme_constant_override("separation", 10)
 	_tablet_panel.add_child(vbox)
 
@@ -445,15 +556,37 @@ func _build_ui() -> void:
 		tab_row.add_child(tbtn)
 		_tab_buttons[tid] = tbtn
 
+	_scroll = ScrollContainer.new()
+	_scroll.name = "KneeboardScrollContainer"
+	_scroll.follow_focus = true
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(_scroll)
+
+	var scroll_holder := VBoxContainer.new()
+	scroll_holder.name = "KneeboardScrollHolder"
+	scroll_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll_holder.add_theme_constant_override("separation", 8)
+	_scroll.add_child(scroll_holder)
+
 	_dispatch_section = VBoxContainer.new()
 	_dispatch_section.name = "DispatchSection"
 	_dispatch_section.add_theme_constant_override("separation", 10)
-	vbox.add_child(_dispatch_section)
+	scroll_holder.add_child(_dispatch_section)
 
 	_flight_label = Label.new()
 	_flight_label.add_theme_font_size_override("font_size", 14)
 	_flight_label.add_theme_color_override("font_color", Color(0.82, 0.88, 0.94))
 	_dispatch_section.add_child(_flight_label)
+
+	_passenger_metric_label = Label.new()
+	_passenger_metric_label.name = "KneeboardPassengerMetricLabel"
+	_passenger_metric_label.add_theme_font_size_override("font_size", 14)
+	_passenger_metric_label.visible = false
+	_dispatch_section.add_child(_passenger_metric_label)
+	_refresh_passenger_metric_label()
 
 	_job_label = Label.new()
 	_job_label.name = "JobStatusLabel"
@@ -503,7 +636,7 @@ func _build_ui() -> void:
 	_radio_section.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_radio_section.add_theme_constant_override("separation", 8)
 	_radio_section.visible = false
-	vbox.add_child(_radio_section)
+	scroll_holder.add_child(_radio_section)
 
 	_radio_placeholder_label = Label.new()
 	_radio_placeholder_label.name = "RadioPlaceholderLabel"
@@ -517,9 +650,46 @@ func _build_ui() -> void:
 
 	_nav_section = VBoxContainer.new()
 	_nav_section.name = "NavSection"
-	_nav_section.add_theme_constant_override("separation", 10)
+	_nav_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_nav_section.add_theme_constant_override("separation", 8)
 	_nav_section.visible = false
-	vbox.add_child(_nav_section)
+	scroll_holder.add_child(_nav_section)
+
+	_nav_map = AlpineMovingMapControl.new()
+	_nav_map.name = "KneeboardMovingMap"
+	_nav_map.header_title = "KNEEBOARD NAV MAP"
+	_nav_map.interactive = true
+	_nav_map.custom_minimum_size = Vector2(0, 265)
+	_nav_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_nav_map.map_pin_requested.connect(_on_nav_map_pin_requested)
+	_nav_section.add_child(_nav_map)
+
+	var map_btn_row := HBoxContainer.new()
+	map_btn_row.name = "KneeboardMapButtonsRow"
+	map_btn_row.add_theme_constant_override("separation", 6)
+	_nav_section.add_child(map_btn_row)
+
+	var next_lm_btn := Button.new()
+	next_lm_btn.name = "KneeboardNextLandmarkButton"
+	next_lm_btn.text = "Next Waypoint"
+	next_lm_btn.focus_mode = Control.FOCUS_ALL
+	next_lm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	next_lm_btn.pressed.connect(func() -> void:
+		if _nav_map != null:
+			_nav_map.cycle_selected_landmark(1)
+	)
+	map_btn_row.add_child(next_lm_btn)
+
+	var pin_lm_btn := Button.new()
+	pin_lm_btn.name = "KneeboardPinLandmarkButton"
+	pin_lm_btn.text = "Pin Direct-To"
+	pin_lm_btn.focus_mode = Control.FOCUS_ALL
+	pin_lm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pin_lm_btn.pressed.connect(func() -> void:
+		if _nav_map != null:
+			_nav_map.pin_selected_landmark()
+	)
+	map_btn_row.add_child(pin_lm_btn)
 
 	_nav_label = Label.new()
 	_nav_label.add_theme_font_size_override("font_size", 14)
@@ -533,6 +703,13 @@ func _build_ui() -> void:
 	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_controls_label.text = ControllerSettings.format_kneeboard_controls_text()
 	_nav_section.add_child(_controls_label)
+
+	_replay_guides_button = Button.new()
+	_replay_guides_button.name = "ReplayGuidesButton"
+	_replay_guides_button.text = "Replay Guides"
+	_replay_guides_button.focus_mode = Control.FOCUS_ALL
+	_replay_guides_button.pressed.connect(func() -> void: replay_guides_requested.emit())
+	_nav_section.add_child(_replay_guides_button)
 
 	set_active_tab(_active_tab)
 
@@ -564,6 +741,64 @@ func _build_ui() -> void:
 	sub_style.set_content_margin_all(6)
 	_subtitle_label.add_theme_stylebox_override("normal", sub_style)
 	add_child(_subtitle_label)
+
+
+func _on_nav_map_pin_requested(world_pos: Vector3, label: String) -> void:
+	set_navigation_target(true, world_pos, label)
+	map_pin_requested.emit(world_pos, label)
+	var parent := get_parent()
+	if parent != null and parent.has_method("_on_vhf_nav_pin_requested"):
+		parent.call("_on_vhf_nav_pin_requested", world_pos, label)
+
+
+func _refresh_passenger_metric_label() -> void:
+	if _passenger_metric_label == null:
+		return
+	if _passenger_mode.is_empty():
+		_passenger_metric_label.visible = false
+		_passenger_metric_label.text = ""
+		return
+	_passenger_metric_label.visible = true
+	var pct_i := roundi(_passenger_pct)
+	if _passenger_mode == "vip_thrill" or _passenger_mode == "vip":
+		_passenger_metric_label.text = "VIP THRILL: %d%%" % pct_i
+		_passenger_metric_label.add_theme_color_override(
+			"font_color",
+			Color(0.45, 0.96, 0.62) if pct_i >= 75 else Color(0.98, 0.84, 0.36),
+		)
+	else:
+		_passenger_metric_label.text = "PATIENT: %d%%" % pct_i
+		_passenger_metric_label.add_theme_color_override(
+			"font_color",
+			Color(0.45, 0.96, 0.62) if pct_i >= 75 else Color(0.98, 0.62, 0.28),
+		)
+
+
+func _sync_nav_map() -> void:
+	if _nav_map == null:
+		return
+	_nav_map.landmarks = landmarks
+	_nav_map.has_active_target = _nav_target_active
+	_nav_map.active_target_pos = _nav_target_pos
+	_nav_map.active_target_name = _nav_target_label
+	if target_heli != null and is_instance_valid(target_heli):
+		_nav_map.telemetry = target_heli.get_telemetry()
+		_nav_map.heli_velocity = target_heli.linear_velocity
+		var inst := target_heli.find_child("CockpitInstruments", true, false)
+		if inst != null:
+			var gtn_v: Variant = inst.call("get_gtn_canvas") if inst.has_method("get_gtn_canvas") else null
+			if gtn_v is AlpineMovingMapControl:
+				var gtn := gtn_v as AlpineMovingMapControl
+				_nav_map.rail_polylines = gtn.rail_polylines
+				_nav_map.river_polylines = gtn.river_polylines
+				_nav_map.piste_polylines = gtn.piste_polylines
+				_nav_map.winter_active = gtn.winter_active
+				_nav_map.local_time_hours = gtn.local_time_hours
+				if gtn.has_active_target and not _nav_target_active:
+					_nav_map.has_active_target = true
+					_nav_map.active_target_pos = gtn.active_target_pos
+					_nav_map.active_target_name = gtn.active_target_name
+	_nav_map._redraw_all()
 
 
 func _handle_ui_cancel_event(event: InputEvent) -> bool:

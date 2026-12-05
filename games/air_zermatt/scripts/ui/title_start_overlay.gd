@@ -98,6 +98,16 @@ func is_open() -> bool:
 	return _is_open
 
 
+func focus_settings_button() -> void:
+	if (
+		_is_open
+		and _settings_button != null
+		and _settings_button.is_inside_tree()
+		and not _settings_button.disabled
+	):
+		_settings_button.grab_focus()
+
+
 func set_career_summary(summary: Dictionary) -> void:
 	_summary = summary.duplicate(true)
 	if _career_summary_label == null:
@@ -192,6 +202,9 @@ func _build_ui() -> void:
 	_root.add_child(_panel)
 
 	var scroll := ScrollContainer.new()
+	scroll.name = "TitleScrollContainer"
+	scroll.follow_focus = true
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_panel.add_child(scroll)
