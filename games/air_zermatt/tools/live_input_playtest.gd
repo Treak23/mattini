@@ -147,17 +147,18 @@ func _run_career_lama_scenario(
 		await physics_frame
 		_sample_metrics(main, heli, start_pos, start_heading, metrics)
 
-	# Phase 2: Forward cyclic cruise while holding climb then leveling.
+	# Phase 2: Forward cyclic cruise while continuing climb above valley ridges.
 	Input.action_press("cyclic_forward")
-	for i in range(270):
-		if i == 110:
-			Input.action_release("collective_up")
+	for _i in range(180):
 		await physics_frame
 		_sample_metrics(main, heli, start_pos, start_heading, metrics)
 
-	# Phase 3: Yaw right turn while cruising.
+	# Phase 3: Yaw right turn while leveling forward cyclic and maintaining height.
+	Input.action_release("cyclic_forward")
 	Input.action_press("yaw_right")
-	for _i in range(120):
+	for i in range(90):
+		if i == 30:
+			Input.action_release("collective_up")
 		await physics_frame
 		_sample_metrics(main, heli, start_pos, start_heading, metrics)
 
@@ -179,10 +180,15 @@ func _run_career_lama_scenario(
 		_sample_metrics(main, heli, start_pos, start_heading, metrics)
 
 	var end_tel := _read_telemetry(main, heli)
+	var crashed := bool(end_tel.get("is_crashed", false))
+	if crashed:
+		failures.append("career_lama.not_crashed: helicopter crashed during playtest")
 	var spec: Resource = heli.get("spec")
 	var ac_id := str(spec.get("id")) if spec != null else ""
 
-	var assertions := {}
+	var assertions := {
+		"not_crashed": {"passed": not crashed, "actual": crashed, "expected": false},
+	}
 	_check_gt(assertions, failures, "career_lama", "agl_m", metrics["peak_agl_m"], 8.0)
 	_check_gt(assertions, failures, "career_lama", "vario_mps", metrics["peak_vario_mps"], 3.0)
 	_check_gt(
@@ -213,6 +219,7 @@ func _run_career_lama_scenario(
 	return {
 		"aircraft_id": ac_id,
 		"shift_started": started,
+		"is_crashed": crashed,
 		"peak_agl_m": metrics["peak_agl_m"],
 		"final_agl_m": float(end_tel.get("agl_m", 0.0)),
 		"peak_vario_mps": metrics["peak_vario_mps"],
@@ -286,10 +293,15 @@ func _run_free_flight_h125_scenario(
 	await _await_physics_frames(4)
 
 	var end_tel := _read_telemetry(main, heli)
+	var crashed := bool(end_tel.get("is_crashed", false))
+	if crashed:
+		failures.append("free_flight_h125.not_crashed: helicopter crashed during playtest")
 	var spec: Resource = heli.get("spec")
 	var ac_id := str(spec.get("id")) if spec != null else ""
 
-	var assertions := {}
+	var assertions := {
+		"not_crashed": {"passed": not crashed, "actual": crashed, "expected": false},
+	}
 	_check_gt(assertions, failures, "free_flight_h125", "agl_m", metrics["peak_agl_m"], 18.0)
 	_check_gt(
 		assertions,
@@ -311,6 +323,7 @@ func _run_free_flight_h125_scenario(
 	return {
 		"aircraft_id": ac_id,
 		"season_id": "deep_winter",
+		"is_crashed": crashed,
 		"joypad_collective_axis": col_axis,
 		"joypad_cyclic_axis": cyc_axis,
 		"peak_agl_m": metrics["peak_agl_m"],
