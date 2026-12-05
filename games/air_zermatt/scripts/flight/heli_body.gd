@@ -224,7 +224,7 @@ func _physics_process(delta: float) -> void:
 	)
 	var world_thrust_dir := (global_basis * (disc_basis * Vector3.UP)).normalized()
 	if sas_enabled:
-		var max_world_tilt := 0.78
+		var max_world_tilt := lerpf(0.58, 0.78, clampf(horiz_air / 14.0, 0.0, 1.0))
 		var world_tilt := acos(clampf(world_thrust_dir.y, -1.0, 1.0))
 		if world_tilt > max_world_tilt:
 			var horiz_dir := Vector3(world_thrust_dir.x, 0.0, world_thrust_dir.z)
@@ -404,11 +404,14 @@ func _poll_inputs(delta: float) -> void:
 	yaw_input = lerpf(yaw_input, raw_yaw, alpha)
 
 	throttle_cmd = ControllerSettings.get_axis_value("collective_down", "collective_up")
-	if is_zero_approx(throttle_cmd) and (
-		not ControllerSettings.has_custom_mapping("collective_up")
-		and not ControllerSettings.has_custom_mapping("collective_down")
-	):
-		throttle_cmd = _poll_steam_controller_trigger_fallback()
+	if is_zero_approx(throttle_cmd):
+		var allow_std := (
+			SteamControllerMapper.is_action_unmapped_or_axis("collective_up", JOY_AXIS_TRIGGER_RIGHT)
+			and SteamControllerMapper.is_action_unmapped_or_axis(
+				"collective_down", JOY_AXIS_TRIGGER_LEFT
+			)
+		)
+		throttle_cmd = _poll_steam_controller_trigger_fallback(allow_std)
 	_manual_collective_override = false
 
 	if Input.is_action_just_pressed("sas_toggle"):
@@ -499,6 +502,8 @@ func set_spawn_pad(xf: Transform3D) -> void:
 
 
 func set_pad_parked(parked: bool) -> void:
+	if pad_parked == parked and freeze == parked:
+		return
 	pad_parked = parked
 	freeze = parked
 	if parked:
@@ -676,23 +681,8 @@ func get_telemetry() -> Dictionary:
 	}
 
 
-func _poll_steam_controller_trigger_fallback() -> float:
-	for device_id in Input.get_connected_joypads():
-		var jname := Input.get_joy_name(device_id)
-		if SteamControllerMapper.is_ignored_device_name(jname):
-			continue
-		var guid := Input.get_joy_guid(device_id)
-		var info := Input.get_joy_info(device_id)
-		if not SteamControllerMapper.is_steam_controller_match(jname, guid, info):
-			continue
-		var rt := maxf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_RIGHT), 0.0)
-		var lt := maxf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_LEFT), 0.0)
-		if rt < 0.05 and lt < 0.05:
-			rt = maxf(Input.get_joy_axis(device_id, 8 as JoyAxis), 0.0)
-			lt = maxf(Input.get_joy_axis(device_id, 9 as JoyAxis), 0.0)
-		if rt > 0.08 or lt > 0.08:
-			return clampf(rt - lt, -1.0, 1.0)
-	return 0.0
+func _poll_steam_controller_trigger_fallback(allow_std_triggers: bool = true) -> float:
+	return SteamControllerMapper.poll_trigger_fallback(allow_std_triggers)
 
 
 func _check_crash_and_hull_damage(delta_v: float) -> void:

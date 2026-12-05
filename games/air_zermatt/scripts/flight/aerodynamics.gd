@@ -9,9 +9,9 @@ const ISA_SEA_LEVEL_RHO := 1.225
 const ISA_EXPONENT := 4.25588
 
 const IGE_MAX_BOOST := 0.16
-const ETL_START_KMH := 25.0
+const ETL_START_KMH := 16.0
 const ETL_FULL_KMH := 45.0
-const ETL_MAX_BOOST := 0.14
+const ETL_MAX_BOOST := 0.20
 
 const VRS_MIN_SINK_MPS := 5.0
 const VRS_MAX_SINK_MPS := 10.5

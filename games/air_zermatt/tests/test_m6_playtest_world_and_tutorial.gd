@@ -10,12 +10,37 @@ const REAL_MANIFEST_PATH := "res://assets/generated/manifest.json"
 const TEMP_SAVE_PATH := "user://test_m6_cross_slice_career.json"
 
 
+const TEST_CONTROLLER_CFG_PATH := "user://test_m6_live_input_ctrl.cfg"
+const TEST_ACTIONS_TO_RELEASE := [
+	"collective_up",
+	"collective_down",
+	"cyclic_forward",
+	"cyclic_back",
+	"cyclic_left",
+	"cyclic_right",
+	"yaw_left",
+	"yaw_right",
+	"hover_toggle",
+]
+
+
+func _release_test_inputs() -> void:
+	for action_name in TEST_ACTIONS_TO_RELEASE:
+		if InputMap.has_action(action_name) and Input.is_action_pressed(action_name):
+			Input.action_release(action_name)
+
+
 func before_each() -> void:
+	_release_test_inputs()
 	if FileAccess.file_exists(TEMP_SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEMP_SAVE_PATH))
 
 
 func after_each() -> void:
+	_release_test_inputs()
+	ControllerSettings.reset_to_defaults(TEST_CONTROLLER_CFG_PATH)
+	if FileAccess.file_exists(TEST_CONTROLLER_CFG_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_CONTROLLER_CFG_PATH))
 	if FileAccess.file_exists(TEMP_SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEMP_SAVE_PATH))
 
@@ -268,3 +293,153 @@ func test_cross_slice_winter_taesch_frozen_water_pistes_and_real_manifest() -> v
 	for group_key in ["pendelbahn_routes", "tricable_3s_routes", "gondola_routes", "chairlift_routes"]:
 		for r: Dictionary in (transit.get(group_key, []) as Array):
 			assert_false("Zmutt" in str(r.get("name", "")), "Zermatt-Zmutt utility lift excluded")
+
+
+func test_velocity_lock_idempotency_steam_fallback_and_tutorial_prompt() -> void:
+	# 1. Tutorial step 0 teaches Shift / Right Trigger (not W).
+	var step0_text := str(CareerTutorialDirector.FLIGHT_COACHING_STEPS[0].get("text", ""))
+	assert_true("Shift / Right Trigger" in step0_text)
+	assert_false("W / Right Trigger" in step0_text)
+
+	# 2. SteamControllerMapper ignores keyboards and gaming speakers.
+	assert_true(SteamControllerMapper.is_ignored_device_name("Logitech USB Keyboard"))
+	assert_true(SteamControllerMapper.is_ignored_device_name("Razer Gaming Speaker"))
+	assert_true(SteamControllerMapper.is_ignored_device_name("USB Audio Speaker"))
+	assert_false(SteamControllerMapper.is_ignored_device_name("Wireless Steam Controller"))
+
+	# 3. ETL constants tuned without altering HeliSpec sea_level_max_thrust_n.
+	assert_almost_eq(Aerodynamics.ETL_START_KMH, 16.0, 0.01)
+	assert_almost_eq(Aerodynamics.ETL_MAX_BOOST, 0.20, 0.001)
+
+	# 4. HeliBody.set_pad_parked(false) is idempotent and does not wipe velocity.
+	var heli_scene := ResourceLoader.load("res://scenes/helicopters/h125.tscn") as PackedScene
+	var heli := heli_scene.instantiate() as HeliBody
+	heli.read_player_input = false
+	add_child_autofree(heli)
+	await get_tree().physics_frame
+
+	heli.set_pad_parked(true)
+	assert_true(heli.pad_parked)
+	assert_true(heli.freeze)
+	heli.set_pad_parked(false)
+	assert_false(heli.pad_parked)
+	assert_false(heli.freeze)
+
+	heli.linear_velocity = Vector3(12.0, 4.5, -18.0)
+	heli.angular_velocity = Vector3(0.1, 0.3, -0.05)
+	heli.set_pad_parked(false)
+	assert_almost_eq(heli.linear_velocity.y, 4.5, 0.001, "Repeated unpark must not wipe vy")
+	assert_almost_eq(heli.linear_velocity.z, -18.0, 0.001, "Repeated unpark must not wipe vz")
+	assert_almost_eq(heli.angular_velocity.y, 0.3, 0.001, "Repeated unpark must not wipe angvel")
+
+	# 5. Axis 5/4 custom overrides still allow standard trigger fallback; button overrides disable it.
+	ControllerSettings.reset_to_defaults(TEST_CONTROLLER_CFG_PATH)
+	var rt_ev := InputEventJoypadMotion.new()
+	rt_ev.axis = JOY_AXIS_TRIGGER_RIGHT
+	rt_ev.axis_value = 1.0
+	var lt_ev := InputEventJoypadMotion.new()
+	lt_ev.axis = JOY_AXIS_TRIGGER_LEFT
+	lt_ev.axis_value = 1.0
+	ControllerSettings.set_action_joypad_event("collective_up", rt_ev, false)
+	ControllerSettings.set_action_joypad_event("collective_down", lt_ev, false)
+	assert_true(
+		SteamControllerMapper.is_action_unmapped_or_axis(
+			"collective_up", JOY_AXIS_TRIGGER_RIGHT
+		)
+	)
+	assert_true(
+		SteamControllerMapper.is_action_unmapped_or_axis(
+			"collective_down", JOY_AXIS_TRIGGER_LEFT
+		)
+	)
+
+	var btn_ev := InputEventJoypadButton.new()
+	btn_ev.button_index = JOY_BUTTON_A
+	btn_ev.pressed = true
+	ControllerSettings.set_action_joypad_event("collective_up", btn_ev, false)
+	assert_false(
+		SteamControllerMapper.is_action_unmapped_or_axis(
+			"collective_up", JOY_AXIS_TRIGGER_RIGHT
+		)
+	)
+
+
+func test_live_input_playtest_career_shift_and_free_flight_takeoff_and_maneuvers() -> void:
+	var main := MAIN_SCENE.instantiate() as AirZermattMain
+	main.career_save_path = TEMP_SAVE_PATH
+	main.verify_manifest_hashes = false
+	main.force_interactive = true
+	add_child_autofree(main)
+	await get_tree().process_frame
+
+	# Start New Career and launch 08:00 shift in loaded Lama.
+	main.title_overlay.new_career_requested.emit()
+	await get_tree().process_frame
+	assert_true(
+		main.start_live_shift_from_config({
+			"aircraft_id": "lama",
+			"rig_id": "belly_hook",
+			"fuel_fraction": 0.65,
+		})
+	)
+	assert_false(main.heli.pad_parked)
+
+	# 1. Collective up (Shift) lifts off and climbs cleanly while _process syncs modal locks.
+	Input.action_press("collective_up")
+	for _i in range(200):
+		await get_tree().physics_frame
+	assert_gt(main.heli.agl_m, 12.0, "Career Lama must take off and climb under live input")
+	assert_gt(main.heli.vario_mps, 3.0, "Career Lama must hold positive climb rate")
+
+	# 2. Forward cyclic accelerates smoothly through ETL without sinking.
+	Input.action_release("collective_up")
+	Input.action_press("cyclic_forward")
+	for _i in range(180):
+		await get_tree().physics_frame
+	assert_gt(main.heli.airspeed_kmh, 50.0, "Forward cyclic must accelerate loaded Lama")
+	assert_gt(main.heli.agl_m, 10.0, "Loaded Lama must stay airborne through ETL")
+	assert_false(main.heli.is_crashed)
+
+	# 3. Right yaw pedal turns aircraft heading.
+	var heading_before := float(main.heli.get_telemetry().get("heading_deg", 0.0))
+	Input.action_press("yaw_right")
+	for _i in range(60):
+		await get_tree().physics_frame
+	var heading_after := float(main.heli.get_telemetry().get("heading_deg", 0.0))
+	var heading_delta := absf(wrapf(heading_after - heading_before, -180.0, 180.0))
+	assert_gt(heading_delta, 20.0, "yaw_right must rotate heading noticeably")
+
+	# 4. Releasing collective/cyclic engages auto-hover damping (or hover_toggle if present).
+	Input.action_release("yaw_right")
+	Input.action_release("cyclic_forward")
+	if InputMap.has_action("hover_toggle"):
+		Input.action_press("hover_toggle")
+		await get_tree().physics_frame
+		Input.action_release("hover_toggle")
+	for _i in range(75):
+		await get_tree().physics_frame
+	assert_lt(absf(main.heli.vario_mps), 2.5, "Auto-hover must arrest vertical speed")
+	assert_gt(main.heli.agl_m, 8.0, "Auto-hover must hold aircraft clear of ground")
+	assert_false(main.heli.is_crashed)
+
+	# 5. Switch to Free Flight H125 and verify live-input takeoff & forward flight.
+	main.title_overlay.quick_free_flight_requested.emit(
+		"h125", SeasonController.SEASON_SUMMER_AUTUMN
+	)
+	await get_tree().process_frame
+	assert_eq(main.heli.spec.id, "h125")
+	assert_false(main.heli.pad_parked)
+
+	Input.action_press("collective_up")
+	for _i in range(170):
+		await get_tree().physics_frame
+	assert_gt(main.heli.agl_m, 12.0, "Free-Flight H125 must climb smoothly")
+	assert_gt(main.heli.vario_mps, 5.0)
+
+	Input.action_release("collective_up")
+	Input.action_press("cyclic_forward")
+	for _i in range(220):
+		await get_tree().physics_frame
+	assert_gt(main.heli.airspeed_kmh, 65.0, "Free-Flight H125 must accelerate forward")
+	assert_false(main.heli.is_crashed)
+	_release_test_inputs()
