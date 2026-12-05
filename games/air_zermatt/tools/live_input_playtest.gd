@@ -127,6 +127,7 @@ func _run_career_lama_scenario(
 	if not started:
 		failures.append("career_lama: start_live_shift_from_config returned false")
 
+	M5OpsCoordinator.reset_cockpit_warning_cooldowns(main)
 	_configure_visual_quality(main, 11.5)
 	_prepare_flight_camera(main, 1)
 	await _await_physics_frames(6)
@@ -136,22 +137,26 @@ func _run_career_lama_scenario(
 		failures.append("career_lama: missing heli node")
 		return {"error": "missing heli"}
 
+	var sw: Node3D = main.get("stylized_world")
+	var pad_pos: Vector3 = sw.get("heliport_position") if sw != null else heli.global_position
 	var start_pos := heli.global_position
 	var start_tel := _read_telemetry(main, heli)
 	var start_heading := float(start_tel.get("heading_deg", 0.0))
 	var metrics := _new_metrics()
 
-	# Phase 1: Collective takeoff and climb (Shift / collective_up).
+	# Phase 1: Collective takeoff and brisk climb (Shift / collective_up).
 	Input.action_press("collective_up")
 	for _i in range(150):
 		await physics_frame
-		_sample_metrics(main, heli, start_pos, start_heading, metrics)
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
 
-	# Phase 2: Forward cyclic cruise while continuing climb above valley ridges.
+	# Phase 2: Forward cyclic cruise while continuing climb and departing > 150 m from pad.
 	Input.action_press("cyclic_forward")
-	for _i in range(180):
+	for i in range(540):
 		await physics_frame
-		_sample_metrics(main, heli, start_pos, start_heading, metrics)
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
+		if i >= 180 and float(metrics["max_horiz_from_pad_m"]) >= 175.0:
+			break
 
 	# Phase 3: Yaw right turn while leveling forward cyclic and maintaining height.
 	Input.action_release("cyclic_forward")
@@ -160,7 +165,7 @@ func _run_career_lama_scenario(
 		if i == 30:
 			Input.action_release("collective_up")
 		await physics_frame
-		_sample_metrics(main, heli, start_pos, start_heading, metrics)
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
 
 	await _await_process_frames(2)
 	var shot_path := out_dir.path_join(CAREER_PNG)
@@ -177,7 +182,7 @@ func _run_career_lama_scenario(
 
 	for _i in range(90):
 		await physics_frame
-		_sample_metrics(main, heli, start_pos, start_heading, metrics)
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
 
 	var end_tel := _read_telemetry(main, heli)
 	var crashed := bool(end_tel.get("is_crashed", false))
@@ -186,18 +191,82 @@ func _run_career_lama_scenario(
 	var spec: Resource = heli.get("spec")
 	var ac_id := str(spec.get("id")) if spec != null else ""
 
+	# Phase 5: Land back at Zermatt Heliport after departing > 150 m; verify HQ auto-opens.
+	_release_all_flight_inputs()
+	var hq_ov: Node = main.get("hq_overlay")
+	var hq_opened_on_return := false
+	var hq_mid_shift_mode := false
+	if not crashed:
+		if bool(heli.get("pad_parked")):
+			heli.call("set_pad_parked", false)
+		heli.global_transform = Transform3D(Basis.IDENTITY, pad_pos + Vector3(0.0, 0.28, 0.0))
+		heli.call("reset_physics_interpolation")
+		heli.set("linear_velocity", Vector3.ZERO)
+		heli.set("angular_velocity", Vector3.ZERO)
+		heli.set("collective", 0.0)
+		heli.set("throttle_cmd", -0.25)
+		for _i in range(90):
+			await physics_frame
+			await process_frame
+			if hq_ov != null and bool(hq_ov.call("is_open")):
+				hq_opened_on_return = true
+				var mstate: Variant = hq_ov.get("_morning_state")
+				if mstate is Dictionary:
+					hq_mid_shift_mode = bool((mstate as Dictionary).get("is_mid_shift", false))
+				break
+
 	var assertions := {
 		"not_crashed": {"passed": not crashed, "actual": crashed, "expected": false},
+		"zero_false_over_torque": {
+			"passed": int(metrics["over_torque_triggers"]) == 0,
+			"actual": int(metrics["over_torque_triggers"]),
+			"expected": 0,
+		},
+		"hq_opened_on_return": {
+			"passed": hq_opened_on_return,
+			"actual": hq_opened_on_return,
+			"expected": true,
+		},
+		"hq_mid_shift_mode": {
+			"passed": hq_mid_shift_mode,
+			"actual": hq_mid_shift_mode,
+			"expected": true,
+		},
 	}
+	if int(metrics["over_torque_triggers"]) != 0:
+		failures.append(
+			"career_lama.over_torque_triggers: %d != 0" % int(metrics["over_torque_triggers"])
+		)
+	if not hq_opened_on_return:
+		failures.append("career_lama.hq_opened_on_return: HqShiftOverlay did not auto-open")
+	if not hq_mid_shift_mode:
+		failures.append("career_lama.hq_mid_shift_mode: HqShiftOverlay not in mid-shift mode")
+
 	_check_gt(assertions, failures, "career_lama", "agl_m", metrics["peak_agl_m"], 8.0)
-	_check_gt(assertions, failures, "career_lama", "vario_mps", metrics["peak_vario_mps"], 3.0)
+	_check_gt(assertions, failures, "career_lama", "vario_mps", metrics["peak_vario_mps"], 8.5)
+	_check_gt(
+		assertions,
+		failures,
+		"career_lama",
+		"climb_while_fast_vario_mps",
+		metrics["peak_climb_while_fast_vario_mps"],
+		5.5,
+	)
 	_check_gt(
 		assertions,
 		failures,
 		"career_lama",
 		"travel_distance_m",
 		metrics["max_travel_m"],
-		55.0,
+		150.0,
+	)
+	_check_gt(
+		assertions,
+		failures,
+		"career_lama",
+		"horiz_from_pad_m",
+		metrics["max_horiz_from_pad_m"],
+		150.0,
 	)
 	_check_gt(
 		assertions,
@@ -205,7 +274,7 @@ func _run_career_lama_scenario(
 		"career_lama",
 		"airspeed_kmh",
 		metrics["peak_airspeed_kmh"],
-		60.0,
+		65.0,
 	)
 	_check_gt(
 		assertions,
@@ -223,8 +292,14 @@ func _run_career_lama_scenario(
 		"peak_agl_m": metrics["peak_agl_m"],
 		"final_agl_m": float(end_tel.get("agl_m", 0.0)),
 		"peak_vario_mps": metrics["peak_vario_mps"],
+		"peak_climb_while_fast_vario_mps": metrics["peak_climb_while_fast_vario_mps"],
+		"peak_torque_pct": metrics["peak_torque_pct"],
+		"over_torque_triggers": int(metrics["over_torque_triggers"]),
 		"hover_vario_mps": float(end_tel.get("vario_mps", 0.0)),
 		"travel_distance_m": metrics["max_travel_m"],
+		"max_horiz_from_pad_m": metrics["max_horiz_from_pad_m"],
+		"hq_opened_on_return": hq_opened_on_return,
+		"hq_mid_shift_mode": hq_mid_shift_mode,
 		"peak_airspeed_kmh": metrics["peak_airspeed_kmh"],
 		"final_airspeed_kmh": float(end_tel.get("airspeed_kmh", 0.0)),
 		"start_heading_deg": start_heading,
@@ -247,6 +322,7 @@ func _run_free_flight_h125_scenario(
 	main.call("_on_title_quick_free_flight", "h125", "deep_winter")
 	await _await_process_frames(4)
 
+	M5OpsCoordinator.reset_cockpit_warning_cooldowns(main)
 	_configure_visual_quality(main, 12.25)
 	_prepare_flight_camera(main, 0)
 	await _await_physics_frames(6)
@@ -256,38 +332,58 @@ func _run_free_flight_h125_scenario(
 		failures.append("free_flight_h125: missing heli node")
 		return {"error": "missing heli"}
 
+	var sw: Node3D = main.get("stylized_world")
+	var pad_pos: Vector3 = sw.get("heliport_position") if sw != null else heli.global_position
 	var start_pos := heli.global_position
 	var start_tel := _read_telemetry(main, heli)
 	var start_heading := float(start_tel.get("heading_deg", 0.0))
 	var metrics := _new_metrics()
 
 	var col_bind := _resolve_joypad_axis("collective_up", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	var col_down_bind := _resolve_joypad_axis("collective_down", JOY_AXIS_TRIGGER_LEFT, 1.0)
 	var cyc_bind := _resolve_joypad_axis("cyclic_forward", JOY_AXIS_LEFT_Y, -1.0)
 	var col_axis := int(col_bind["axis"])
 	var col_sign := float(col_bind["sign"])
+	var col_down_axis := int(col_down_bind["axis"])
+	var col_down_sign := float(col_down_bind["sign"])
 	var cyc_axis := int(cyc_bind["axis"])
 	var cyc_sign := float(cyc_bind["sign"])
 
-	# Phase 1: Joypad collective climb.
-	for _i in range(180):
+	# Phase 1: Joypad collective brisk climb.
+	for _i in range(195):
 		_emit_joypad_motion(0, col_axis, col_sign * 1.0)
 		await physics_frame
-		_sample_metrics(main, heli, start_pos, start_heading, metrics)
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
 
-	# Phase 2: Joypad collective + forward cyclic cruise.
-	for i in range(270):
-		var col_val := 0.85 if i < 120 else 0.15
+	# Phase 2: Joypad collective + forward cyclic cruise (sustained forward climb).
+	for i in range(240):
+		var col_val := 0.90 if i < 150 else 0.25
 		_emit_joypad_motion(0, col_axis, col_sign * col_val)
 		_emit_joypad_motion(0, cyc_axis, cyc_sign * 1.0)
 		await physics_frame
-		_sample_metrics(main, heli, start_pos, start_heading, metrics)
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
 
 	await _await_process_frames(2)
 	var shot_path := out_dir.path_join(FREE_FLIGHT_PNG)
 	_save_viewport_png(shot_path)
 
+	# Phase 3: Joypad collective-down brisk descent (keep safe AGL margin).
+	_emit_joypad_motion(0, col_axis, 0.0)
+	_emit_joypad_motion(0, cyc_axis, 0.0)
+	for _i in range(135):
+		if col_down_axis == col_axis:
+			_emit_joypad_motion(0, col_down_axis, -col_sign)
+		else:
+			_emit_joypad_motion(0, col_down_axis, col_down_sign * 1.0)
+		await physics_frame
+		_sample_metrics(main, heli, start_pos, pad_pos, start_heading, metrics)
+		var tel_now := _read_telemetry(main, heli)
+		if float(tel_now.get("agl_m", 100.0)) < 25.0:
+			break
+
 	# Reset joypad axes cleanly back to 0.0.
 	_emit_joypad_motion(0, col_axis, 0.0)
+	_emit_joypad_motion(0, col_down_axis, 0.0)
 	_emit_joypad_motion(0, cyc_axis, 0.0)
 	_release_all_flight_inputs()
 	await _await_physics_frames(4)
@@ -299,9 +395,54 @@ func _run_free_flight_h125_scenario(
 	var spec: Resource = heli.get("spec")
 	var ac_id := str(spec.get("id")) if spec != null else ""
 
+	# Phase 4: Approach Matterhorn and verify MountainNameOverlay becomes visible.
+	var matterhorn_overlay_visible := false
+	var matterhorn_pills: Array = []
+	if not crashed and sw != null:
+		var mh_pos := _find_peak_local_pos(sw, "Matterhorn", Vector3(-5951.1, 4477.6, 4327.1))
+		var approach_pos := mh_pos + Vector3(1750.0, -280.0, -1250.0)
+		var look_target := mh_pos + Vector3(0.0, -120.0, 0.0)
+		var look_dir := (look_target - approach_pos).normalized()
+		heli.global_transform = Transform3D(Basis.looking_at(look_dir, Vector3.UP), approach_pos)
+		heli.call("reset_physics_interpolation")
+		heli.set("linear_velocity", Vector3.ZERO)
+		heli.set("angular_velocity", Vector3.ZERO)
+		sw.call("update_streaming", approach_pos)
+		_prepare_flight_camera(main, 1)
+		await _await_process_frames(60)
+		var mno: Node = main.get("mountain_name_overlay")
+		if mno != null:
+			var raw_pills: Variant = mno.call("get_visible_pills")
+			if raw_pills is Array:
+				matterhorn_pills = raw_pills as Array
+			if bool(mno.get("visible")):
+				for pill in matterhorn_pills:
+					if pill is Dictionary and "Matterhorn" in str((pill as Dictionary).get("text", "")):
+						matterhorn_overlay_visible = true
+						break
+
 	var assertions := {
 		"not_crashed": {"passed": not crashed, "actual": crashed, "expected": false},
+		"zero_false_over_torque": {
+			"passed": int(metrics["over_torque_triggers"]) == 0,
+			"actual": int(metrics["over_torque_triggers"]),
+			"expected": 0,
+		},
+		"matterhorn_overlay_visible": {
+			"passed": matterhorn_overlay_visible,
+			"actual": matterhorn_overlay_visible,
+			"expected": true,
+		},
 	}
+	if int(metrics["over_torque_triggers"]) != 0:
+		failures.append(
+			"free_flight_h125.over_torque_triggers: %d != 0" % int(metrics["over_torque_triggers"])
+		)
+	if not matterhorn_overlay_visible:
+		failures.append(
+			"free_flight_h125.matterhorn_overlay_visible: pills=%s" % str(matterhorn_pills)
+		)
+
 	_check_gt(assertions, failures, "free_flight_h125", "agl_m", metrics["peak_agl_m"], 18.0)
 	_check_gt(
 		assertions,
@@ -309,7 +450,23 @@ func _run_free_flight_h125_scenario(
 		"free_flight_h125",
 		"vario_mps",
 		metrics["peak_vario_mps"],
-		5.0,
+		10.5,
+	)
+	_check_gt(
+		assertions,
+		failures,
+		"free_flight_h125",
+		"climb_while_fast_vario_mps",
+		metrics["peak_climb_while_fast_vario_mps"],
+		5.5,
+	)
+	_check_lt(
+		assertions,
+		failures,
+		"free_flight_h125",
+		"min_vario_mps",
+		metrics["min_vario_mps"],
+		-10.5,
 	)
 	_check_gt(
 		assertions,
@@ -325,10 +482,17 @@ func _run_free_flight_h125_scenario(
 		"season_id": "deep_winter",
 		"is_crashed": crashed,
 		"joypad_collective_axis": col_axis,
+		"joypad_collective_down_axis": col_down_axis,
 		"joypad_cyclic_axis": cyc_axis,
 		"peak_agl_m": metrics["peak_agl_m"],
 		"final_agl_m": float(end_tel.get("agl_m", 0.0)),
 		"peak_vario_mps": metrics["peak_vario_mps"],
+		"peak_climb_while_fast_vario_mps": metrics["peak_climb_while_fast_vario_mps"],
+		"min_vario_mps": metrics["min_vario_mps"],
+		"peak_torque_pct": metrics["peak_torque_pct"],
+		"over_torque_triggers": int(metrics["over_torque_triggers"]),
+		"matterhorn_overlay_visible": matterhorn_overlay_visible,
+		"matterhorn_pills": matterhorn_pills,
 		"travel_distance_m": metrics["max_travel_m"],
 		"peak_airspeed_kmh": metrics["peak_airspeed_kmh"],
 		"final_airspeed_kmh": float(end_tel.get("airspeed_kmh", 0.0)),
@@ -426,8 +590,13 @@ func _new_metrics() -> Dictionary:
 	return {
 		"peak_agl_m": 0.0,
 		"peak_vario_mps": -999.0,
+		"min_vario_mps": 999.0,
+		"peak_climb_while_fast_vario_mps": -999.0,
+		"peak_torque_pct": 0.0,
+		"over_torque_triggers": 0,
 		"peak_airspeed_kmh": 0.0,
 		"max_travel_m": 0.0,
+		"max_horiz_from_pad_m": 0.0,
 		"max_heading_delta_deg": 0.0,
 	}
 
@@ -436,24 +605,58 @@ func _sample_metrics(
 	main: Node3D,
 	heli: Node3D,
 	start_pos: Vector3,
+	pad_pos: Vector3,
 	start_heading: float,
 	metrics: Dictionary,
 ) -> void:
 	var tel := _read_telemetry(main, heli)
+	var vario := float(tel.get("vario_mps", 0.0))
+	var airspeed := float(tel.get("airspeed_kmh", 0.0))
+	var torque := float(tel.get("torque_pct", 0.0))
 	metrics["peak_agl_m"] = maxf(float(metrics["peak_agl_m"]), float(tel.get("agl_m", 0.0)))
-	metrics["peak_vario_mps"] = maxf(
-		float(metrics["peak_vario_mps"]),
-		float(tel.get("vario_mps", -999.0)),
-	)
-	metrics["peak_airspeed_kmh"] = maxf(
-		float(metrics["peak_airspeed_kmh"]),
-		float(tel.get("airspeed_kmh", 0.0)),
-	)
+	metrics["peak_vario_mps"] = maxf(float(metrics["peak_vario_mps"]), vario)
+	metrics["min_vario_mps"] = minf(float(metrics["min_vario_mps"]), vario)
+	if airspeed > 65.0:
+		metrics["peak_climb_while_fast_vario_mps"] = maxf(
+			float(metrics["peak_climb_while_fast_vario_mps"]),
+			vario,
+		)
+	metrics["peak_torque_pct"] = maxf(float(metrics["peak_torque_pct"]), torque)
+	var cds: Variant = main.get_meta("_caution_audio_cooldowns", {})
+	if cds is Dictionary and float((cds as Dictionary).get("over_torque", 0.0)) > 0.0:
+		metrics["over_torque_triggers"] = int(metrics["over_torque_triggers"]) + 1
+	var hud: Node = main.get("flight_hud")
+	if hud != null and bool(hud.call("is_caution_banner_active")):
+		var clbl := hud.call("get_caution_banner_label") as Label
+		if clbl != null and "TORQUE" in clbl.text.to_upper():
+			metrics["over_torque_triggers"] = int(metrics["over_torque_triggers"]) + 1
+	metrics["peak_airspeed_kmh"] = maxf(float(metrics["peak_airspeed_kmh"]), airspeed)
 	var dist := heli.global_position.distance_to(start_pos)
 	metrics["max_travel_m"] = maxf(float(metrics["max_travel_m"]), dist)
+	var horiz := Vector2(
+		heli.global_position.x - pad_pos.x, heli.global_position.z - pad_pos.z
+	).length()
+	metrics["max_horiz_from_pad_m"] = maxf(float(metrics["max_horiz_from_pad_m"]), horiz)
 	var hdg := float(tel.get("heading_deg", start_heading))
 	var delta := absf(wrapf(hdg - start_heading, -180.0, 180.0))
 	metrics["max_heading_delta_deg"] = maxf(float(metrics["max_heading_delta_deg"]), delta)
+
+
+func _find_peak_local_pos(sw: Node3D, peak_name: String, fallback: Vector3) -> Vector3:
+	if sw == null:
+		return fallback
+	var lms: Variant = sw.call("get_landmarks")
+	if lms is Array:
+		var needle := peak_name.to_lower()
+		for raw in lms as Array:
+			if raw is Dictionary:
+				var lm := raw as Dictionary
+				var primary := str(lm.get("name", "")).split("|")[0].strip_edges().to_lower()
+				if str(lm.get("kind", "")).to_lower() == "peak" and primary == needle:
+					var p: Variant = lm.get("local", fallback)
+					if p is Vector3:
+						return p as Vector3
+	return fallback
 
 
 func _check_gt(
@@ -472,6 +675,24 @@ func _check_gt(
 	}
 	if not ok:
 		failures.append("%s.%s: %.2f <= %.2f" % [scenario, metric_name, actual, threshold])
+
+
+func _check_lt(
+	assertions: Dictionary,
+	failures: Array[String],
+	scenario: String,
+	metric_name: String,
+	actual: float,
+	threshold: float,
+) -> void:
+	var ok := actual < threshold
+	assertions[metric_name] = {
+		"passed": ok,
+		"actual": actual,
+		"threshold_lt": threshold,
+	}
+	if not ok:
+		failures.append("%s.%s: %.2f >= %.2f" % [scenario, metric_name, actual, threshold])
 
 
 func _await_process_frames(count: int) -> void:

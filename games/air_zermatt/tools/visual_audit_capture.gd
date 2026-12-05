@@ -131,7 +131,51 @@ func _run_capture() -> void:
 		main, cam, out_dir.path_join("08_cockpit_gtn750_zoom_and_dto.png")
 	)
 
-	print("visual_audit_capture: completed 8 shots in %s" % out_dir)
+	# 9. Zermatt village in Summer: pure clay chalets on SWISSIMAGE meadows & narrow lanes
+	main.call("set_season", SEASON_SUMMER)
+	dnc.call("set_time_of_day_hours", 11.5)
+	var zv_cam := Vector3(1320.0, 1810.0, -520.0)
+	var zv_look := Vector3(920.0, 1612.0, -960.0)
+	await _capture_exterior(
+		sw, cam, zv_cam, zv_look, 50.0,
+		out_dir.path_join("09_zermatt_village_summer_satellite.png"),
+	)
+
+	# 10. Alpine hut on natural rock/meadow in Summer (zero concrete slab!)
+	var hut_pos := _find_landmark_pos(
+		sw, "hut", "Trift", Vector3(-1119.9, 2335.7, -1648.2)
+	)
+	var hut_cam := hut_pos + Vector3(62.0, 32.0, 62.0)
+	var hut_look := hut_pos + Vector3(0.0, 2.0, 0.0)
+	await _capture_exterior(
+		sw, cam, hut_cam, hut_look, 48.0,
+		out_dir.path_join("10_alpine_hut_natural_ground_summer.png"),
+	)
+
+	# 11. Approaching Matterhorn with subtle ★ Matterhorn · 4,478 m · VIP VIEW popup
+	main.call("set_season", SEASON_WINTER)
+	dnc.call("set_time_of_day_hours", 10.5)
+	var mh_pos := _find_landmark_pos(
+		sw, "peak", "Matterhorn", Vector3(-5951.1, 4477.6, 4327.1)
+	)
+	var mh_cam := mh_pos + Vector3(3150.0, -680.0, -750.0)
+	var mh_look := mh_pos + Vector3(0.0, -280.0, 0.0)
+	await _capture_matterhorn_vip_popup(
+		main, sw, cam, mh_pos, mh_cam, mh_look,
+		out_dir.path_join("11_matterhorn_peak_popup_vip.png"),
+	)
+
+	# 12. Deep Winter steep cliff & valley in snow, frosted rock, and rime ice (zero green bands!)
+	main.call("set_season", SEASON_WINTER)
+	dnc.call("set_time_of_day_hours", 11.5)
+	var cliff_cam := Vector3(650.0, 2050.0, -600.0)
+	var cliff_look := Vector3(-900.0, 2480.0, -1100.0)
+	await _capture_exterior(
+		sw, cam, cliff_cam, cliff_look, 54.0,
+		out_dir.path_join("12_winter_cliff_snow_and_ice.png"),
+	)
+
+	print("visual_audit_capture: completed 12 shots in %s" % out_dir)
 	quit(0)
 
 
@@ -288,7 +332,12 @@ func _capture_cockpit_gtn750(
 	var hover_pos := heliport_pos + Vector3(0.0, 220.0, 0.0)
 	if heli.has_method("set_pad_parked"):
 		heli.call("set_pad_parked", false)
+	heli.set("gravity_scale", 0.0)
+	heli.set("linear_velocity", Vector3.ZERO)
+	heli.set("angular_velocity", Vector3.ZERO)
+	heli.set("freeze", true)
 	heli.global_transform = Transform3D(Basis.IDENTITY, hover_pos)
+	heli.call("reset_physics_interpolation")
 	sw.set("focus_target", heli)
 	sw.call("update_streaming", hover_pos)
 
@@ -317,17 +366,94 @@ func _capture_cockpit_gtn750(
 	if inst != null:
 		inst.call("update_telemetry", tel)
 
-	var eye_pos := heli.to_global(Vector3(0.23, 1.18, -1.07))
-	var look_pt := heli.to_global(Vector3(0.23, 1.03, -1.56))
-	var forward := (look_pt - eye_pos).normalized()
-	cam.global_transform = Transform3D(Basis.looking_at(forward, Vector3.UP), eye_pos)
-	cam.fov = 52.0
-	cam.current = true
 	await _await_frames(6)
+	heli.global_transform = Transform3D(Basis.IDENTITY, hover_pos)
+	heli.set("linear_velocity", Vector3.ZERO)
+	heli.call("reset_physics_interpolation")
 	if inst != null:
 		inst.call("update_telemetry", tel)
+	var gtn_mesh := inst.get("_gtn_mesh") as Node3D if inst != null else null
+	var eye_pos := heli.to_global(Vector3(0.23, 1.18, -1.07))
+	var look_pt := heli.to_global(Vector3(0.23, 1.03, -1.56))
+	var up_dir := Vector3.UP
+	if gtn_mesh != null:
+		look_pt = gtn_mesh.global_position
+		eye_pos = look_pt + gtn_mesh.global_basis.z.normalized() * 0.44
+		up_dir = gtn_mesh.global_basis.y.normalized()
+	var forward := (look_pt - eye_pos).normalized()
+	cam.global_transform = Transform3D(Basis.looking_at(forward, up_dir), eye_pos)
+	cam.fov = 48.0
+	cam.current = true
 	await _await_frames(3)
 	_save_viewport_png(out_path)
+	heli.set("gravity_scale", 1.0)
+	if heli.has_method("set_pad_parked"):
+		heli.call("set_pad_parked", true)
+
+
+func _find_landmark_pos(
+	sw: Node3D, kind: String, name_substr: String, fallback: Vector3
+) -> Vector3:
+	if sw == null:
+		return fallback
+	var lms: Variant = sw.call("get_landmarks")
+	if lms is Array:
+		var k_low := kind.to_lower()
+		var n_low := name_substr.to_lower()
+		var partial := Vector3.INF
+		for raw in lms as Array:
+			if raw is Dictionary:
+				var lm := raw as Dictionary
+				if str(lm.get("kind", "")).to_lower() != k_low:
+					continue
+				var lm_name := str(lm.get("name", ""))
+				var primary := lm_name.split("|")[0].strip_edges().to_lower()
+				var p: Variant = lm.get("local", fallback)
+				if not (p is Vector3):
+					continue
+				if primary == n_low:
+					return p as Vector3
+				if partial == Vector3.INF and n_low in lm_name.to_lower():
+					partial = p as Vector3
+		if partial != Vector3.INF:
+			return partial
+	return fallback
+
+
+func _capture_matterhorn_vip_popup(
+	main: Node3D,
+	sw: Node3D,
+	cam: Camera3D,
+	mh_pos: Vector3,
+	cam_pos: Vector3,
+	look_target: Vector3,
+	out_path: String,
+) -> void:
+	main.set_process(false)
+	sw.set("focus_target", null)
+	sw.call("update_streaming", look_target)
+	var forward := (look_target - cam_pos).normalized()
+	cam.global_transform = Transform3D(Basis.looking_at(forward, Vector3.UP), cam_pos)
+	cam.fov = 52.0
+	cam.current = true
+	var mno: Node = main.get("mountain_name_overlay")
+	if mno != null:
+		mno.call(
+			"set_vip_target_peaks",
+			[{"name": "Matterhorn", "pos": mh_pos, "elevation_m": 4478.0}],
+			0,
+			true,
+		)
+	for _i in range(8):
+		await process_frame
+		if mno != null:
+			mno.call("update_view", 0.25, cam, cam_pos, false)
+	await _await_frames(2)
+	_save_viewport_png(out_path)
+	if mno != null:
+		mno.call("set_vip_target_peaks", [], 0, false)
+		mno.call("update_view", 1.0, cam, cam_pos, true)
+	main.set_process(true)
 
 
 func _await_frames(count: int) -> void:
