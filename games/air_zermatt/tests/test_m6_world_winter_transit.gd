@@ -340,10 +340,12 @@ func test_component_2_peak_bounce_sky_and_time_pause() -> void:
 
 	dnc.set_time_of_day_hours(8.0)
 	dnc.set_time_paused(true)
+	dnc.set_time_paused(true)
 	assert_false(dnc.time_passing)
 	var h_before := dnc.time_of_day_hours
 	dnc._process(1.0)
 	assert_almost_eq(dnc.time_of_day_hours, h_before, 0.0001)
+	dnc.set_time_paused(false)
 	dnc.set_time_paused(false)
 	assert_true(dnc.time_passing)
 
@@ -479,8 +481,28 @@ func test_component_8a_8b_8c_8d_world_winter_pistes_and_aerialways() -> void:
 	assert_gt(TransitAnimator.get_buffered_position(mmi_3s, 0).distance_to(p3s), 1.0)
 	assert_gt(TransitAnimator.get_buffered_position(mmi_chair, 0).distance_to(pch), 1.0)
 
-	# 8D Alpine visuals: triplanar chalet shader, 5-whorl spruce, MSAA + FXAA
-	assert_true(loader.get_building_material().shader.code.contains("not_mullion"))
+	# 8D Alpine visuals: pure matte clay buildings (no windows), 5-whorl spruce, MSAA + FXAA
+	var bldg_mat := loader.get_building_material()
+	assert_not_null(bldg_mat)
+	var bldg_code := bldg_mat.shader.code
+	assert_true(bldg_code.contains("ALBEDO = v_col"))
+	assert_true(bldg_code.contains("uniform float winter_amount"))
+	assert_true(bldg_code.contains("uniform float snowline_elevation_m"))
+	assert_true(bldg_code.contains("uniform float night_factor"))
+	assert_true(
+		bldg_code.contains("EMISSION = mix(v_col, vec3(1.0, 0.66, 0.32), 0.65) * night_factor")
+	)
+	assert_almost_eq(float(bldg_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)
+	dnc.set_preset("night")
+	assert_gt(float(bldg_mat.get_shader_parameter("night_factor")), 0.9)
+	assert_false(bldg_code.contains("glass_mask"))
+	assert_false(bldg_code.contains("not_mullion"))
+	assert_false(bldg_code.contains("mullion"))
+	assert_false(bldg_code.contains("timber_plank"))
+	assert_false(bldg_code.contains("plinth_band"))
+	assert_false(bldg_code.contains("slate_u"))
+	assert_false(bldg_code.contains("in_frame"))
+	assert_false(bldg_code.contains("bay_has_win"))
 	var tree_mesh := StylizedProps.build_tree_mesh()
 	assert_gt(tree_mesh.get_faces().size(), 120)
 	var cfg := ConfigFile.new()
