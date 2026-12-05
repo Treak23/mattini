@@ -147,8 +147,8 @@ static func build_aircraft_visuals(
 			swash_y = 2.34
 			light_pts = {
 				"spot": Vector3(0.0, 0.56, -1.78), "port": Vector3(-0.92, 1.36, 5.42),
-				"stbd": Vector3(0.92, 1.36, 5.42), "top": Vector3(0.0, 2.02, 6.45),
-				"belly": Vector3(0.0, 0.54, 0.72),
+				"stbd": Vector3(0.92, 1.36, 5.42), "tail": Vector3(0.0, 1.45, 6.66),
+				"top": Vector3(0.0, 2.02, 6.45), "belly": Vector3(0.0, 0.54, 0.72),
 			}
 			decal_pts = {
 				"company": Vector3(0.24, 1.34, 0.68), "reg": Vector3(0.24, 1.18, 0.68),
@@ -162,8 +162,8 @@ static func build_aircraft_visuals(
 			swash_y = 2.42
 			light_pts = {
 				"spot": Vector3(0.0, 0.44, -1.96), "port": Vector3(-1.14, 1.34, 5.15),
-				"stbd": Vector3(1.14, 1.34, 5.15), "top": Vector3(0.0, 2.74, 7.12),
-				"belly": Vector3(0.0, 0.44, 0.95),
+				"stbd": Vector3(1.14, 1.34, 5.15), "tail": Vector3(0.0, 1.38, 7.14),
+				"top": Vector3(0.0, 2.74, 7.12), "belly": Vector3(0.0, 0.44, 0.95),
 			}
 			decal_pts = {
 				"company": Vector3(0.36, 1.44, 2.65), "reg": Vector3(0.24, 1.38, 4.55),
@@ -178,8 +178,8 @@ static func build_aircraft_visuals(
 			hoist_boom = _build_retractable_hoist_boom(root, use_brand)
 			light_pts = {
 				"spot": Vector3(0.0, 0.44, -2.18), "port": Vector3(-1.24, 1.56, 5.65),
-				"stbd": Vector3(1.24, 1.56, 5.65), "top": Vector3(0.0, 2.94, 8.48),
-				"belly": Vector3(0.0, 0.42, 1.10),
+				"stbd": Vector3(1.24, 1.56, 5.65), "tail": Vector3(0.0, 1.54, 8.28),
+				"top": Vector3(0.0, 2.94, 8.48), "belly": Vector3(0.0, 0.42, 1.10),
 			}
 			decal_pts = {
 				"company": Vector3(0.38, 1.48, 3.10), "reg": Vector3(0.24, 1.44, 5.20),
@@ -926,6 +926,7 @@ static func _build_exterior_lights(root: Node3D, pts: Dictionary) -> Dictionary:
 	var p_spot: Vector3 = pts.get("spot", Vector3(0.0, 0.44, -1.85))
 	var p_port: Vector3 = pts.get("port", Vector3(-1.09, 1.38, 5.46))
 	var p_stbd: Vector3 = pts.get("stbd", Vector3(1.09, 1.38, 5.46))
+	var p_tail: Vector3 = pts.get("tail", Vector3(0.0, 1.38, 7.24))
 	var p_top: Vector3 = pts.get("top", Vector3(0.0, 2.75, 7.82))
 	var p_bel: Vector3 = pts.get("belly", Vector3(0.0, 0.44, 0.95))
 
@@ -946,29 +947,28 @@ static func _build_exterior_lights(root: Node3D, pts: Dictionary) -> Dictionary:
 
 	var red_c := Color(1.0, 0.14, 0.12)
 	var grn_c := Color(0.14, 0.98, 0.30)
+	var tail_c := Color(0.96, 0.98, 1.0)
 	var strb_c := Color(1.0, 0.20, 0.15)
-	H125MeshBuilder._ensure_light_bulb(root, "NavBulbPort", p_port, 0.032, red_c, true)
-	H125MeshBuilder._ensure_light_bulb(root, "NavBulbStarboard", p_stbd, 0.032, grn_c, true)
+	var b := H125MeshBuilder
 	return {
 		"searchlight_spot": spot,
-		"searchlight_bulb": H125MeshBuilder._ensure_light_bulb(
+		"searchlight_bulb": b._ensure_light_bulb(
 			root, "SearchlightBulb", p_spot + Vector3(0.0, 0.01, 0.01),
 			0.055, Color(0.95, 0.97, 1.0)
 		),
-		"nav_port": H125MeshBuilder._ensure_omni_light(root, "NavLightPort", p_port, red_c, 5.0, 1.8),
-		"nav_starboard": H125MeshBuilder._ensure_omni_light(
-			root, "NavLightStarboard", p_stbd, grn_c, 5.0, 1.8
+		"nav_port": b._ensure_omni_light(root, "NavLightPort", p_port, red_c, 1.5, 0.03, 1.8),
+		"nav_starboard": b._ensure_omni_light(
+			root, "NavLightStarboard", p_stbd, grn_c, 1.5, 0.03, 1.8
 		),
-		"strobe_top": H125MeshBuilder._ensure_omni_light(
-			root, "StrobeBeaconTop", p_top, strb_c, 14.0, 0.0
+		"nav_port_bulb": b._ensure_light_bulb(root, "NavBulbPort", p_port, 0.026, red_c, true),
+		"nav_starboard_bulb": b._ensure_light_bulb(
+			root, "NavBulbStarboard", p_stbd, 0.026, grn_c, true
 		),
-		"strobe_top_bulb": H125MeshBuilder._ensure_light_bulb(
-			root, "StrobeBulbTop", p_top, 0.042, strb_c, true
-		),
-		"strobe_belly": H125MeshBuilder._ensure_omni_light(
-			root, "StrobeBeaconBelly", p_bel, strb_c, 12.0, 0.0
-		),
-		"strobe_belly_bulb": H125MeshBuilder._ensure_light_bulb(
+		"nav_tail_bulb": b._ensure_light_bulb(root, "NavBulbTail", p_tail, 0.026, tail_c, true),
+		"strobe_top": b._ensure_omni_light(root, "StrobeBeaconTop", p_top, strb_c, 14.0, 0.0),
+		"strobe_top_bulb": b._ensure_light_bulb(root, "StrobeBulbTop", p_top, 0.042, strb_c, true),
+		"strobe_belly": b._ensure_omni_light(root, "StrobeBeaconBelly", p_bel, strb_c, 12.0, 0.0),
+		"strobe_belly_bulb": b._ensure_light_bulb(
 			root, "StrobeBulbBelly", p_bel, 0.038, strb_c, true
 		),
 	}
