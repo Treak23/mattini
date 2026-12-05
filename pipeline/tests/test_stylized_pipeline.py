@@ -296,7 +296,7 @@ def test_v020_buildings_reverted_and_chalet_removed(tmp_path: Path):
 
 
 def test_albedo_png_ground_colors_and_bank_halo(tmp_path: Path):
-    """Valley regions emit 4096x4096 albedo PNGs, outer emit 1024x1024, zero cyan water, crisp roads/trails/banks."""
+    """Fallback regions emit 4096 valley / 1024 outer PNGs with zero cyan water and zero fake streets."""
     w_path, _world, w_sha = _make_world(tmp_path)
     src = tmp_path / "source"
     for sub in ("terrain", "surfaces", "buildings", "bridges", "infrastructure", "trees"):
@@ -353,11 +353,197 @@ def test_albedo_png_ground_colors_and_bank_halo(tmp_path: Path):
     # Inspect column inside tile 2621-1095 (E = 2621500 -> col ~ 1228)
     col_px = arr[4096 - 819 :, 1228, :]
     colors = {tuple(int(v) for v in row) for row in col_px}
-    assert (84, 88, 96) in colors       # crisp road
-    assert (156, 136, 106) in colors    # crisp trail
-    assert (68, 72, 74) in colors       # wet dark glacial river-cobble bed
-    assert (124, 122, 116) in colors    # 2.5 m pale river gravel bank halo
-    assert (46, 166, 188) not in colors # ZERO cyan water paint
+    assert (84, 88, 96) not in colors   # zero fake dark streets
+    assert (156, 136, 106) not in colors # zero fake painted trails
+    assert (68, 72, 74) in colors        # wet dark glacial river-cobble bed
+    assert (124, 122, 116) in colors     # 2.5 m pale river gravel bank halo
+    assert (46, 166, 188) not in colors  # ZERO cyan water paint
+
+
+def test_satellite_photo_painting_inpainting_and_surroundings(tmp_path: Path):
+    """SWISSIMAGE tiles paint ground/vertices, lift shadows, inpaint roofs, and emit surroundings JPEG."""
+    w_path, world, w_sha = _make_world(tmp_path)
+    src = tmp_path / "source"
+    for sub in (
+        "terrain",
+        "surfaces",
+        "buildings",
+        "bridges",
+        "infrastructure",
+        "trees",
+        "photo",
+        "shadows",
+    ):
+        (src / sub).mkdir(parents=True, exist_ok=True)
+
+    # 1 valley tile (2621-1095) and 1 outer tile (2619-1095)
+    for tile, spacing, side in (("2621-1095", 0.5, 2001), ("2619-1095", 2.0, 501)):
+        h = np.full((side, side), 1650.0, dtype=np.float32)
+        _write_tile_terrain(src, tile, h, spacing, w_sha)
+        grid = np.zeros((500, 500), dtype=np.uint8)
+        grid[20:26, :] = surfaces.WATER
+        grid[300:340, 300:340] = surfaces.GLACIER
+        png_path = src / "surfaces" / f"{tile}_classes.png"
+        Image.fromarray(grid, mode="L").save(png_path)
+        (src / "surfaces" / f"{tile}.json").write_text(
+            json.dumps(
+                {
+                    "cell_m": 2.0,
+                    "classes_file": f"{tile}_classes.png",
+                    "classes_sha256": _sha(png_path.read_bytes()),
+                    "columns": 500,
+                    "rows": 500,
+                    "tile": tile,
+                    "world_sha256": w_sha,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    # 5000x5000 satellite photo on 2621-1095: green meadow (68, 118, 60), dark capture shadow band,
+    # bright red roof ghost (210, 40, 40) + adjacent dark cast shadow (15, 15, 15) at center (500, 500)
+    photo_5k = np.zeros((5000, 5000, 3), dtype=np.uint8)
+    photo_5k[:, :] = (68, 118, 60)
+    # Capture shadow band in north-west quadrant (rows 500..1500, cols 500..1500 -> 100..300 in 1k)
+    photo_5k[500:1500, 500:1500] = (34, 62, 30)
+    # 2D roof ghost at center (rows 2450..2550, cols 2450..2550 -> 490..510 in 1k) + cast shadow
+    photo_5k[2450:2550, 2450:2550] = (210, 40, 40)
+    photo_5k[2550:2575, 2450:2550] = (15, 15, 15)
+    v_jpg = src / "photo" / "2621-1095.jpg"
+    Image.fromarray(photo_5k, mode="RGB").save(v_jpg, format="JPEG", quality=95)
+    (src / "photo" / "2621-1095.json").write_text(
+        json.dumps({"tile": "2621-1095", "world_sha256": w_sha, "columns": 5000, "rows": 5000}),
+        encoding="utf-8",
+    )
+
+    sh_2k = np.zeros((2000, 2000), dtype=np.uint8)
+    sh_2k[200:600, 200:600] = 255
+    Image.fromarray(sh_2k, mode="L").save(src / "shadows" / "2621-1095.png")
+
+    # Outer tile 2619-1095 photo (warm alpine meadow)
+    outer_photo = np.full((1000, 1000, 3), (112, 124, 78), dtype=np.uint8)
+    Image.fromarray(outer_photo, mode="RGB").save(src / "photo" / "2619-1095.jpg", format="JPEG", quality=95)
+    (src / "photo" / "2619-1095.json").write_text(
+        json.dumps({"tile": "2619-1095", "world_sha256": w_sha, "columns": 1000, "rows": 1000}),
+        encoding="utf-8",
+    )
+
+    # Building footprint covering center (490..510, 490..510) of 2621-1095
+    p_sw = world.to_local(2621490.0, 1095490.0, 1650.0)
+    b_verts = np.asarray(
+        [
+            [p_sw[0], p_sw[1], p_sw[2]],
+            [p_sw[0] + 20.0, p_sw[1], p_sw[2]],
+            [p_sw[0] + 20.0, p_sw[1], p_sw[2] - 20.0],
+            [p_sw[0], p_sw[1], p_sw[2] - 20.0],
+        ],
+        dtype="<f4",
+    )
+    b_tris = np.asarray([[0, 1, 2], [0, 2, 3]], dtype="<u4")
+    b_bytes = b_verts.tobytes() + b_tris.tobytes()
+    (src / "buildings" / "2621-1095.bin").write_bytes(b_bytes)
+    (src / "buildings" / "2621-1095.json").write_text(
+        json.dumps(
+            {
+                "building_count": 1,
+                "sha256": _sha(b_bytes),
+                "tile": "2621-1095",
+                "triangle_count": 2,
+                "vertex_count": 4,
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Verify _populate_settlement_masks keeps item.settlement = 0 everywhere
+    item_v = stylized._sample_single_tile(("2621-1095", src, w_path, True, w_sha))
+    item_v.settlement.fill(2)
+    stylized._populate_settlement_masks({"2621-1095": item_v}, src, world, w_sha, None)
+    assert np.all(item_v.settlement == stylized.SETTLEMENT_NONE)
+
+    # Direct _paint_tile_from_satellite_photo verification
+    painted_1k = stylized._paint_tile_from_satellite_photo("2621-1095", src, world, w_sha, 1000)
+    assert painted_1k is not None and painted_1k.shape == (1000, 1000, 3)
+    # Shadowed quadrant lifted significantly above (34, 62, 30)
+    assert int(painted_1k[200, 200, 1]) > 85
+    # Roof ghost + cast shadow at (500, 500) completely inpainted with surrounding green meadow
+    center_px = painted_1k[500, 500]
+    assert int(center_px[1]) > int(center_px[0]) + 20
+    assert int(center_px[0]) < 100
+
+    # Synthetic surroundings with municipality_colour.jpg + municipality_shadows.png
+    sur_dir = tmp_path / "surroundings"
+    sur_dir.mkdir(parents=True, exist_ok=True)
+    sur_h = np.full((11, 11), 1900.0, dtype="<f4")
+    sur_h_bytes = sur_h.tobytes()
+    (sur_dir / "municipality.f32").write_bytes(sur_h_bytes)
+    (sur_dir / "municipality.json").write_text(
+        json.dumps(
+            {
+                "area": "municipality",
+                "columns": 11,
+                "file": "municipality.f32",
+                "lv95_box": {
+                    "e_min": 2618000.0,
+                    "e_max": 2623000.0,
+                    "n_min": 1094000.0,
+                    "n_max": 1099000.0,
+                },
+                "rows": 11,
+                "sha256": _sha(sur_h_bytes),
+                "spacing_m": 500.0,
+                "world_sha256": w_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+    sur_col = np.full((50, 50, 3), (45, 75, 42), dtype=np.uint8)
+    Image.fromarray(sur_col, mode="RGB").save(sur_dir / "municipality_colour.jpg", format="JPEG", quality=95)
+    sur_sh = np.full((50, 50), 255, dtype=np.uint8)
+    Image.fromarray(sur_sh, mode="L").save(sur_dir / "municipality_shadows.png")
+
+    out = tmp_path / "out_sat"
+    manifest = json.loads(
+        stylized.build_stylized(
+            world_path=w_path,
+            source_root=src,
+            surroundings_dir=sur_dir,
+            out_dir=out,
+            workers=1,
+            tlm_zip=None,
+        ).read_text(encoding="utf-8")
+    )
+    by_region = {c["region"]: c for c in manifest["terrain"]["chunks"]}
+    assert by_region["r_2620_1095"]["albedo_width"] == 4096
+    assert by_region["r_2615_1095"]["albedo_width"] == stylized.ALBEDO_OUTER_PHOTO_WIDTH == 2048
+
+    # Check painted valley albedo has wet cobble water and satellite meadow (zero red roof ghost)
+    with Image.open(out / by_region["r_2620_1095"]["albedo_file"]) as im_v:
+        arr_v = np.asarray(im_v.convert("RGB"), dtype=np.uint8)
+    assert not np.any((arr_v[:, :, 0] > 160) & (arr_v[:, :, 1] < 80))
+    water_row = int(4096 - 819 + round(45 * 819 / 1000))
+    assert tuple(int(v) for v in arr_v[water_row, 1228]) == (68, 72, 74)
+
+    # Check terrain vertex colors & preserved material bytes
+    v_meta = by_region["r_2620_1095"]
+    v_raw = (out / v_meta["file"]).read_bytes()
+    v_verts = np.frombuffer(v_raw[: v_meta["vertices"] * 16], dtype=stylized.VERTEX_DTYPE)
+    mats = set(v_verts["a"].tolist())
+    assert stylized.MAT_TERRAIN_MATTE in mats
+    assert stylized.MAT_TERRAIN_GLACIER in mats
+    assert stylized.MAT_TERRAIN_WATER in mats
+
+    # Check surroundings satellite albedo JPEG + lifted vertex colors
+    sur_meta = manifest["surroundings"]
+    assert sur_meta["albedo_file"] == "stylized_surroundings_albedo.jpg"
+    assert sur_meta["albedo_rect_local"] == [-5000.0, -3000.0, 5000.0, 5000.0]
+    assert (out / "stylized_surroundings_albedo.jpg").is_file()
+    assert (out / "stylized_surroundings_albedo.jpg.import").read_bytes() == stylized.ALBEDO_IMPORT_BYTES
+    sur_raw = (out / sur_meta["file"]).read_bytes()
+    sur_verts = np.frombuffer(sur_raw[: sur_meta["vertices"] * 16], dtype=stylized.VERTEX_DTYPE)
+    # Shadow lift lifted green from 75 -> > 100
+    assert int(sur_verts["g"].mean()) > 100
 
 
 def test_carved_rivers_monotonic_flow_and_lake_water_format(tmp_path: Path):

@@ -9,6 +9,8 @@ var fuel_fraction_pref: float = 0.65
 var selected_initial_contract_id: String = ""
 var last_shift_ledger: Dictionary = {}
 var last_evening_ui_ledger: Dictionary = {}
+var _helipad_auto_open_armed: bool = false
+var _helipad_settled_s: float = 0.0
 
 
 func setup(p_main: AirZermattMain) -> void:
@@ -71,6 +73,8 @@ func _connect_signals() -> void:
 	main.ai_fleet.ai_sortie_completed.connect(_on_ai_sortie_completed)
 
 	main.hq_overlay.start_shift_requested.connect(_on_hq_start_shift_requested)
+	if main.hq_overlay.has_signal("end_shift_requested"):
+		main.hq_overlay.end_shift_requested.connect(_on_hq_end_shift_requested)
 	main.hq_overlay.free_flight_requested.connect(_on_hq_free_flight_requested)
 	main.hq_overlay.aircraft_selected.connect(_on_hq_aircraft_selected)
 	main.hq_overlay.aircraft_purchase_requested.connect(_on_hq_aircraft_purchase_requested)
@@ -114,18 +118,13 @@ func configure_world_context(
 		sync_heliport_stage_fleet()
 	if main.ai_fleet != null:
 		main.ai_fleet.configure(heliport_pos, landmarks, height_query, main.brand)
-		if (
-			main.shift_director != null
-			and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
-		):
+		if main.shift_director != null and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
 			_launch_configured_ai_sorties()
 	if main.shift_director != null:
 		main.shift_director._configure_pads_from_landmarks(landmarks, heliport_pos)
 		main.shift_director._heliport_pos = heliport_pos
 		if main.rescue_interrupt_controller != null:
-			main.rescue_interrupt_controller.configure(
-				main.economy.day_index, landmarks, heliport_pos
-			)
+			main.rescue_interrupt_controller.configure(main.economy.day_index, landmarks, heliport_pos)
 	if (
 		main.winch_controller != null
 		and main.winch_controller.mission_spawner != null
@@ -134,10 +133,8 @@ func configure_world_context(
 		var peak_pts: Array[Vector3] = []
 		for raw_lm in landmarks:
 			if raw_lm is Dictionary and String((raw_lm as Dictionary).get("kind", "")) == "peak":
-				var pval: Variant = (raw_lm as Dictionary).get(
-					"local",
-					(raw_lm as Dictionary).get("position", (raw_lm as Dictionary).get("pos", null))
-				)
+				var lm_d := raw_lm as Dictionary
+				var pval: Variant = lm_d.get("local", lm_d.get("position", lm_d.get("pos", null)))
 				if pval is Vector3:
 					peak_pts.append(pval as Vector3)
 		main.winch_controller.mission_spawner.jobs.peak_positions = peak_pts
@@ -174,17 +171,29 @@ func open_hq_operations() -> void:
 		and main.shift_director.phase == ShiftDirector.Phase.EVENING_LEDGER
 		and not last_evening_ui_ledger.is_empty()
 	):
+		_disarm_helipad_auto_open()
 		sync_heliport_stage_fleet()
 		main.hq_overlay.show_evening_ledger(last_evening_ui_ledger)
 		apply_stage_camera_view("hangar")
 		main.sync_modal_input_locks()
 		return
+	if (
+		main.shift_director != null
+		and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
+	):
+		open_mid_shift_turnaround()
+		return
 	open_morning_hq_prep()
+
+
+func open_mid_shift_turnaround() -> void:
+	M5OpsCoordinator.open_mid_shift_turnaround(self, main)
 
 
 func open_morning_hq_prep() -> void:
 	if main.shift_director == null or main.hq_overlay == null:
 		return
+	_disarm_helipad_auto_open()
 	if not main.fleet_manager.is_airworthy(main.fleet_manager.active_aircraft_id):
 		var fallback := _first_airworthy_aircraft_id()
 		if not fallback.is_empty():
@@ -287,6 +296,7 @@ func start_live_shift_from_config(config: Dictionary) -> bool:
 		"initial_contract_id": initial_id,
 	})
 	if started:
+		_disarm_helipad_auto_open()
 		if main.hq_overlay != null and main.hq_overlay.is_open():
 			main.hq_overlay.hide_overlay()
 		release_stage_camera_if_idle()
@@ -302,6 +312,19 @@ func start_live_shift_from_config(config: Dictionary) -> bool:
 		main.sync_modal_input_locks()
 		main.autosave_career()
 	return started
+
+
+func resume_live_shift_from_turnaround(config: Dictionary) -> bool:
+	return M5OpsCoordinator.resume_live_shift_from_turnaround(self, main, config)
+
+
+func step_helipad_auto_open(dt: float, telemetry: Dictionary = {}) -> void:
+	M5OpsCoordinator.step_helipad_auto_open(self, main, dt, telemetry)
+
+
+func _disarm_helipad_auto_open() -> void:
+	_helipad_auto_open_armed = false
+	_helipad_settled_s = 0.0
 
 
 func request_pad_refuel() -> Dictionary:
@@ -320,15 +343,12 @@ func request_pad_refuel() -> Dictionary:
 		if main.kneeboard != null:
 			main.transmit_radio_callout(
 				"Pad Service: Refueled +%.0f kg (CHF %d) at %s."
-				% [added_kg, cost, String(res.get("pad_id", "Pad"))],
-				3.5,
-				{"sender": "PAD CREW"},
+				% [added_kg, cost, String(res.get("pad_id", "Pad"))], 3.5, {"sender": "PAD CREW"},
 			)
 		sync_kneeboard_m4()
 	elif main.kneeboard != null:
 		main.transmit_radio_callout(
-			String(res.get("reason", "Refuel unavailable.")),
-			3.0,
+			String(res.get("reason", "Refuel unavailable.")), 3.0,
 			{"sender": "PAD CREW", "priority": "caution"},
 		)
 	return res
@@ -341,20 +361,14 @@ func request_pad_rig_swap(rig_id: String) -> Dictionary:
 	if bool(res.get("ok", false)):
 		main.fleet_manager.set_assigned_rig(main.fleet_manager.active_aircraft_id, rig_id)
 		M4PayloadBuilder.apply_rig_to_winch(main.winch_controller, rig_id)
-		M5OpsCoordinator.sync_rig_and_contract_mass(
-			main, rig_id, main.shift_director.get_active_contract()
-		)
+		var active_c := main.shift_director.get_active_contract()
+		M5OpsCoordinator.sync_rig_and_contract_mass(main, rig_id, active_c)
 		if main.kneeboard != null:
-			main.transmit_radio_callout(
-				"Pad Crew: Rig swapped to %s." % rig_id,
-				3.0,
-				{"sender": "PAD CREW"},
-			)
+			main.transmit_radio_callout("Pad Crew: Rig swapped to %s." % rig_id, 3.0, {"sender": "PAD CREW"})
 		sync_kneeboard_m4()
 	elif main.kneeboard != null:
 		main.transmit_radio_callout(
-			String(res.get("reason", "Rig swap unavailable.")),
-			3.0,
+			String(res.get("reason", "Rig swap unavailable.")), 3.0,
 			{"sender": "PAD CREW", "priority": "caution"},
 		)
 	return res
@@ -446,7 +460,7 @@ func _clear_pager_and_callout(msg: String, duration_s: float, meta: Dictionary) 
 	sync_kneeboard_m4()
 
 
-func on_kneeboard_job_dispatch_requested(job_id: int) -> void:
+func _on_kneeboard_job_dispatch_requested(job_id: int) -> void:
 	if (
 		main.shift_director != null
 		and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
@@ -459,7 +473,8 @@ func on_kneeboard_job_dispatch_requested(job_id: int) -> void:
 		main.winch_controller.dispatch_job(job_id)
 
 
-func on_heli_reset() -> void:
+func _on_heli_reset() -> void:
+	_disarm_helipad_auto_open()
 	if main.shift_director != null and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
 		if main.fleet_manager != null and main.heli != null and main.heli.spec != null:
 			var ship := main.fleet_manager.get_aircraft(main.fleet_manager.active_aircraft_id)
@@ -472,7 +487,7 @@ func on_heli_reset() -> void:
 		sync_kneeboard_m4()
 
 
-func handle_live_shift_crash() -> void:
+func _handle_live_shift_crash() -> void:
 	M5OpsCoordinator._handle_live_shift_crash(self, main)
 
 
@@ -500,10 +515,25 @@ func _on_hq_start_shift_requested(config: Dictionary) -> void:
 	if main.hq_overlay != null:
 		main.hq_overlay.hide_overlay()
 	release_stage_camera_if_idle()
-	start_live_shift_from_config(config)
+	if (
+		main.shift_director != null
+		and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
+	):
+		resume_live_shift_from_turnaround(config)
+	else:
+		start_live_shift_from_config(config)
+
+
+func _on_hq_end_shift_requested() -> void:
+	_disarm_helipad_auto_open()
+	if main.hq_overlay != null and main.hq_overlay.is_open():
+		main.hq_overlay.hide_overlay()
+	if main.shift_director != null:
+		main.shift_director.end_shift("pilot_ended_at_base")
 
 
 func _on_hq_free_flight_requested() -> void:
+	_disarm_helipad_auto_open()
 	if main.hq_overlay != null:
 		main.hq_overlay.hide_overlay()
 	release_stage_camera_if_idle()
@@ -603,10 +633,7 @@ func _on_hq_staff_hire_requested(role: String) -> void:
 	var member := main.staff_roster.hire_staff(role)
 	var ok_msg := "Hired %s (%s) — CHF %d." % [String(member.get("name", "")), role, hire_cost]
 	_finish_hq_tx(
-		not member.is_empty(),
-		ok_msg,
-		"Staff hire failed.",
-		"DISPATCH",
+		not member.is_empty(), ok_msg, "Staff hire failed.", "DISPATCH",
 		"standby_ai_pilot" if role == "pilot" else ""
 	)
 
@@ -651,13 +678,8 @@ func _on_hq_season_selected(season_id: String) -> void:
 	main.set_season(season_id)
 	if main.shift_director != null and main.shift_director.phase == ShiftDirector.Phase.MORNING_PREP:
 		var manifest := main.shift_contract_board.generate_daily_manifest(
-			main.economy.day_index,
-			_get_current_landmarks(),
-			main.economy.reputation,
-			_get_current_heliport_pos(),
-			6,
-			0,
-			main.get_active_season_id(),
+			main.economy.day_index, _get_current_landmarks(), main.economy.reputation,
+			_get_current_heliport_pos(), 6, 0, main.get_active_season_id(),
 		)
 		if main.hq_overlay != null:
 			if main.hq_overlay.has_method("refresh_morning_prep_preserving_focus"):
@@ -679,27 +701,18 @@ func _on_hq_contract_selected(contract_id: String) -> void:
 func _on_hq_rush_repair_requested(aircraft_id: String) -> void:
 	if main == null or main.economy == null:
 		return
-	var res := M5OpsCoordinator.rush_repair_aircraft(
-		main.economy, main.fleet_manager, aircraft_id
-	)
+	var res := M5OpsCoordinator.rush_repair_aircraft(main.economy, main.fleet_manager, aircraft_id)
 	_finish_hq_tx(
 		bool(res.get("ok", false)),
 		"Workshop: Rush repair complete on %s (-CHF %d)."
 		% [main.brand.get_registration(aircraft_id), int(res.get("cost_chf", 0))],
-		String(res.get("reason", "Rush repair unavailable.")),
-		"PAD CREW",
-		"",
-		true
+		String(res.get("reason", "Rush repair unavailable.")), "PAD CREW", "", true
 	)
 
 
 func _finish_hq_tx(
-	ok: bool,
-	ok_msg: String,
-	err_msg: String,
-	sender: String = "DISPATCH",
-	equip_id: String = "",
-	sync_stage: bool = false
+	ok: bool, ok_msg: String, err_msg: String, sender: String = "DISPATCH",
+	equip_id: String = "", sync_stage: bool = false
 ) -> void:
 	if ok:
 		if not ok_msg.is_empty():
@@ -725,8 +738,7 @@ func _on_hq_night_scramble_requested(hour_of_day: float = 21.75) -> void:
 	var res := M5OpsCoordinator.start_night_emergency_scramble(self, main, hour_of_day)
 	if not bool(res.get("ok", false)):
 		main.transmit_radio_callout(
-			String(res.get("reason", "Night scramble unavailable.")),
-			3.5,
+			String(res.get("reason", "Night scramble unavailable.")), 3.5,
 			{"sender": "DISPATCH", "priority": "caution"}
 		)
 
@@ -759,9 +771,7 @@ func _on_shift_phase_changed(new_phase: int, payload: Dictionary) -> void:
 		if main.ai_fleet != null:
 			main.ai_fleet.clear_all_sorties()
 		active_ai_sorties.clear()
-		var econ_ledger := main.economy.settle_evening_ledger(
-			main.fleet_manager, main.staff_roster
-		)
+		var econ_ledger := main.economy.settle_evening_ledger(main.fleet_manager, main.staff_roster)
 		last_evening_ui_ledger = M4PayloadBuilder.build_evening_ui_ledger(
 			econ_ledger, last_shift_ledger, main.fleet_manager, main.brand
 		)
@@ -778,8 +788,7 @@ func _on_shift_clock_updated(hours: float) -> void:
 		main.shift_director != null
 		and main.shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT
 		and main.active_world_name == AirZermattMain.WORLD_STYLIZED
-		and main.stylized_world != null
-		and main.stylized_world.day_night_controller != null
+		and main.stylized_world != null and main.stylized_world.day_night_controller != null
 	):
 		main.stylized_world.day_night_controller.set_time_of_day_hours(hours)
 
@@ -787,27 +796,21 @@ func _on_shift_clock_updated(hours: float) -> void:
 func _on_shift_contract_activated(contract: Dictionary) -> void:
 	if main.winch_controller == null or main.winch_controller.mission_spawner == null:
 		return
-	main.shift_contract_board.configure_mission_spawner(
-		main.winch_controller.mission_spawner, contract
-	)
+	var spawner := main.winch_controller.mission_spawner
+	main.shift_contract_board.configure_mission_spawner(spawner, contract)
 	var job_type := int(contract.get("job_type", ProvingJobs.JobType.VIP_SIGHTSEEING))
 	main.winch_controller.dispatch_job(job_type)
-	if main.winch_controller.mission_spawner.jobs != null:
-		main.winch_controller.mission_spawner.jobs.base_payout_chf = int(
-			contract.get("base_payout_chf", 1800)
-		)
+	if spawner.jobs != null:
+		spawner.jobs.base_payout_chf = int(contract.get("base_payout_chf", 1800))
 	var active_rig := (
 		main.shift_director.active_rig_id
-		if main.shift_director != null
-		else ShiftContractBoard.RIG_BELLY_HOOK
+		if main.shift_director != null else ShiftContractBoard.RIG_BELLY_HOOK
 	)
 	M5OpsCoordinator.sync_rig_and_contract_mass(main, active_rig, contract)
 	main.transmit_radio_callout(
-		"Contract Active: %s" % String(contract.get("title", "Mission")),
-		4.0,
+		"Contract Active: %s" % String(contract.get("title", "Mission")), 4.0,
 		{
-			"sender": "DISPATCH",
-			"target_pos": contract.get("target_pos", Vector3.ZERO),
+			"sender": "DISPATCH", "target_pos": contract.get("target_pos", Vector3.ZERO),
 			"target_label": String(contract.get("site_name", contract.get("title", "Mission"))),
 		},
 	)
@@ -828,10 +831,7 @@ func _on_pad_service_changed(available: bool, pad_id: String) -> void:
 
 
 func _on_proving_job_completed(job_type: int, summary: Dictionary) -> void:
-	if (
-		main.shift_director == null
-		or main.shift_director.phase != ShiftDirector.Phase.LIVE_SHIFT
-	):
+	if main.shift_director == null or main.shift_director.phase != ShiftDirector.Phase.LIVE_SHIFT:
 		return
 	if not main.shift_director.has_active_contract():
 		return
@@ -843,14 +843,12 @@ func _on_proving_job_completed(job_type: int, summary: Dictionary) -> void:
 		comfort_mult = clampf(0.5 + 0.5 * (comfort / 100.0), 0.5, 1.0)
 	var outcome := main.shift_director.complete_active_contract({
 		"payout_multiplier": float(summary.get("payout_multiplier", 1.0)),
-		"comfort_multiplier": comfort_mult,
-		"grade": String(summary.get("grade", "S")),
+		"comfort_multiplier": comfort_mult, "grade": String(summary.get("grade", "S")),
 		"reputation_bonus": float(summary.get("reputation_bonus", 0.0)),
 	})
 	if bool(outcome.get("ok", false)):
 		main.economy.record_contract_revenue(
-			int(outcome.get("payout_chf", 0)),
-			String(outcome.get("reputation_pillar", "")),
+			int(outcome.get("payout_chf", 0)), String(outcome.get("reputation_pillar", "")),
 			float(outcome.get("reputation_delta", 0.0))
 		)
 		main.economy.apply_flight_damage(main.fleet_manager.active_aircraft_id, summary)
@@ -861,18 +859,14 @@ func _on_proving_job_completed(job_type: int, summary: Dictionary) -> void:
 
 
 func _on_proving_job_failed(_job_type: int, reason: String, summary: Dictionary) -> void:
-	if (
-		main.shift_director == null
-		or main.shift_director.phase != ShiftDirector.Phase.LIVE_SHIFT
-	):
+	if main.shift_director == null or main.shift_director.phase != ShiftDirector.Phase.LIVE_SHIFT:
 		return
 	if bool(summary.get("crashed", false)):
 		return
 	if main.shift_director.has_active_contract():
 		var outcome := main.shift_director.fail_active_contract(reason, summary)
 		main.economy.adjust_reputation(
-			String(outcome.get("reputation_pillar", "")),
-			float(outcome.get("reputation_delta", -2.5))
+			String(outcome.get("reputation_pillar", "")), float(outcome.get("reputation_delta", -2.5))
 		)
 		main.economy.apply_flight_damage(main.fleet_manager.active_aircraft_id, summary)
 		sync_heliport_stage_fleet()

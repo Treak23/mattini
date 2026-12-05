@@ -398,6 +398,11 @@ func test_component_8a_8b_8c_8d_world_winter_pistes_and_aerialways() -> void:
 	assert_true(terrain_shader.code.contains("v_mat_kind"))
 	assert_true(terrain_shader.code.contains("crev_slot"))
 	assert_true(terrain_shader.code.contains("sparkle"))
+	assert_true(terrain_shader.code.contains("vec3(0.42, 0.46, 0.52)"))
+	assert_true(terrain_shader.code.contains("vec3(0.76, 0.85, 0.96)"))
+	assert_true(terrain_shader.code.contains("vec3(0.82, 0.90, 0.98)"))
+	assert_true(terrain_shader.code.contains("0.14"))
+	assert_true(terrain_shader.code.contains("0.72"))
 
 	var water_shader := ResourceLoader.load("res://shaders/alpine_water.gdshader") as Shader
 	assert_true(water_shader.code.contains("uniform float snowline_elevation_m"))
@@ -533,3 +538,87 @@ func test_real_manifest_pistes_and_4class_aerialways_when_present() -> void:
 	assert_eq(counts["tricable_3s"], 2)
 	assert_eq(counts["gondola"], 7)
 	assert_eq(counts["chairlift"], 9)
+
+
+func test_hut_marker_has_no_concrete_slab_and_surroundings_binds_albedo() -> void:
+	var sur_mesh := _write_mesh_bin_16(
+		"stylized_surroundings.bin",
+		[
+			[-2000.0, 2400.0, -2000.0, 90, 110, 70, 0],
+			[2000.0, 2400.0, -2000.0, 90, 110, 70, 0],
+			[2000.0, 2400.0, 2000.0, 90, 110, 70, 0],
+			[-2000.0, 2400.0, 2000.0, 90, 110, 70, 0],
+		],
+		[[0, 2, 1], [0, 3, 2]],
+	)
+	sur_mesh["format"] = "mesh-rgba-f32-u32-le"
+	var sur_img := Image.create(16, 16, false, Image.FORMAT_RGB8)
+	sur_img.fill(Color(0.28, 0.42, 0.24))
+	var jpg_path := _tmp_dir.path_join("stylized_surroundings_albedo.jpg")
+	assert_eq(sur_img.save_jpg(jpg_path, 0.9), OK)
+	sur_mesh["albedo_file"] = "stylized_surroundings_albedo.jpg"
+	sur_mesh["albedo_rect_local"] = [-2000.0, -2000.0, 4000.0, 4000.0]
+
+	var m_path := _build_m6_manifest()
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(m_path))
+	assert_typeof(parsed, TYPE_DICTIONARY)
+	var manifest: Dictionary = parsed
+	manifest["surroundings"] = sur_mesh
+	(manifest["landmarks"] as Array).append({
+		"elevation_m": 2885,
+		"kind": "hut",
+		"local": [1400.0, 2885.0, -1500.0],
+		"name": "Hörnlihütte",
+	})
+	var f := FileAccess.open(m_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(manifest, "\t"))
+	f.close()
+
+	var loader := StylizedWorldLoader.new()
+	add_child_autofree(loader)
+	assert_true(loader.load_world(m_path, true))
+
+	# Hut pad keeps StaticBody3D + 8x2x8 box but swaps 12x12 slab for a 2.2 m stake
+	assert_eq(loader.hut_pads.size(), 1)
+	var pads := loader.get_node_or_null("Helipads")
+	assert_not_null(pads)
+	var hut_pad := pads.get_node_or_null("HutPad_00") as StaticBody3D
+	assert_not_null(hut_pad)
+	var col_shape: CollisionShape3D = null
+	var marker_mesh: MeshInstance3D = null
+	for child in hut_pad.get_children():
+		if child is CollisionShape3D:
+			col_shape = child as CollisionShape3D
+		elif child is MeshInstance3D:
+			marker_mesh = child as MeshInstance3D
+	assert_not_null(col_shape)
+	var box := col_shape.shape as BoxShape3D
+	assert_not_null(box)
+	assert_almost_eq(box.size.x, 8.0, 0.01)
+	assert_almost_eq(box.size.y, 2.0, 0.01)
+	assert_almost_eq(box.size.z, 8.0, 0.01)
+	assert_almost_eq(col_shape.position.y, -1.0, 0.01)
+	assert_not_null(marker_mesh)
+	assert_true(marker_mesh.position.is_equal_approx(Vector3(4.2, 0.0, -4.2)))
+	var aabb := marker_mesh.mesh.get_aabb()
+	assert_lt(aabb.size.x, 1.5)
+	assert_lt(aabb.size.z, 1.5)
+	assert_lt(aabb.size.y, 3.0)
+
+	# Surroundings binds satellite JPEG albedo ShaderMaterial and receives winter_amount updates
+	var sur_inst := loader.get_node_or_null("Surroundings") as MeshInstance3D
+	assert_not_null(sur_inst)
+	var sur_mat := sur_inst.material_override as ShaderMaterial
+	assert_not_null(sur_mat)
+	assert_true(bool(sur_mat.get_shader_parameter("has_albedo_tex")))
+	assert_not_null(sur_mat.get_shader_parameter("albedo_tex"))
+	assert_true(
+		(sur_mat.get_shader_parameter("albedo_rect") as Vector4).is_equal_approx(
+			Vector4(-2000.0, -2000.0, 4000.0, 4000.0)
+		)
+	)
+	var sc := SeasonController.new()
+	add_child_autofree(sc)
+	sc.set_season(SeasonController.SEASON_DEEP_WINTER)
+	sc.apply_to_world(loader, null)
+	assert_almost_eq(float(sur_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)

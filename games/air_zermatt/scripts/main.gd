@@ -22,6 +22,7 @@ var stylized_world: StylizedWorldLoader
 var heli: HeliBody
 var camera_rig: CameraRig
 var flight_hud: FlightHudOverlay
+var mountain_name_overlay: MountainNameOverlay
 var instruments: CockpitInstruments
 var kneeboard: KneeboardTablet
 var pause_menu: PauseMenu
@@ -92,6 +93,12 @@ func _ready() -> void:
 		add_child(flight_hud)
 	flight_hud.setup(heli, camera_rig)
 
+	mountain_name_overlay = get_node_or_null("MountainNameOverlay") as MountainNameOverlay
+	if mountain_name_overlay == null:
+		mountain_name_overlay = MountainNameOverlay.new()
+		mountain_name_overlay.name = "MountainNameOverlay"
+		add_child(mountain_name_overlay)
+
 	kneeboard = get_node_or_null("KneeboardTablet") as KneeboardTablet
 	if kneeboard == null:
 		kneeboard = KneeboardTablet.new()
@@ -142,10 +149,10 @@ func _ready() -> void:
 	winch_controller.vhf_radio = vhf_radio
 	winch_controller.radio_audio = radio_audio_synth
 	winch_controller.setup(heli, camera_rig, kneeboard, WindField.new(), Callable())
-	if winch_controller.mission_spawner != null and winch_controller.mission_spawner.jobs != null:
-		var jobs := winch_controller.mission_spawner.jobs
-		if not jobs.job_started.is_connected(_on_winch_job_started):
-			jobs.job_started.connect(_on_winch_job_started)
+	var spawner := winch_controller.mission_spawner
+	if spawner != null and spawner.jobs != null:
+		if not spawner.jobs.job_started.is_connected(_on_winch_job_started):
+			spawner.jobs.job_started.connect(_on_winch_job_started)
 	if kneeboard.job_dispatch_requested.is_connected(winch_controller.dispatch_job):
 		kneeboard.job_dispatch_requested.disconnect(winch_controller.dispatch_job)
 	if not kneeboard.job_dispatch_requested.is_connected(_on_kneeboard_job_dispatch_requested):
@@ -274,6 +281,7 @@ func _process(delta: float) -> void:
 	M5OpsCoordinator.sync_vhf_clock(self)
 	M5OpsCoordinator.step_cockpit_warnings(self, delta, tel)
 	M5OpsCoordinator.step_rotor_wash_and_beacon(self, _sim_time_s)
+	M5OpsCoordinator.step_mountain_name_overlay(self, delta)
 	sync_modal_input_locks()
 	if (
 		pause_menu != null
@@ -288,7 +296,7 @@ func _process(delta: float) -> void:
 			pause_menu.set_time_scale(dnc.time_scale)
 		if pause_menu.time_passing_enabled != dnc.time_passing:
 			pause_menu.set_time_passing(dnc.time_passing)
-	_step_m4_shift(delta)
+	_step_m4_shift(delta, tel)
 	_update_cursor_capture()
 
 
@@ -354,6 +362,8 @@ func switch_to_world(target_world: String) -> bool:
 		kneeboard.set_world_switch_state(WORLD_STYLIZED, has_stylized_manifest)
 		if instruments != null:
 			instruments.set_landmarks(formatted_landmarks)
+		if mountain_name_overlay != null:
+			mountain_name_overlay.set_landmarks(stylized_world.get_landmarks())
 		if flight_hud != null:
 			flight_hud.set_terrain_height_query(Callable(stylized_world, "sample_height_at_pos"))
 		if pause_menu != null:
@@ -405,6 +415,8 @@ func switch_to_world(target_world: String) -> bool:
 	kneeboard.set_world_switch_state(WORLD_PROVING_GROUND, has_stylized_manifest)
 	if instruments != null:
 		instruments.set_landmarks(pg_landmarks)
+	if mountain_name_overlay != null:
+		mountain_name_overlay.set_landmarks(pg_landmarks)
 	if flight_hud != null:
 		flight_hud.set_terrain_height_query(
 			func(pos: Vector3) -> float: return ProvingGroundBuilder.sample_height_at(pos.x, pos.z)
@@ -460,10 +472,7 @@ func _wire_pause_menu() -> void:
 			radio_audio_synth.muted = not music_player.sfx_enabled
 	_connect_once(pause_menu.quit_requested, _on_quit_requested)
 	_connect_once(pause_menu.external_fov_changed, camera_rig.set_external_fov)
-	_connect_once(
-		pause_menu.follow_cam_altimeter_changed,
-		flight_hud.set_follow_cam_altimeter_enabled
-	)
+	_connect_once(pause_menu.follow_cam_altimeter_changed, flight_hud.set_follow_cam_altimeter_enabled)
 	_connect_once(pause_menu.photo_mode_changed, camera_rig.set_photo_orbit_mode)
 	_connect_once(pause_menu.main_menu_requested, _on_pause_main_menu_requested)
 	_connect_once(pause_menu.season_selected, _on_pause_season_selected)
@@ -581,9 +590,7 @@ func _on_sas_changed(enabled: bool) -> void:
 
 func _on_searchlight_changed(enabled: bool) -> void:
 	if kneeboard != null:
-		kneeboard.show_radio_callout(
-			"Searchlight ON" if enabled else "Searchlight OFF", 1.8
-		)
+		kneeboard.show_radio_callout("Searchlight ON" if enabled else "Searchlight OFF", 1.8)
 
 
 func _on_strobes_changed(enabled: bool) -> void:
@@ -602,9 +609,7 @@ func _on_hoist_power_changed(enabled: bool) -> void:
 
 func _on_nvg_changed(enabled: bool) -> void:
 	if kneeboard != null:
-		kneeboard.show_radio_callout(
-			"NVG Cockpits & HUD ON" if enabled else "NVG Mode OFF", 1.8
-		)
+		kneeboard.show_radio_callout("NVG Cockpits & HUD ON" if enabled else "NVG Mode OFF", 1.8)
 
 
 func _on_jettison_triggered() -> void:
@@ -632,7 +637,7 @@ func _on_heli_crashed(_world_pos: Vector3, _reason: String) -> void:
 		camera_rig.set_crash_focus(true)
 	if shift_director != null and shift_director.phase == ShiftDirector.Phase.LIVE_SHIFT:
 		if m4_bridge != null:
-			m4_bridge.handle_live_shift_crash()
+			m4_bridge._handle_live_shift_crash()
 		return
 	if shift_director != null:
 		shift_director.on_helicopter_crashed({})
@@ -650,7 +655,7 @@ func _on_heli_reset() -> void:
 		camera_rig.set_crash_focus(false)
 		camera_rig.recenter_look()
 	if m4_bridge != null:
-		m4_bridge.on_heli_reset()
+		m4_bridge._on_heli_reset()
 	transmit_radio_callout(
 		"Aircraft reset to active helipad.",
 		2.5,
@@ -710,9 +715,7 @@ func _on_lizard_mode_hint_changed(needs_hint: bool, hint_text: String) -> void:
 
 
 func _on_quit_requested() -> void:
-	if _is_headless_or_gut():
-		return
-	if get_tree() != null:
+	if not _is_headless_or_gut() and get_tree() != null:
 		get_tree().quit()
 
 
@@ -726,11 +729,7 @@ func _update_cursor_capture() -> void:
 	var kb_open := kneeboard != null and kneeboard.is_open()
 	var cockpit_click := camera_rig != null and camera_rig.is_cockpit_interact_active()
 	var need_cursor := (
-		title_open
-		or (pause_open and not photo_active)
-		or hq_open
-		or kb_open
-		or cockpit_click
+		title_open or (pause_open and not photo_active) or hq_open or kb_open or cockpit_click
 	)
 	var desired := Input.MOUSE_MODE_VISIBLE if need_cursor else Input.MOUSE_MODE_CAPTURED
 	if Input.mouse_mode != desired:
@@ -767,14 +766,15 @@ func _configure_m4_world_context(
 		m4_bridge.configure_world_context(heliport_pos, landmarks, height_query)
 
 
-func _step_m4_shift(delta: float) -> void:
+func _step_m4_shift(delta: float, tel: Dictionary = {}) -> void:
 	if m4_bridge != null:
 		m4_bridge.step_shift(delta)
+		m4_bridge.step_helipad_auto_open(delta, tel)
 
 
 func _on_kneeboard_job_dispatch_requested(job_id: int) -> void:
 	if m4_bridge != null:
-		m4_bridge.on_kneeboard_job_dispatch_requested(job_id)
+		m4_bridge._on_kneeboard_job_dispatch_requested(job_id)
 	elif winch_controller != null:
 		winch_controller.dispatch_job(job_id)
 

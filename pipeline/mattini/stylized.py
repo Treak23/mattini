@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
 from mattini import boundaries, bridges, infrastructure, osm_pistes, stylized_transit, surfaces
 from mattini.terrain import OWNER_AXES
@@ -64,6 +64,7 @@ COLLISION_SIDE = 501
 COLLISION_SPACING_M = 10.0
 ALBEDO_VALLEY_WIDTH = 4096
 ALBEDO_OUTER_WIDTH = 1024
+ALBEDO_OUTER_PHOTO_WIDTH = 2048
 ALBEDO_IMPORT_BYTES = b'[remap]\n\nimporter="keep"\n'
 SURROUNDINGS_STRIDE = 2
 SURROUNDINGS_SPACING_M = 100.0
@@ -667,120 +668,10 @@ def _populate_settlement_masks(
     world_sha256: str,
     tlm_zip: Path | None,
 ) -> None:
-    """Populate `settlement` cobble/gravel mask per tile from buildings + TLM areal plazas."""
-    b_dir = source_root / "buildings"
-    building_pts_by_tile: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    if b_dir.is_dir():
-        for tile in sorted(sampled):
-            j_path = b_dir / f"{tile}.json"
-            if not j_path.is_file():
-                continue
-            meta = _read_json(j_path, f"buildings sidecar {tile}")
-            if meta.get("world_sha256") != world_sha256:
-                continue
-            vc = int(meta.get("vertex_count", 0))
-            tc = int(meta.get("triangle_count", 0))
-            if vc <= 0 or tc <= 0:
-                continue
-            raw = (b_dir / f"{tile}.bin").read_bytes()
-            xyz = np.frombuffer(raw[: vc * 12], dtype="<f4").reshape(vc, 3)
-            tris = np.frombuffer(raw[vc * 12 :], dtype="<u4").reshape(tc, 3)
-            # Sample footprint points: vertices + triangle centroids + edge midpoints
-            c_xyz = xyz[tris].mean(axis=1)
-            m01 = 0.5 * (xyz[tris[:, 0]] + xyz[tris[:, 1]])
-            m12 = 0.5 * (xyz[tris[:, 1]] + xyz[tris[:, 2]])
-            m20 = 0.5 * (xyz[tris[:, 2]] + xyz[tris[:, 0]])
-            all_xyz = np.vstack([xyz, c_xyz, m01, m12, m20])
-            # Convert local (x, z) -> LV95 (E, N) (axes x=+e, z=-n)
-            be = world.origin_e + all_xyz[:, 0].astype(np.float64)
-            bn = world.origin_n - all_xyz[:, 2].astype(np.float64)
-            building_pts_by_tile[tile] = (be, bn)
-
-    cobble_r2 = SETTLEMENT_COBBLE_RADIUS_M * SETTLEMENT_COBBLE_RADIUS_M
-    gravel_r2 = SETTLEMENT_GRAVEL_RADIUS_M * SETTLEMENT_GRAVEL_RADIUS_M
-
-    for tile, item in sorted(sampled.items()):
-        side = item.heights.shape[0]
-        s = item.spacing_m
-        e_vec = item.e_km * TILE_M + np.arange(side, dtype=np.float64) * s
-        n_vec = (item.n_km + 1) * TILE_M - np.arange(side, dtype=np.float64) * s
-        e_coords, n_coords = np.meshgrid(e_vec, n_vec)
-
-        # Dilate building footprints from self + 8 neighbors
-        be_parts: list[np.ndarray] = []
-        bn_parts: list[np.ndarray] = []
-        for de in (-1, 0, 1):
-            for dn in (-1, 0, 1):
-                nb_pts = building_pts_by_tile.get(f"{item.e_km + de}-{item.n_km + dn}")
-                if nb_pts is not None:
-                    be_parts.append(nb_pts[0])
-                    bn_parts.append(nb_pts[1])
-        if be_parts:
-            be_all = np.concatenate(be_parts)
-            bn_all = np.concatenate(bn_parts)
-            tile_e0 = item.e_km * TILE_M - SETTLEMENT_GRAVEL_RADIUS_M
-            tile_e1 = (item.e_km + 1) * TILE_M + SETTLEMENT_GRAVEL_RADIUS_M
-            tile_n0 = item.n_km * TILE_M - SETTLEMENT_GRAVEL_RADIUS_M
-            tile_n1 = (item.n_km + 1) * TILE_M + SETTLEMENT_GRAVEL_RADIUS_M
-            in_box = (be_all >= tile_e0) & (be_all <= tile_e1) & (bn_all >= tile_n0) & (bn_all <= tile_n1)
-            be_loc = be_all[in_box]
-            bn_loc = bn_all[in_box]
-            if len(be_loc) > 0:
-                # Spatial bucket at 10 m cells so distance queries stay O(N) even in dense Zermatt
-                cell_sz = 10.0
-                buckets: dict[tuple[int, int], list[int]] = {}
-                gx_b = np.floor(be_loc / cell_sz).astype(np.int32)
-                gy_b = np.floor(bn_loc / cell_sz).astype(np.int32)
-                for idx_b in range(len(be_loc)):
-                    buckets.setdefault((int(gx_b[idx_b]), int(gy_b[idx_b])), []).append(idx_b)
-                bucket_arr = {k: np.asarray(v, dtype=np.int32) for k, v in buckets.items()}
-                for (bx, by), idxs in bucket_arr.items():
-                    pts_e = be_loc[idxs]
-                    pts_n = bn_loc[idxs]
-                    c0 = max(0, math.floor((bx * cell_sz - SETTLEMENT_GRAVEL_RADIUS_M - item.e_km * TILE_M) / s))
-                    c1 = min(side, math.ceil(((bx + 1) * cell_sz + SETTLEMENT_GRAVEL_RADIUS_M - item.e_km * TILE_M) / s) + 1)
-                    r0 = max(0, math.floor(((item.n_km + 1) * TILE_M - ((by + 1) * cell_sz + SETTLEMENT_GRAVEL_RADIUS_M)) / s))
-                    r1 = min(side, math.ceil(((item.n_km + 1) * TILE_M - (by * cell_sz - SETTLEMENT_GRAVEL_RADIUS_M)) / s) + 1)
-                    if r0 >= r1 or c0 >= c1:
-                        continue
-                    sub_e = e_coords[r0:r1, c0:c1]
-                    sub_n = n_coords[r0:r1, c0:c1]
-                    d2 = (sub_e[..., None] - pts_e[None, None, :]) ** 2 + (
-                        sub_n[..., None] - pts_n[None, None, :]
-                    ) ** 2
-                    min_d2 = d2.min(axis=2)
-                    sub_v = item.settlement[r0:r1, c0:c1]
-                    sub_v[min_d2 <= gravel_r2] = np.maximum(sub_v[min_d2 <= gravel_r2], SETTLEMENT_GRAVEL)
-                    sub_v[min_d2 <= cobble_r2] = SETTLEMENT_COBBLE
-
-    # Overlay TLM_VERKEHRSAREAL + TLM_NUTZUNGSAREAL polygons
-    if tlm_zip is not None:
-        areal_polys = _extract_tlm_areal_polygons(tlm_zip, sampled)
-        for zone, (re0, re1, rn0, rn1), rings in areal_polys:
-            e_k0 = math.floor(re0 / TILE_M)
-            e_k1 = math.floor(re1 / TILE_M)
-            n_k0 = math.floor(rn0 / TILE_M)
-            n_k1 = math.floor(rn1 / TILE_M)
-            for ek in range(e_k0, e_k1 + 1):
-                for nk in range(n_k0, n_k1 + 1):
-                    item = sampled.get(f"{ek}-{nk}")
-                    if item is None:
-                        continue
-                    side = item.heights.shape[0]
-                    s = item.spacing_m
-                    c0 = max(0, math.floor((re0 - ek * TILE_M) / s))
-                    c1 = min(side, math.ceil((re1 - ek * TILE_M) / s) + 1)
-                    r0 = max(0, math.floor(((nk + 1) * TILE_M - rn1) / s))
-                    r1 = min(side, math.ceil(((nk + 1) * TILE_M - rn0) / s) + 1)
-                    if r0 >= r1 or c0 >= c1:
-                        continue
-                    e_sub = ek * TILE_M + np.arange(c0, c1, dtype=np.float64) * s
-                    n_sub = (nk + 1) * TILE_M - np.arange(r0, r1, dtype=np.float64) * s
-                    eg, ng = np.meshgrid(e_sub, n_sub)
-                    mask = _points_in_rings_grid(eg, ng, rings)
-                    if np.any(mask):
-                        sub_v = item.settlement[r0:r1, c0:c1]
-                        sub_v[mask] = np.maximum(sub_v[mask], zone)
+    """Keep `settlement` mask zeroed everywhere (no fake concrete/gravel halos around buildings)."""
+    _ = (source_root, world, world_sha256, tlm_zip)
+    for item in sampled.values():
+        item.settlement.fill(SETTLEMENT_NONE)
 
 
 def _color_terrain_grid(
@@ -1111,6 +1002,225 @@ def _emit_perimeter_skirts(
     return offset
 
 
+def _srgb_to_linear(srgb: np.ndarray) -> np.ndarray:
+    """Convert normalized `[0, 1]` sRGB values to linear RGB."""
+    return np.where(srgb <= 0.04045, srgb / 12.92, np.power((srgb + 0.055) / 1.055, 2.4))
+
+
+def _linear_to_srgb(lin: np.ndarray) -> np.ndarray:
+    """Convert linear RGB values to `[0, 1]` sRGB."""
+    clipped = np.clip(lin, 0.0, 1.0)
+    return np.where(
+        clipped <= 0.0031308,
+        clipped * 12.92,
+        1.055 * np.power(clipped, 1.0 / 2.4) - 0.055,
+    )
+
+
+def _apply_capture_shadow_lift(rgb_u8: np.ndarray, shadow_mask: np.ndarray) -> np.ndarray:
+    """Lift baked SWISSIMAGE capture shadows in linear RGB and return sRGB uint8."""
+    srgb = rgb_u8.astype(np.float32) / 255.0
+    lin = _srgb_to_linear(srgb)
+    lin = np.clip(lin * (1.0 + 1.80 * shadow_mask[..., None]), 0.0, 1.0)
+    lifted = _linear_to_srgb(lin)
+    return np.clip(np.rint(lifted * 255.0), 0, 255).astype(np.uint8)
+
+
+def _box_sum_2d(arr: np.ndarray, radius: int) -> np.ndarray:
+    """Exact 2D zero-padded box sum over `(2*radius+1)^2` window for `(H, W, C)` float32."""
+    h, w, _ = arr.shape
+    k = 2 * radius + 1
+    padded = np.pad(arr, ((radius, radius), (radius, radius), (0, 0)), mode="constant")
+    cs = np.cumsum(padded, axis=0, dtype=np.float64)
+    cs = np.pad(cs, ((1, 0), (0, 0), (0, 0)), mode="constant")
+    vsum = cs[k : k + h] - cs[:h]
+    cs2 = np.cumsum(vsum, axis=1, dtype=np.float64)
+    cs2 = np.pad(cs2, ((0, 0), (1, 0), (0, 0)), mode="constant")
+    return (cs2[:, k : k + w] - cs2[:, :w]).astype(np.float32)
+
+
+def _sample_satellite_rgb_grid(
+    sat_rgb: np.ndarray,
+    e_vec: np.ndarray,
+    n_vec: np.ndarray,
+    e_min: float,
+    e_max: float,
+    n_min: float,
+    n_max: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Bilinearly sample `(H, W, 3)` RGB image at 1D LV95 axes `e_vec` and `n_vec`."""
+    sh, sw, _ = sat_rgb.shape
+    cell_e = (e_max - e_min) / float(sw)
+    cell_n = (n_max - n_min) / float(sh)
+    fx = np.clip((e_vec - e_min) / cell_e - 0.5, 0.0, float(sw - 1))
+    fz = np.clip((n_max - n_vec) / cell_n - 0.5, 0.0, float(sh - 1))
+    r = np.clip(
+        np.rint(_bilinear_sample_grid(sat_rgb[:, :, 0].astype(np.float32), fx, fz)), 0, 255
+    ).astype(np.uint8)
+    g = np.clip(
+        np.rint(_bilinear_sample_grid(sat_rgb[:, :, 1].astype(np.float32), fx, fz)), 0, 255
+    ).astype(np.uint8)
+    b = np.clip(
+        np.rint(_bilinear_sample_grid(sat_rgb[:, :, 2].astype(np.float32), fx, fz)), 0, 255
+    ).astype(np.uint8)
+    return r, g, b
+
+
+def _sample_satellite_rgb_points(
+    sat_rgb: np.ndarray,
+    e_pts: np.ndarray,
+    n_pts: np.ndarray,
+    e_min: float,
+    e_max: float,
+    n_min: float,
+    n_max: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Bilinearly sample `(H, W, 3)` RGB image at 1D arrays of `(e_pts, n_pts)` coordinates."""
+    sh, sw, _ = sat_rgb.shape
+    cell_e = (e_max - e_min) / float(sw)
+    cell_n = (n_max - n_min) / float(sh)
+    fx = np.clip((e_pts - e_min) / cell_e - 0.5, 0.0, float(sw - 1))
+    fz = np.clip((n_max - n_pts) / cell_n - 0.5, 0.0, float(sh - 1))
+    c0 = np.floor(fx).astype(np.int32)
+    r0 = np.floor(fz).astype(np.int32)
+    c1 = np.minimum(c0 + 1, sw - 1)
+    r1 = np.minimum(r0 + 1, sh - 1)
+    tc = (fx - c0)[:, None]
+    tr = (fz - r0)[:, None]
+    rgb = (
+        sat_rgb[r0, c0].astype(np.float32) * (1.0 - tr) * (1.0 - tc)
+        + sat_rgb[r0, c1].astype(np.float32) * (1.0 - tr) * tc
+        + sat_rgb[r1, c0].astype(np.float32) * tr * (1.0 - tc)
+        + sat_rgb[r1, c1].astype(np.float32) * tr * tc
+    )
+    out = np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+    return out[:, 0], out[:, 1], out[:, 2]
+
+
+def _paint_tile_from_satellite_photo(
+    tile: str,
+    source_root: Path,
+    world: World,
+    world_sha256: str,
+    out_side: int = 1000,
+) -> np.ndarray | None:
+    """Paint `out_side x out_side` RGB ground texture from cached SWISSIMAGE photo + shadow lift + roof inpainting."""
+    photo_jpg = source_root / "photo" / f"{tile}.jpg"
+    photo_json = source_root / "photo" / f"{tile}.json"
+    if not photo_jpg.is_file() or not photo_json.is_file():
+        return None
+    p_meta = _read_json(photo_json, f"photo sidecar {tile}")
+    if p_meta.get("world_sha256") != world_sha256:
+        raise StylizedError(f"{photo_json}: world_sha256 mismatch")
+
+    work_side = 1000
+    with Image.open(photo_jpg) as im:
+        photo_1k = im.convert("RGB").resize((work_side, work_side), Image.Resampling.BOX)
+    photo_arr = np.asarray(photo_1k, dtype=np.uint8)
+
+    # Lift baked SWISSIMAGE capture shadows in linear RGB
+    shadow_png = source_root / "shadows" / f"{tile}.png"
+    if shadow_png.is_file():
+        shadow_json = source_root / "shadows" / f"{tile}.json"
+        if shadow_json.is_file():
+            s_meta = _read_json(shadow_json, f"shadows sidecar {tile}")
+            if s_meta.get("world_sha256") != world_sha256:
+                raise StylizedError(f"{shadow_json}: world_sha256 mismatch")
+        with Image.open(shadow_png) as sh_im:
+            sh_1k = sh_im.convert("L").resize((work_side, work_side), Image.Resampling.BOX)
+        shadow_mask = np.asarray(sh_1k, dtype=np.float32) / 255.0
+        photo_arr = _apply_capture_shadow_lift(photo_arr, shadow_mask)
+
+    # Rasterize building footprints onto 1 m grid and inpaint 2D roof ghosts + cast shadows
+    b_dir = source_root / "buildings"
+    e_km, n_km = _parse_tile(tile)
+    if b_dir.is_dir():
+        mask_img = Image.new("L", (work_side, work_side), 0)
+        draw = ImageDraw.Draw(mask_img)
+        has_tris = False
+        for de in (-1, 0, 1):
+            for dn in (-1, 0, 1):
+                nb_tile = f"{e_km + de}-{n_km + dn}"
+                b_json = b_dir / f"{nb_tile}.json"
+                b_bin = b_dir / f"{nb_tile}.bin"
+                if not b_json.is_file() or not b_bin.is_file():
+                    continue
+                b_meta = _read_json(b_json, f"buildings sidecar {nb_tile}")
+                if b_meta.get("world_sha256") != world_sha256:
+                    continue
+                vc = int(b_meta.get("vertex_count", 0))
+                tc = int(b_meta.get("triangle_count", 0))
+                if vc <= 0 or tc <= 0:
+                    continue
+                raw_b = b_bin.read_bytes()
+                xyz = np.frombuffer(raw_b[: vc * 12], dtype="<f4").reshape(vc, 3)
+                tris = np.frombuffer(raw_b[vc * 12 :], dtype="<u4").reshape(tc, 3)
+                px = (world.origin_e + xyz[:, 0].astype(np.float64)) - e_km * TILE_M
+                py = (n_km + 1) * TILE_M - (world.origin_n - xyz[:, 2].astype(np.float64))
+                pts = np.stack([px, py], axis=-1)[tris]
+                in_tile = (
+                    (pts[..., 0].max(axis=1) >= -16.0)
+                    & (pts[..., 0].min(axis=1) <= work_side + 16.0)
+                    & (pts[..., 1].max(axis=1) >= -16.0)
+                    & (pts[..., 1].min(axis=1) <= work_side + 16.0)
+                )
+                area2 = np.abs(
+                    (pts[:, 1, 0] - pts[:, 0, 0]) * (pts[:, 2, 1] - pts[:, 0, 1])
+                    - (pts[:, 2, 0] - pts[:, 0, 0]) * (pts[:, 1, 1] - pts[:, 0, 1])
+                )
+                pts = pts[in_tile & (area2 > 1e-3)]
+                if len(pts) > 0:
+                    has_tris = True
+                    for tri in pts.tolist():
+                        draw.polygon([tuple(tri[0]), tuple(tri[1]), tuple(tri[2])], fill=255)
+        if has_tris:
+            dilated_3m = np.asarray(mask_img.filter(ImageFilter.MaxFilter(7)), dtype=np.uint8) > 0
+            near_7m = np.asarray(mask_img.filter(ImageFilter.MaxFilter(15)), dtype=np.uint8) > 0
+            luma = (
+                0.2126 * photo_arr[..., 0].astype(np.float32)
+                + 0.7152 * photo_arr[..., 1].astype(np.float32)
+                + 0.0722 * photo_arr[..., 2].astype(np.float32)
+            ) / 255.0
+            inpaint_mask = dilated_3m | (near_7m & (luma < 0.24))
+            valid = ~inpaint_mask
+            if np.any(inpaint_mask) and np.any(valid):
+                cur_rgb = np.where(valid[..., None], photo_arr.astype(np.float32), 0.0)
+                cur_w = valid.astype(np.float32)
+                for radius in (3, 7, 15, 31):
+                    need = cur_w < 0.5
+                    if not np.any(need):
+                        break
+                    pack = np.concatenate([cur_rgb, cur_w[..., None]], axis=-1)
+                    summed = _box_sum_2d(pack, radius)
+                    w_sum = summed[..., 3]
+                    fill = need & (w_sum > 1e-4)
+                    if np.any(fill):
+                        cur_rgb[fill] = summed[..., :3][fill] / w_sum[fill, None]
+                        cur_w[fill] = 1.0
+                still = cur_w < 0.5
+                if np.any(still):
+                    cur_rgb[still] = photo_arr[valid].mean(axis=0)
+                photo_arr = np.clip(np.rint(cur_rgb), 0, 255).astype(np.uint8)
+
+    # Lift dark tree-canopy shadow speckles toward 9 m local neighborhood + light painterly blur
+    painted_img = Image.fromarray(photo_arr, mode="RGB")
+    local_bg = np.asarray(painted_img.filter(ImageFilter.BoxBlur(5)), dtype=np.float32)
+    arr_f = photo_arr.astype(np.float32)
+    luma_px = (0.2126 * arr_f[..., 0] + 0.7152 * arr_f[..., 1] + 0.0722 * arr_f[..., 2]) / 255.0
+    luma_bg = (
+        0.2126 * local_bg[..., 0] + 0.7152 * local_bg[..., 1] + 0.0722 * local_bg[..., 2]
+    ) / 255.0
+    darkness = np.clip((luma_bg - luma_px) / np.maximum(luma_bg, 0.08), 0.0, 1.0)
+    speckle_t = np.clip((0.28 - luma_px) / 0.28, 0.0, 1.0) * darkness * 0.75
+    lifted_arr = np.clip(np.rint(arr_f + (local_bg - arr_f) * speckle_t[..., None]), 0, 255).astype(
+        np.uint8
+    )
+    painted_img = Image.fromarray(lifted_arr, mode="RGB").filter(ImageFilter.GaussianBlur(radius=1.0))
+    if out_side != work_side:
+        painted_img = painted_img.resize((out_side, out_side), Image.Resampling.BILINEAR)
+    return np.asarray(painted_img, dtype=np.uint8)
+
+
 def _build_tile_mesh_part(
     tile: str,
     sampled: dict[str, _TileSampled],
@@ -1118,6 +1228,7 @@ def _build_tile_mesh_part(
     world: World,
     region_tiles: set[str],
     base_offset: int,
+    sat_tiles: dict[str, np.ndarray | None] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, int]:
     """Build vertices & CCW-outward triangles for one terrain tile inside a regional chunk."""
     item = sampled[tile]
@@ -1133,6 +1244,21 @@ def _build_tile_mesh_part(
     r_u8, g_u8, b_u8, mat = _color_terrain_grid(
         item.heights, item.classes, item.forest, ny, e_coords, n_coords, nx, nz, item.settlement
     )
+    sat_rgb = sat_tiles.get(tile) if sat_tiles is not None else None
+    if sat_rgb is not None:
+        sr, sg, sb = _sample_satellite_rgb_grid(
+            sat_rgb,
+            e_vec,
+            n_vec,
+            float(item.e_km * TILE_M),
+            float((item.e_km + 1) * TILE_M),
+            float(item.n_km * TILE_M),
+            float((item.n_km + 1) * TILE_M),
+        )
+        c2 = item.classes == surfaces.WATER
+        r_u8 = np.where(c2, np.uint8(68), sr)
+        g_u8 = np.where(c2, np.uint8(72), sg)
+        b_u8 = np.where(c2, np.uint8(74), sb)
     gx, gy, gz = _world_local_grid(world, e_coords, n_coords, item.heights)
 
     base_v = np.empty(side * side, dtype=VERTEX_DTYPE)
@@ -1225,6 +1351,21 @@ def _build_tile_mesh_part(
             nz_m[None, :],
             v_m[None, :],
         )
+        nb_sat = sat_tiles.get(nb_item.tile) if sat_tiles is not None else None
+        if nb_sat is not None:
+            srm, sgm, sbm = _sample_satellite_rgb_points(
+                nb_sat,
+                e_m,
+                n_m,
+                float(nb_item.e_km * TILE_M),
+                float((nb_item.e_km + 1) * TILE_M),
+                float(nb_item.n_km * TILE_M),
+                float((nb_item.n_km + 1) * TILE_M),
+            )
+            c2_m = c_m == surfaces.WATER
+            rm = np.where(c2_m, np.uint8(68), srm)[None, :]
+            gm = np.where(c2_m, np.uint8(72), sgm)[None, :]
+            bm = np.where(c2_m, np.uint8(74), sbm)[None, :]
         mx, my, mz = _world_local_grid(world, e_m[None, :], n_m[None, :], h_mid[None, :])
         ev = np.empty(cells, dtype=VERTEX_DTYPE)
         ev["x"] = mx.ravel()
@@ -1521,12 +1662,26 @@ def _build_region_albedo_png(
     source_root: Path,
     world: World,
     world_sha256: str,
+    sat_tiles: dict[str, np.ndarray | None] | None = None,
 ) -> tuple[bytes, int, list[float]]:
-    """Generate seamless per-region crisp RGB ground albedo PNG (`4096` valley / `1024` outer)."""
+    """Generate seamless per-region RGB ground albedo PNG (`4096` valley / `2048` photo outer / `1024` fallback)."""
     _prefix, re_s, rn_s = region.split("_")
     re_km, rn_km = int(re_s), int(rn_s)
     is_valley = any(t in boundaries.VALLEY_FLOOR_TILES for t in tiles)
-    width = ALBEDO_VALLEY_WIDTH if is_valley else ALBEDO_OUTER_WIDTH
+    local_sat: dict[str, np.ndarray | None] = {}
+    for tile in tiles:
+        if sat_tiles is not None and tile in sat_tiles:
+            local_sat[tile] = sat_tiles[tile]
+        else:
+            local_sat[tile] = _paint_tile_from_satellite_photo(
+                tile, source_root, world, world_sha256, 1000
+            )
+    has_photo = any(v is not None for v in local_sat.values())
+    width = (
+        ALBEDO_VALLEY_WIDTH
+        if is_valley
+        else (ALBEDO_OUTER_PHOTO_WIDTH if has_photo else ALBEDO_OUTER_WIDTH)
+    )
     px_m = (REGION_KM * TILE_M) / float(width)
 
     reg_h = np.zeros((width, width), dtype=np.float32)
@@ -1619,9 +1774,34 @@ def _build_region_albedo_png(
         reg_nz,
         reg_settle,
         water_bank=water_bank,
-        paint_roads_trails=True,
+        paint_roads_trails=False,
         jitter_cell_m=0.0,
     )
+
+    for tile in sorted(tiles):
+        sat_rgb = local_sat.get(tile)
+        if sat_rgb is None:
+            continue
+        item = sampled[tile]
+        c_ids = np.flatnonzero((e_vec >= item.e_km * TILE_M) & (e_vec < (item.e_km + 1) * TILE_M))
+        r_ids = np.flatnonzero((n_vec >= item.n_km * TILE_M) & (n_vec < (item.n_km + 1) * TILE_M))
+        if len(c_ids) == 0 or len(r_ids) == 0:
+            continue
+        c0, c1 = int(c_ids[0]), int(c_ids[-1]) + 1
+        r0, r1 = int(r_ids[0]), int(r_ids[-1]) + 1
+        sr, sg, sb = _sample_satellite_rgb_grid(
+            sat_rgb,
+            e_vec[c0:c1],
+            n_vec[r0:r1],
+            float(item.e_km * TILE_M),
+            float((item.e_km + 1) * TILE_M),
+            float(item.n_km * TILE_M),
+            float((item.n_km + 1) * TILE_M),
+        )
+        c2_sub = reg_cls[r0:r1, c0:c1] == surfaces.WATER
+        r_u8[r0:r1, c0:c1] = np.where(c2_sub, np.uint8(68), sr)
+        g_u8[r0:r1, c0:c1] = np.where(c2_sub, np.uint8(72), sg)
+        b_u8[r0:r1, c0:c1] = np.where(c2_sub, np.uint8(74), sb)
 
     if not np.all(reg_valid):
         # Bleed valid tile edge colors outward by 3 px so bilinear filtering never samples black
@@ -1675,15 +1855,33 @@ def _build_terrain_chunks(
     chunk_entries: list[dict] = []
 
     progress(f"stylized: writing {len(regions)} regional terrain + collision + albedo chunks...")
+    sat_cache: dict[str, np.ndarray | None] = {}
+
+    def _get_sat(t_id: str) -> np.ndarray | None:
+        if t_id not in sat_cache:
+            sat_cache[t_id] = _paint_tile_from_satellite_photo(
+                t_id, source_root, world, world_sha256, 1000
+            )
+        return sat_cache[t_id]
+
     for region in sorted(regions):
         tiles = sorted(regions[region])
         region_set = set(tiles)
+        for tile in tiles:
+            _get_sat(tile)
+            item = sampled[tile]
+            for de, dn in ((0, 1), (0, -1), (-1, 0), (1, 0)):
+                nb_id = f"{item.e_km + de}-{item.n_km + dn}"
+                nb = sampled.get(nb_id)
+                if nb is not None and math.isclose(item.spacing_m, 2.0 * nb.spacing_m):
+                    _get_sat(nb_id)
+
         v_parts: list[np.ndarray] = []
         t_parts: list[np.ndarray] = []
         offset = 0
         for tile in tiles:
             tv, tt, offset = _build_tile_mesh_part(
-                tile, sampled, normals_by_tile, world, region_set, offset
+                tile, sampled, normals_by_tile, world, region_set, offset, sat_tiles=sat_cache
             )
             v_parts.append(tv)
             t_parts.append(tt)
@@ -1701,7 +1899,7 @@ def _build_terrain_chunks(
         _replace(terrain_dir / col_filename, col_payload)
 
         albedo_payload, albedo_width, albedo_rect = _build_region_albedo_png(
-            region, tiles, sampled, source_root, world, world_sha256
+            region, tiles, sampled, source_root, world, world_sha256, sat_tiles=sat_cache
         )
         albedo_filename = f"{region}_albedo.png"
         albedo_import_filename = f"{albedo_filename}.import"
@@ -1817,6 +2015,49 @@ def _build_surroundings(
         nx,
         nz,
     )
+    sur_albedo_meta: dict = {}
+    colour_jpg_path = surroundings_dir / "municipality_colour.jpg"
+    if colour_jpg_path.is_file():
+        with Image.open(colour_jpg_path) as cim:
+            sur_rgb = np.asarray(cim.convert("RGB"), dtype=np.uint8)
+        c_rows, c_cols, _ = sur_rgb.shape
+        sh_png_path = surroundings_dir / "municipality_shadows.png"
+        if sh_png_path.is_file():
+            with Image.open(sh_png_path) as shim:
+                sh_img = shim.convert("L")
+                if sh_img.size != (c_cols, c_rows):
+                    sh_img = sh_img.resize((c_cols, c_rows), Image.Resampling.BOX)
+                sh_mask = np.asarray(sh_img, dtype=np.float32) / 255.0
+            sur_rgb = _apply_capture_shadow_lift(sur_rgb, sh_mask)
+
+        e_min_b, e_max_b = float(box["e_min"]), float(box["e_max"])
+        n_min_b, n_max_b = float(box["n_min"]), float(box["n_max"])
+        r_u8, g_u8, b_u8 = _sample_satellite_rgb_grid(
+            sur_rgb, e_vec, n_vec, e_min_b, e_max_b, n_min_b, n_max_b
+        )
+        alb_img = Image.fromarray(sur_rgb, mode="RGB")
+        if max(c_cols, c_rows) > ALBEDO_VALLEY_WIDTH:
+            scale = ALBEDO_VALLEY_WIDTH / float(max(c_cols, c_rows))
+            new_size = (max(1, round(c_cols * scale)), max(1, round(c_rows * scale)))
+            alb_img = alb_img.resize(new_size, Image.Resampling.BOX)
+        alb_buf = io.BytesIO()
+        alb_img.save(alb_buf, format="JPEG", quality=90)
+        alb_bytes = alb_buf.getvalue()
+        alb_filename = "stylized_surroundings_albedo.jpg"
+        _replace(out_dir / alb_filename, alb_bytes)
+        _replace(out_dir / f"{alb_filename}.import", ALBEDO_IMPORT_BYTES)
+        x_min_s, _, z_min_s = world.to_local(e_min_b, n_max_b, world.height_offset)
+        sur_albedo_meta = {
+            "albedo_file": alb_filename,
+            "albedo_rect_local": [
+                float(x_min_s),
+                float(z_min_s),
+                float(e_max_b - e_min_b),
+                float(n_max_b - n_min_b),
+            ],
+            "albedo_sha256": _sha256_bytes(alb_bytes),
+            "albedo_width": alb_img.width,
+        }
     gx, gy, gz = _world_local_grid(world, e_coords, n_coords, np.where(finite, h_abs, 0.0))
 
     # Compact finite vertices only
@@ -1900,7 +2141,7 @@ def _build_surroundings(
     filename = "stylized_surroundings.bin"
     _replace(out_dir / filename, payload)
     progress(f"stylized: wrote {filename} ({len(verts)} verts, {len(tris)} tris)")
-    return {
+    out_meta = {
         "bounds_local": _bounds_dict(verts),
         "file": filename,
         "format": MESH_FORMAT,
@@ -1909,6 +2150,8 @@ def _build_surroundings(
         "triangles": len(tris),
         "vertices": len(verts),
     }
+    out_meta.update(sur_albedo_meta)
+    return out_meta
 
 
 # --------------------------------------------------------------------------- buildings & bridges

@@ -3,6 +3,7 @@ extends CanvasLayer
 ## M5 Left-Docked 3-Tab HQ Operations Deck & Evening Ledger overlay (SPEC §8, §9, §10).
 
 signal start_shift_requested(config: Dictionary)
+signal end_shift_requested
 signal free_flight_requested
 signal aircraft_selected(aircraft_id: String)
 signal aircraft_purchase_requested(aircraft_id: String)
@@ -80,6 +81,7 @@ var _contracts: Array[Dictionary] = []
 var _backdrop: ColorRect
 var _panel: PanelContainer
 var _start_shift_button: Button
+var _end_shift_button: Button
 var _explainer_modal: PanelContainer
 var _ui: Dictionary = {}
 var _pre_explainer_focus_name: String = ""
@@ -447,13 +449,25 @@ func _solve_hover_ceiling_m(spec: HeliSpec, total_mass_kg: float, agl_m: float) 
 
 func _refresh_morning_ui() -> void:
 	var rep: Dictionary = _morning_state.get("reputation", {})
-	(_lbl["title"] as Label).text = "%s  —  MORNING HQ BRIEFING" % brand.company_name.to_upper()
-	(_lbl["sub"] as Label).text = "%s  |  %s" % [brand.home_base_name, brand.attribution_text]
-	(_lbl["day"] as Label).text = "DAY %d — OPERATIONS PREP" % int(_morning_state.get("day_index", 1))
+	var is_mid := bool(_morning_state.get("is_mid_shift", false))
+	var day_num := int(_morning_state.get("day_index", 1))
+	var clk_h := float(_morning_state.get("shift_clock_hours", 8.0))
+	var clk := "%02d:%02d" % [int(floor(clk_h)) % 24, int(floor((clk_h - floor(clk_h)) * 60.0)) % 60]
+	(_lbl["title"] as Label).text = "%s  —  %s" % [brand.company_name.to_upper(),
+		"MID-SHIFT TURNAROUND" if is_mid else "MORNING HQ BRIEFING"]
+	(_lbl["sub"] as Label).text = ("MID-SHIFT TURNAROUND · %s · %s" % [brand.home_base_name, clk]
+		if is_mid else "%s  |  %s" % [brand.home_base_name, brand.attribution_text])
+	(_lbl["day"] as Label).text = ("DAY %d — %s TURNAROUND" % [day_num, clk]
+		if is_mid else "DAY %d — OPERATIONS PREP" % day_num)
+	if _start_shift_button != null:
+		_start_shift_button.text = "Launch Sortie" if is_mid else "Start Operating Shift"
+	if _end_shift_button != null:
+		_end_shift_button.visible = is_mid
 	(_lbl["bal"] as Label).text = "Balance: CHF %d" % int(_morning_state.get("balance_chf", 0))
-	var rep_txt := "Reputation: Tourism %.0f | Construction/Huts %.0f | Alpine Rescue %.0f"
-	(_lbl["rep"] as Label).text = rep_txt % [
-		float(rep.get("tourism", 50)), float(rep.get("construction", 50)), float(rep.get("rescue", 50))
+	var rep_fmt := "Reputation: Tourism %.0f | Construction/Huts %.0f | Alpine Rescue %.0f"
+	(_lbl["rep"] as Label).text = rep_fmt % [
+		float(rep.get("tourism", 50)), float(rep.get("construction", 50)),
+		float(rep.get("rescue", 50)),
 	]
 	(_lbl["weather"] as Label).text = _format_weather_brief(_morning_state.get("weather", {}))
 	_refresh_fleet_rows()
@@ -463,7 +477,8 @@ func _refresh_morning_ui() -> void:
 	_refresh_hover_ceiling_readout(true)
 	_refresh_staff_and_upgrades()
 	if _ui.get("scramble") is Control:
-		(_ui["scramble"] as Control).visible = bool(_morning_state.get("rescue_capable", false))
+		var scr := _ui["scramble"] as Control
+		scr.visible = bool(_morning_state.get("rescue_capable", false)) and not is_mid
 
 
 func _focus_first_control_in_active_tab() -> void:
@@ -552,16 +567,16 @@ func _refresh_fleet_rows() -> void:
 func _refresh_choice_buttons() -> void:
 	for rd in RIG_DEFS:
 		var l := "%s (+%.0f kg)" % [str(rd["label"]), float(rd["mass_kg"])]
-		(_btns["rig"][str(rd["id"])] as Button).text = (
-			"[%s]" % l if str(rd["id"]) == _selected_rig_id else l)
+		var rb := _btns["rig"][str(rd["id"])] as Button
+		rb.text = "[%s]" % l if str(rd["id"]) == _selected_rig_id else l
 	for sd in SEASON_DEFS:
 		var sl := str(sd["label"])
-		(_btns["season"][str(sd["id"])] as Button).text = (
-			"[%s]" % sl if str(sd["id"]) == _selected_season_id else sl)
+		var sb := _btns["season"][str(sd["id"])] as Button
+		sb.text = "[%s]" % sl if str(sd["id"]) == _selected_season_id else sl
 	for alt_m in ALTITUDE_PRESETS_M:
 		var t := "%d m" % roundi(alt_m)
-		(_btns["alt"][str(roundi(alt_m))] as Button).text = (
-			"[%s]" % t if is_equal_approx(_target_altitude_m, alt_m) else t)
+		var ab := _btns["alt"][str(roundi(alt_m))] as Button
+		ab.text = "[%s]" % t if is_equal_approx(_target_altitude_m, alt_m) else t
 
 
 func _refresh_hover_ceiling_readout(update_cards := false) -> void:
@@ -798,16 +813,15 @@ func _build_ui() -> void:
 	_add_lbl(mv, "ExplainerControlsLabel", 13, Color(0.74, 0.92, 0.98), "exp_ctrl")
 	_add_lbl(mv, "ExplainerWeightLabel", 13, Color(0.96, 0.74, 0.36), "exp_wt")
 	_add_lbl(mv, "ExplainerTechniqueLabel", 13, Color(0.88, 0.94, 0.98), "exp_tech")
-	_ui["exp_btn"] = _add_btn(
-		mv, "ExplainerGotItButton", "Got It", hide_equipment_explainer, 36)
+	_ui["exp_btn"] = _add_btn(mv, "ExplainerGotItButton", "Got It", hide_equipment_explainer, 36)
 
 
 func _build_morning_view(parent: VBoxContainer) -> void:
 	var tb_row := _add_box(parent, false, "", 10)
-	_add_lbl(tb_row, "DayHeaderLabel", 14, Color(0.98, 0.86, 0.42), "day").size_flags_horizontal = (
-		Control.SIZE_EXPAND_FILL)
-	_add_lbl(tb_row, "BalanceLabel", 14, Color(0.55, 0.94, 0.64), "bal").autowrap_mode = (
-		TextServer.AUTOWRAP_OFF)
+	var day_lbl := _add_lbl(tb_row, "DayHeaderLabel", 14, Color(0.98, 0.86, 0.42), "day")
+	day_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var bal_lbl := _add_lbl(tb_row, "BalanceLabel", 14, Color(0.55, 0.94, 0.64), "bal")
+	bal_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_add_lbl(parent, "ReputationLabel", 12, Color(0.82, 0.90, 0.96), "rep")
 	_add_lbl(parent, "WeatherBriefLabel", 12, Color(0.74, 0.88, 0.92), "weather")
 	var tut := _make_styled_panel(parent, "TutorialSpotlightBanner",
@@ -840,6 +854,9 @@ func _build_morning_view(parent: VBoxContainer) -> void:
 		func() -> void: start_shift_requested.emit(get_current_config()))
 	_add_btn(act, "FreeFlightButton", "Free Flight / Training",
 		func() -> void: free_flight_requested.emit())
+	_end_shift_button = _add_btn(parent, "EndShiftButton", "End Shift & Evening Ledger",
+		func() -> void: end_shift_requested.emit(), 34.0)
+	_end_shift_button.visible = false
 	_add_btn(parent, "HqReplayGuidesButton", "Replay Guides",
 		func() -> void: replay_guides_requested.emit(), 30)
 
@@ -913,8 +930,8 @@ func _build_hangar_tab(parent: VBoxContainer) -> void:
 	for ac_id in FLEET_ORDER:
 		var rac := ac_id
 		_btns["ai"][ac_id] = _add_btn(parent, "AiRouteButton_%s" % ac_id, ac_id, func() -> void:
-			var nr := str(AI_ROUTE_CYCLE[
-				(AI_ROUTE_CYCLE.find(str(_ai_routes.get(rac, "none"))) + 1) % AI_ROUTE_CYCLE.size()])
+			var idx := (AI_ROUTE_CYCLE.find(str(_ai_routes.get(rac, "none"))) + 1) % AI_ROUTE_CYCLE.size()
+			var nr := str(AI_ROUTE_CYCLE[idx])
 			_ai_routes[rac] = nr
 			_refresh_fleet_rows()
 			ai_route_assigned.emit(rac, nr), 32.0, false)
@@ -924,38 +941,24 @@ func _build_hangar_tab(parent: VBoxContainer) -> void:
 
 
 func _init_range(parent: Control, r: Range, nm: String, lo: float, hi: float, v: float) -> Range:
-	r.name = nm
-	r.min_value = lo
-	r.max_value = hi
-	r.value = v
-	parent.add_child(r)
-	return r
+	r.name = nm; r.min_value = lo; r.max_value = hi; r.value = v
+	parent.add_child(r); return r
 
 
 func _make_styled_panel(
 	parent: Control, nm: String, bg: Color, bd: Color, r: int, m: int
 ) -> PanelContainer:
-	var p := PanelContainer.new()
-	p.name = nm
-	p.mouse_filter = Control.MOUSE_FILTER_STOP
-	var s := StyleBoxFlat.new()
-	s.bg_color = bg
-	s.border_color = bd
-	s.set_border_width_all(2)
-	s.set_corner_radius_all(r)
-	s.set_content_margin_all(m)
-	p.add_theme_stylebox_override("panel", s)
-	parent.add_child(p)
-	return p
+	var p := PanelContainer.new(); p.name = nm; p.mouse_filter = Control.MOUSE_FILTER_STOP
+	var s := StyleBoxFlat.new(); s.bg_color = bg; s.border_color = bd
+	s.set_border_width_all(2); s.set_corner_radius_all(r); s.set_content_margin_all(m)
+	p.add_theme_stylebox_override("panel", s); parent.add_child(p); return p
 
 
 func _populate_grid_btns(
 	parent: Control, defs: Array, fmt: String, target: Dictionary, cb: Callable
 ) -> void:
-	var g := GridContainer.new()
-	g.columns = 2
-	g.add_theme_constant_override("h_separation", 6)
-	g.add_theme_constant_override("v_separation", 6)
+	var g := GridContainer.new(); g.columns = 2
+	g.add_theme_constant_override("h_separation", 6); g.add_theme_constant_override("v_separation", 6)
 	parent.add_child(g)
 	for d in defs:
 		var did := str(d["id"])
@@ -967,19 +970,13 @@ func _add_box(parent: Control, vert: bool, nm: String = "", sep: int = 6) -> Box
 	box.name = nm if not nm.is_empty() else "Box"
 	if vert:
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", sep)
-	parent.add_child(box)
-	return box
+	box.add_theme_constant_override("separation", sep); parent.add_child(box); return box
 
 
 func _add_lbl(parent: Control, nm: String, sz: int, col: Color, key := "", txt := "") -> Label:
-	var lbl := Label.new()
-	lbl.name = nm if not nm.is_empty() else "Lbl"
-	lbl.text = txt
-	lbl.add_theme_font_size_override("font_size", sz)
-	lbl.add_theme_color_override("font_color", col)
-	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	parent.add_child(lbl)
+	var lbl := Label.new(); lbl.name = nm if not nm.is_empty() else "Lbl"; lbl.text = txt
+	lbl.add_theme_font_size_override("font_size", sz); lbl.add_theme_color_override("font_color", col)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; parent.add_child(lbl)
 	if not key.is_empty():
 		_lbl[key] = lbl
 	return lbl
@@ -988,13 +985,8 @@ func _add_lbl(parent: Control, nm: String, sz: int, col: Color, key := "", txt :
 func _add_btn(
 	parent: Control, nm: String, txt: String, cb: Callable, mh := 32.0, eh := true, mw := 0.0
 ) -> Button:
-	var btn := Button.new()
-	btn.name = nm
-	btn.text = txt
-	btn.focus_mode = Control.FOCUS_ALL
+	var btn := Button.new(); btn.name = nm; btn.text = txt; btn.focus_mode = Control.FOCUS_ALL
 	btn.custom_minimum_size = Vector2(mw, mh)
 	if eh:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.pressed.connect(cb)
-	parent.add_child(btn)
-	return btn
+	btn.pressed.connect(cb); parent.add_child(btn); return btn

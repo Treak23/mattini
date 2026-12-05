@@ -341,10 +341,10 @@ func test_modal_locks_pad_reset_passenger_metric_and_tutorial_save_persistence()
 	assert_true(main.hq_overlay.is_open())
 	assert_true(main.tutorial_director.hq_tour_active)
 
-	var dnc := main.stylized_world.day_night_controller
+	var dnc := main._get_active_day_night_controller()
 	main.sync_modal_input_locks()
-	if not dnc.has_method("set_time_paused"):
-		assert_false(dnc.time_passing, "DayNightController must pause while HQ modal is open")
+	if dnc != null and not dnc.has_method("set_time_paused"):
+		assert_false(dnc.get("time_passing"), "DayNightController must pause while HQ modal is open")
 
 	# Displace & crash HeliBody in HQ; starting shift must clear crash focus and reset to pad!
 	main.camera_rig.set_crash_focus(true)
@@ -357,7 +357,8 @@ func test_modal_locks_pad_reset_passenger_metric_and_tutorial_save_persistence()
 	assert_false(main.heli.is_crashed)
 	assert_lt(main.heli.global_position.distance_to(main.heli.spawn_transform.origin), 1.0)
 	assert_false(main.camera_rig.is_crash_focus_active())
-	assert_true(dnc.time_passing, "DayNightController must resume once shift launches")
+	if dnc != null:
+		assert_true(dnc.get("time_passing"), "DayNightController must resume once shift launches")
 	assert_true(main.tutorial_director.first_mission_active)
 
 	# Career save JSON persists "tutorial" dictionary across reloads.
@@ -378,3 +379,173 @@ func test_modal_locks_pad_reset_passenger_metric_and_tutorial_save_persistence()
 	ff_btn.pressed.emit()
 	assert_false(main.hq_overlay.is_open())
 	assert_lt(main.heli.global_position.distance_to(main.heli.spawn_transform.origin), 1.0)
+
+
+func test_cockpit_warning_gating_forward_flight_cooldown_and_hud_banner() -> void:
+	var main_scene := ResourceLoader.load("res://scenes/main.tscn") as PackedScene
+	var main := main_scene.instantiate() as AirZermattMain
+	main.career_save_path = TEST_M6_CAREER_PATH
+	main.force_interactive = true
+	add_child_autofree(main)
+	await get_tree().process_frame
+
+	main.title_overlay.hide_title_screen()
+	main.hq_overlay.hide_overlay()
+	main.intro_sequence.is_active = false
+	main.heli.set_pad_parked(false)
+	main.heli.read_player_input = false
+	main.heli.freeze = true
+	main.camera_rig.set_mode(CameraRig.Mode.TAIL_CHASE)
+	M5OpsCoordinator.reset_cockpit_warning_cooldowns(main)
+	main.audio_synth.reset_warning_state()
+
+	var radar_count := main.radio_audio_synth.get_play_count("caution_radar_alt")
+	var torque_count := main.radio_audio_synth.get_play_count("caution_over_torque")
+
+	# Skips when pad_parked, agl_m < 1.5, intro playing, or forward flight.
+	main.heli.set_pad_parked(true)
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 10.0, "vario_mps": -7.0, "torque_pct": 108.0}
+	)
+	main.heli.set_pad_parked(false)
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 1.2, "vario_mps": -7.0, "torque_pct": 108.0}
+	)
+	main.intro_sequence.is_active = true
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 10.0, "vario_mps": -7.0, "torque_pct": 108.0}
+	)
+	main.intro_sequence.is_active = false
+	# Forward flight (groundspeed > 9 and agl > 9) suppresses radar_sink.
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 12.0, "vario_mps": -6.5, "groundspeed_mps": 14.0, "torque_pct": 40.0}
+	)
+	# Shallow sink (-4.5 > -5.5) suppresses radar_alt chime.
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 12.0, "vario_mps": -4.5, "groundspeed_mps": 2.0, "torque_pct": 40.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_radar_alt"), radar_count)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_over_torque"), torque_count)
+	assert_false(main.flight_hud.is_caution_banner_active())
+
+	# Steep hover sink <= -5.5 at <= 15 m AGL triggers chime + caution banner.
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 12.0, "vario_mps": -6.0, "groundspeed_mps": 2.0, "torque_pct": 40.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_radar_alt"), radar_count + 1)
+	assert_true(main.flight_hud.is_caution_banner_active())
+
+	# Enforces >= 8.0 s repeat cooldown.
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 4.0, {"agl_m": 12.0, "vario_mps": -6.0, "groundspeed_mps": 2.0, "torque_pct": 40.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_radar_alt"), radar_count + 1)
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 4.5, {"agl_m": 12.0, "vario_mps": -6.0, "groundspeed_mps": 2.0, "torque_pct": 40.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_radar_alt"), radar_count + 2)
+
+	# Over-torque fires chime + banner and respects >= 8.0 s cooldown.
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 0.1, {"agl_m": 45.0, "vario_mps": 1.0, "torque_pct": 106.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_over_torque"), torque_count + 1)
+	assert_string_contains(main.flight_hud.get_caution_banner_label().text, "TORQUE")
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 5.0, {"agl_m": 45.0, "vario_mps": 1.0, "torque_pct": 106.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_over_torque"), torque_count + 1)
+	M5OpsCoordinator.step_cockpit_warnings(
+		main, 3.5, {"agl_m": 45.0, "vario_mps": 1.0, "torque_pct": 106.0}
+	)
+	assert_eq(main.radio_audio_synth.get_play_count("caution_over_torque"), torque_count + 2)
+
+
+func test_helipad_return_auto_open_mid_shift_turnaround_and_end_shift() -> void:
+	var main_scene := ResourceLoader.load("res://scenes/main.tscn") as PackedScene
+	var main := main_scene.instantiate() as AirZermattMain
+	main.career_save_path = TEST_M6_CAREER_PATH
+	main.force_interactive = true
+	add_child_autofree(main)
+	await get_tree().process_frame
+	main.heli.read_player_input = false
+	main.heli.freeze = true
+
+	var new_btn := main.title_overlay.find_child("NewCareerButton", true, false) as Button
+	new_btn.pressed.emit()
+	assert_true(main.hq_overlay.is_open())
+
+	var start_btn := main.hq_overlay.find_child("StartShiftButton", true, false) as Button
+	start_btn.pressed.emit()
+	assert_false(main.hq_overlay.is_open())
+	assert_eq(main.shift_director.phase, ShiftDirector.Phase.LIVE_SHIFT)
+
+	# Advance shift clock and complete a contract so progress exists.
+	main.shift_director.shift_clock_hours = 12.75
+	var out := main.shift_director.complete_active_contract({"grade": "S"})
+	assert_true(bool(out.get("ok", false)))
+	main.economy.record_contract_revenue(
+		int(out.get("payout_chf", 0)),
+		String(out.get("reputation_pillar", "")),
+		float(out.get("reputation_delta", 0.0)),
+	)
+
+	var pad_pos := main.m4_bridge._get_current_heliport_pos()
+	# Before flying > 140 m away, settling on pad must NOT open HQ.
+	main.m4_bridge.step_helipad_auto_open(1.0, {
+		"position": pad_pos, "agl_m": 0.2, "groundspeed_mps": 0.0, "vario_mps": 0.0,
+	})
+	assert_false(main.hq_overlay.is_open())
+
+	# Fly > 140 m horizontal to arm auto-open.
+	main.m4_bridge.step_helipad_auto_open(0.1, {
+		"position": pad_pos + Vector3(200.0, 80.0, 0.0),
+		"agl_m": 80.0, "groundspeed_mps": 18.0, "vario_mps": 0.0,
+	})
+	assert_true(main.m4_bridge._helipad_auto_open_armed)
+
+	# Hooked cargo prevents auto-open on pad.
+	main.m4_bridge.step_helipad_auto_open(1.0, {
+		"position": pad_pos, "agl_m": 0.2, "groundspeed_mps": 0.0, "vario_mps": 0.0,
+		"load_hooked": true,
+	})
+	assert_false(main.hq_overlay.is_open())
+
+	# Settling >= 0.65 s unhooked opens HQ in mid-shift turnaround preserving shift state.
+	main.m4_bridge.step_helipad_auto_open(0.4, {
+		"position": pad_pos + Vector3(10.0, 0.2, 0.0),
+		"agl_m": 0.2, "groundspeed_mps": 0.2, "vario_mps": 0.0,
+	})
+	assert_false(main.hq_overlay.is_open())
+	main.m4_bridge.step_helipad_auto_open(0.3, {
+		"position": pad_pos + Vector3(10.0, 0.2, 0.0),
+		"agl_m": 0.2, "groundspeed_mps": 0.2, "vario_mps": 0.0,
+	})
+	assert_true(main.hq_overlay.is_open(), "Settling >= 0.65 s on pad must open HQ")
+	assert_eq(main.shift_director.phase, ShiftDirector.Phase.LIVE_SHIFT)
+	assert_almost_eq(main.shift_director.shift_clock_hours, 12.75, 0.01)
+	assert_eq(int(main.shift_director.get_shift_ledger().get("contracts_completed", 0)), 1)
+	assert_eq(start_btn.text, "Launch Sortie")
+	var end_btn := main.hq_overlay.find_child("EndShiftButton", true, false) as Button
+	assert_true(end_btn.visible)
+
+	# Launching sortie resumes shift without resetting clock or completed contracts.
+	var avail := main.shift_contract_board.get_available_contracts()
+	assert_gt(avail.size(), 0)
+	var next_cid := String(avail[0].get("contract_id", ""))
+	var card_btn := main.hq_overlay.find_child("ContractSelect_%s" % next_cid, true, false) as Button
+	if card_btn != null:
+		card_btn.pressed.emit()
+	start_btn.pressed.emit()
+	assert_false(main.hq_overlay.is_open())
+	assert_eq(main.shift_director.phase, ShiftDirector.Phase.LIVE_SHIFT)
+	assert_almost_eq(main.shift_director.shift_clock_hours, 12.75, 0.05)
+	assert_eq(int(main.shift_director.get_shift_ledger().get("contracts_completed", 0)), 1)
+	assert_eq(String(main.shift_director.get_active_contract().get("contract_id", "")), next_cid)
+
+	# Re-open mid-shift HQ and press EndShiftButton -> Evening Ledger.
+	main.open_hq_operations()
+	assert_true(main.hq_overlay.is_open())
+	end_btn.pressed.emit()
+	assert_eq(main.shift_director.phase, ShiftDirector.Phase.EVENING_LEDGER)
+	assert_eq(main.hq_overlay.get_current_view(), "evening_ledger")

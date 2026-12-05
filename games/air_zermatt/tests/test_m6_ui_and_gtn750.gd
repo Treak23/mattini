@@ -9,6 +9,7 @@ const HqShiftOverlayScript = preload("res://scripts/ui/hq_shift_overlay.gd")
 const TitleStartOverlayScript = preload("res://scripts/ui/title_start_overlay.gd")
 const PauseMenuScript = preload("res://scripts/ui/pause_menu.gd")
 const VhfRadioCommsScript = preload("res://scripts/ui/vhf_radio_comms.gd")
+const MountainNameOverlayScript = preload("res://scripts/ui/mountain_name_overlay.gd")
 
 
 func _make_morning_state(with_h125 := false, rescue_cap := true) -> Dictionary:
@@ -253,3 +254,142 @@ func test_kneeboard_and_hud_passenger_metric_modal_block_and_nav_map() -> void:
 	assert_string_contains(hud_lbl.text, "PATIENT: 64%")
 	hud.set_passenger_metric("", 0.0)
 	assert_false(hud_lbl.visible)
+
+
+func test_mountain_name_overlay_filtering_vip_projection_and_modal_hiding() -> void:
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1600, 900)
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var cam := Camera3D.new()
+	cam.fov = 72.0
+	cam.far = 10000.0
+	cam.current = true
+	sv.add_child(cam)
+	var overlay := MountainNameOverlayScript.new() as MountainNameOverlay
+	add_child_autofree(sv)
+	add_child_autofree(overlay)
+	await get_tree().process_frame
+
+	assert_eq(overlay.layer, 3)
+
+	# 1. Filters kind == "peak" with elevation_m >= 2500, cleans '|', dedups <= 600 m.
+	overlay.set_landmarks([
+		{"name": "Hornlihutte", "kind": "hut", "elevation_m": 3260,
+			"local": Vector3(0.0, 3260.0, -1000.0)},
+		{"name": "Low Hill", "kind": "peak", "elevation_m": 2400,
+			"local": Vector3(0.0, 2400.0, -1000.0)},
+		{"name": "Matterhorn | Cervino", "kind": "peak", "elevation_m": 4478,
+			"local": Vector3(-550.0, 3500.0, -2500.0)},
+		{"name": "Matterhorn | Sub", "kind": "peak", "elevation_m": 4120,
+			"local": Vector3(-550.0, 3500.0, -2200.0)},
+		{"name": "Breithorn | East", "kind": "peak", "elevation_m": 4164,
+			"local": Vector3(450.0, 3500.0, -2500.0)},
+		{"name": "Monte Rosa | Dufour", "kind": "peak", "elevation_m": 4634,
+			"local": Vector3(470.0, 3500.0, -2450.0)},
+		{"name": "Behind Peak", "kind": "peak", "elevation_m": 3800,
+			"local": Vector3(0.0, 3500.0, 2000.0)},
+	])
+	var peaks := overlay.get_peaks()
+	assert_eq(peaks.size(), 4, "Should keep 4 deduplicated >= 2500 m peaks")
+	assert_eq(String(peaks[0]["name"]), "Monte Rosa", "Cleaned name drops '| ...'")
+
+	# 2. Projects at most 2 non-overlapping (>= 160 px) peaks in front of camera.
+	cam.look_at_from_position(
+		Vector3(0.0, 3500.0, 0.0), Vector3(0.0, 3500.0, -2500.0), Vector3.UP
+	)
+	cam.force_update_transform()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	overlay.update_view(1.0, cam, Vector3(0.0, 3500.0, 0.0), false)
+	var std_pills := overlay.get_visible_pills()
+	assert_eq(std_pills.size(), 2, "Should show max 2 non-overlapping standard peaks")
+	for pill in std_pills:
+		assert_true(String(pill["text"]).begins_with("▴ "))
+		assert_false("Behind Peak" in String(pill["text"]))
+		assert_lte(float(pill["alpha"]), 0.785)
+	assert_gte(
+		(std_pills[0]["position"] as Vector2).distance_to(std_pills[1]["position"] as Vector2),
+		160.0,
+	)
+
+	# 3. Standard peak fades out below 200 m and disappears by 0 m.
+	overlay.update_view(1.0, cam, Vector3(-550.0, 3500.0, -2500.0), false)
+	var near_pills := overlay.get_visible_pills()
+	for pill in near_pills:
+		assert_false("Matterhorn" in String(pill["text"]))
+
+	# 4. Active VIP target extends fade range (5200->3500 m) and prioritizes over overlap.
+	overlay.set_vip_target_peaks([
+		{"name": "Breithorn | East", "pos": Vector3(450.0, 3500.0, -2500.0)},
+		{"name": "Matterhorn", "pos": Vector3(-550.0, 3500.0, -2500.0)},
+	], 0, true)
+	# At z = 1600, dist to Breithorn (~4124 m) is > 3400 m (standard hidden) but < 5200 m (VIP).
+	cam.look_at_from_position(
+		Vector3(0.0, 3500.0, 1600.0), Vector3(0.0, 3500.0, -2500.0), Vector3.UP
+	)
+	cam.force_update_transform()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	overlay.update_view(1.0, cam, Vector3(0.0, 3500.0, 1600.0), false)
+	var vip_pills := overlay.get_visible_pills()
+	assert_gt(vip_pills.size(), 0, "Active VIP peak visible up to 5200 m")
+	assert_true("★ Breithorn" in String(vip_pills[0]["text"]))
+	assert_string_contains(String(vip_pills[0]["text"]), "VIP VIEW")
+
+	# Advancing current_idx to 1 clears VIP marker from index 0 (Breithorn).
+	overlay.set_vip_target_peaks([
+		{"name": "Breithorn | East", "pos": Vector3(450.0, 3500.0, -2500.0)},
+		{"name": "Matterhorn", "pos": Vector3(-550.0, 3500.0, -2500.0)},
+	], 1, true)
+	overlay.update_view(1.0, cam, Vector3(0.0, 3500.0, 1600.0), false)
+	for pill in overlay.get_visible_pills():
+		assert_false("Breithorn" in String(pill["text"]))
+
+	# 5. Hidden when modal_blocked = true.
+	overlay.update_view(0.1, cam, Vector3(0.0, 3500.0, 1600.0), true)
+	assert_false(overlay.visible)
+	assert_true(overlay.get_visible_pills().is_empty())
+
+
+func test_flight_hud_caution_banner_and_hq_mid_shift_turnaround_ui() -> void:
+	var hud := FlightHudOverlayScript.new() as FlightHudOverlay
+	var hq := HqShiftOverlayScript.new() as HqShiftOverlay
+	add_child_autofree(hud)
+	add_child_autofree(hq)
+	await get_tree().process_frame
+
+	# Caution banner appears, shows text, and auto-expires.
+	hud.set_camera_mode(CameraRig.Mode.TAIL_CHASE)
+	hud.show_caution_banner("CAUTION: SINK RATE / LOW AGL", 1.5)
+	assert_true(hud.is_caution_banner_active())
+	var banner_lbl := hud.get_caution_banner_label()
+	assert_not_null(banner_lbl)
+	assert_true(banner_lbl.visible)
+	assert_string_contains(banner_lbl.text, "SINK RATE")
+	hud._process(1.0)
+	assert_true(hud.is_caution_banner_active())
+	hud._process(0.6)
+	assert_false(hud.is_caution_banner_active())
+	assert_false(banner_lbl.visible)
+
+	# Mid-shift turnaround mode updates HQ labels, button text, and EndShiftButton.
+	var end_hits := [0]
+	hq.end_shift_requested.connect(func() -> void: end_hits[0] += 1)
+	var mid_state := _make_morning_state(false, true)
+	mid_state["is_mid_shift"] = true
+	mid_state["shift_clock_hours"] = 13.5
+	hq.show_morning_prep(mid_state)
+
+	var start_btn := hq.find_child("StartShiftButton", true, false) as Button
+	var end_btn := hq.find_child("EndShiftButton", true, false) as Button
+	var sub_lbl := hq.find_child("HqSubtitleLabel", true, false) as Label
+	assert_eq(start_btn.text, "Launch Sortie")
+	assert_string_contains(sub_lbl.text, "MID-SHIFT TURNAROUND")
+	assert_string_contains(sub_lbl.text, "13:30")
+	assert_true(end_btn.visible)
+	end_btn.pressed.emit()
+	assert_eq(end_hits[0], 1)
+
+	hq.show_morning_prep(_make_morning_state(false, true))
+	assert_eq(start_btn.text, "Start Operating Shift")
+	assert_false(end_btn.visible)
