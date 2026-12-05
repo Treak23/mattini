@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from mattini import boundaries, bridges, infrastructure, stylized_transit, surfaces
+from mattini import boundaries, bridges, infrastructure, osm_pistes, stylized_transit, surfaces
 from mattini.terrain import OWNER_AXES
 from mattini.world import DEFAULT_PATH as WORLD_DEFAULT_PATH
 from mattini.world import REPO, World, parse_world, read_config_bytes
@@ -52,6 +52,8 @@ SCHEMA = 1
 PROFILE = "stylized_lowpoly"
 MESH_FORMAT = "mesh-rgba-f32-u32-le"
 WATER_MESH_FORMAT = "mesh-water-f32-u32-le"
+PISTE_MESH_FORMAT = osm_pistes.PISTE_MESH_FORMAT
+PISTE_MARKERS_FORMAT = osm_pistes.PISTE_MARKERS_FORMAT
 TREES_FORMAT = "stylized-trees-f32x4-le"
 TILE_M = 1000
 REGION_KM = 5
@@ -93,6 +95,7 @@ DEFAULT_TLM_ZIP = (
     REPO / "data" / "raw" / "swisstlm3d" / "2026-02" / "swisstlm3d_2026-02_2056_5728.gdb.zip"
 )
 _AUTO_TLM = object()
+_AUTO_OSM_PISTES = object()
 _SUMMER_TREE_TINTS = (0.06, 0.14, 0.22, 0.30, 0.38, 0.44)
 
 TILE_ID = re.compile(r"([0-9]+)-([0-9]+)")
@@ -3084,6 +3087,24 @@ def _build_trees(
 # --------------------------------------------------------------------------- top-level entry
 
 
+def _resolve_osm_pistes_path(
+    osm_pistes_path: Path | str | None | object, source_root: Path
+) -> Path | None:
+    if osm_pistes_path is _AUTO_OSM_PISTES:
+        sibling = source_root.parent / "raw" / "osm_pistes" / "zermatt_downhill.json"
+        if sibling.is_file():
+            return sibling
+        if osm_pistes.DEFAULT_CACHE_PATH.is_file():
+            return osm_pistes.DEFAULT_CACHE_PATH
+        return None
+    if osm_pistes_path is None:
+        return None
+    p = Path(osm_pistes_path)
+    if not p.is_file():
+        raise StylizedError(f"{p}: OSM pistes JSON not found")
+    return p
+
+
 def build_stylized(
     *,
     world_path: Path | str = WORLD_DEFAULT_PATH,
@@ -3094,6 +3115,7 @@ def build_stylized(
     tiles: Sequence[str] | None = None,
     workers: int | None = None,
     tlm_zip: Path | str | None | object = _AUTO_TLM,
+    osm_pistes_path: Path | str | None | object = _AUTO_OSM_PISTES,
     progress: Progress | None = None,
 ) -> Path:
     """Build all stylized low-poly map chunks, trees, landmarks, and `manifest.json`."""
@@ -3110,6 +3132,7 @@ def build_stylized(
 
     src = Path(source_root)
     resolved_tlm = _resolve_tlm_zip(tlm_zip, src)
+    resolved_pistes = _resolve_osm_pistes_path(osm_pistes_path, src)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     terrain_dir = src / "terrain"
@@ -3196,8 +3219,21 @@ def build_stylized(
     )
     transit_block = stylized_transit.extract_transit_routes(resolved_tlm, world, selected)
 
+    pistes_block: dict | None = None
+    piste_markers_block: dict | None = None
+    has_pistes = False
+    if resolved_pistes is not None:
+        overpass_data = osm_pistes.load_cached_pistes(resolved_pistes)
+        sampler = osm_pistes.SampledTerrainSampler(sampled, normals_by_tile, world)
+        pistes_block, piste_markers_block, has_pistes = osm_pistes.build_pistes_from_overpass(
+            overpass_data, sampler, world, out, progress=say
+        )
+
+    attribution = (
+        osm_pistes.COMBINED_ATTRIBUTION if has_pistes else osm_pistes.SWISSTOPO_ATTRIBUTION
+    )
     manifest = {
-        "attribution": "© swisstopo",
+        "attribution": attribution,
         "bridges": bridges_block,
         "buildings": buildings_block,
         "infrastructure": infra_block,
@@ -3212,6 +3248,9 @@ def build_stylized(
         "world": world_json,
         "world_sha256": world_sha256,
     }
+    if has_pistes and pistes_block is not None and piste_markers_block is not None:
+        manifest["piste_markers"] = piste_markers_block
+        manifest["pistes"] = pistes_block
     manifest_path = out / "manifest.json"
     _replace(manifest_path, _json_bytes(manifest))
     say(f"stylized: wrote {manifest_path}")
