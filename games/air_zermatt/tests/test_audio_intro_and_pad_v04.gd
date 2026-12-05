@@ -9,7 +9,7 @@ func after_each() -> void:
 
 
 func test_project_v040_settings_and_steam_autoload() -> void:
-	assert_eq(str(ProjectSettings.get_setting("application/config/version")), "0.4.0")
+	assert_eq(str(ProjectSettings.get_setting("application/config/version")), "0.6.0")
 	assert_eq(int(ProjectSettings.get_setting("application/run/max_fps")), 0)
 	assert_true(bool(ProjectSettings.get_setting("physics/common/physics_interpolation")))
 	assert_eq(int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")), 2)

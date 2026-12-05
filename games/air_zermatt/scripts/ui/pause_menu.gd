@@ -269,7 +269,7 @@ func _set_paused_internal(paused: bool, from_title_settings: bool) -> void:
 func _apply_title_settings_visibility(title_mode: bool) -> void:
 	if _title_label != null:
 		_title_label.text = (
-			"AIR ZERMATT  —  SETTINGS" if title_mode else "AIR ZERMATT v0.4.0  —  FLIGHT PAUSED"
+			"AIR ZERMATT  —  SETTINGS" if title_mode else "AIR ZERMATT v0.6.0  —  FLIGHT PAUSED"
 		)
 	if _back_to_title_button != null:
 		_back_to_title_button.visible = title_mode
@@ -714,7 +714,7 @@ func _build_header(parent: VBoxContainer) -> void:
 			header_row.add_child(emblem)
 	_title_label = Label.new()
 	_title_label.name = "PauseTitleLabel"
-	_title_label.text = "AIR ZERMATT v0.4.0  —  FLIGHT PAUSED"
+	_title_label.text = "AIR ZERMATT v0.6.0  —  FLIGHT PAUSED"
 	_title_label.add_theme_font_size_override("font_size", 20)
 	_title_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.98))
 	header_row.add_child(_title_label)

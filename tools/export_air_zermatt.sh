@@ -59,7 +59,7 @@ done
 [[ -f "$PROJECT_DIR/export_presets.cfg" ]] || fail "Missing $PROJECT_DIR/export_presets.cfg"
 
 VERSION="$(grep -E '^config/version=' "$PROJECT_DIR/project.godot" | head -n 1 | sed -E 's/^config\/version="(.*)"/\1/')"
-[[ -n "$VERSION" ]] || VERSION="0.4.0"
+[[ -n "$VERSION" ]] || VERSION="0.6.0"
 ZIP_NAME="AirZermatt-v${VERSION}-Windows-x64.zip"
 ZIP_PATH="$BUILD_DIR/$ZIP_NAME"
 
@@ -104,7 +104,7 @@ SMOKE_LOG="$TMP_XDG/smoke_linux.log"
 ) 2>&1 | tee "$SMOKE_LOG"
 check_godot_log "Linux smoke test" "$SMOKE_LOG"
 
-echo "[6/6] Packaging Windows x64 playable zip, SHA256SUMS.txt & release-notes.md..."
+echo "[6/6] Packaging Windows x64 installer + playable zip, SHA256SUMS.txt & release-notes.md..."
 cp "$WIN_DIR/AirZermatt.exe" "$STAGE_DIR/AirZermatt.exe"
 cp "$WIN_DIR/AirZermatt.pck" "$STAGE_DIR/AirZermatt.pck"
 
@@ -113,63 +113,101 @@ cat >"$STAGE_DIR/Play Air Zermatt.bat" <<'BAT'
 cd /d "%~dp0"
 start "" "%~dp0AirZermatt.exe"
 BAT
-# Ensure CRLF line endings for Windows batch compatibility
 sed -i 's/\r$//; s/$/\r/' "$STAGE_DIR/Play Air Zermatt.bat"
+
+cat >"$STAGE_DIR/Install Air Zermatt.bat" <<'BAT'
+@echo off
+setlocal
+set "SRC=%~dp0"
+set "DEST=%LOCALAPPDATA%\Programs\AirZermatt"
+echo Installing Air Zermatt to "%DEST%"...
+if not exist "%DEST%" mkdir "%DEST%"
+copy /Y "%SRC%AirZermatt.exe" "%DEST%\AirZermatt.exe" >nul || goto :err
+copy /Y "%SRC%AirZermatt.pck" "%DEST%\AirZermatt.pck" >nul || goto :err
+copy /Y "%SRC%Play Air Zermatt.bat" "%DEST%\Play Air Zermatt.bat" >nul || goto :err
+copy /Y "%SRC%Uninstall Air Zermatt.bat" "%DEST%\Uninstall Air Zermatt.bat" >nul || goto :err
+copy /Y "%SRC%HOW_TO_PLAY.txt" "%DEST%\HOW_TO_PLAY.txt" >nul || goto :err
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; foreach ($lnk in @('%USERPROFILE%\Desktop\Air Zermatt.lnk', '%APPDATA%\Microsoft\Windows\Start Menu\Programs\Air Zermatt.lnk')) { $s = $ws.CreateShortcut($lnk); $s.TargetPath = '%LOCALAPPDATA%\Programs\AirZermatt\AirZermatt.exe'; $s.WorkingDirectory = '%LOCALAPPDATA%\Programs\AirZermatt'; $s.Description = 'Air Zermatt - Matterhorn Rescue and Flight Operations'; $s.Save() }" || goto :err
+echo.
+echo Air Zermatt installed! Desktop and Start Menu shortcuts created.
+choice /C YN /N /M "Launch Air Zermatt now? [Y/N]: "
+if errorlevel 2 exit /b 0
+start "" "%DEST%\AirZermatt.exe"
+exit /b 0
+:err
+echo ERROR: Installation failed.
+pause
+exit /b 1
+BAT
+sed -i 's/\r$//; s/$/\r/' "$STAGE_DIR/Install Air Zermatt.bat"
+
+cat >"$STAGE_DIR/Uninstall Air Zermatt.bat" <<'BAT'
+@echo off
+setlocal
+set "DEST=%LOCALAPPDATA%\Programs\AirZermatt"
+echo Uninstalling Air Zermatt...
+if exist "%USERPROFILE%\Desktop\Air Zermatt.lnk" del /F /Q "%USERPROFILE%\Desktop\Air Zermatt.lnk"
+if exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Air Zermatt.lnk" del /F /Q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Air Zermatt.lnk"
+if exist "%DEST%" rmdir /S /Q "%DEST%"
+echo Air Zermatt has been uninstalled.
+pause
+BAT
+sed -i 's/\r$//; s/$/\r/' "$STAGE_DIR/Uninstall Air Zermatt.bat"
 
 cat >"$STAGE_DIR/HOW_TO_PLAY.txt" <<EOF
 ========================================================================
 AIR ZERMATT v${VERSION} — Matterhorn Rescue & Flight Operations (Windows x64)
 ========================================================================
 
-QUICK START
------------
-1. Extract the entire "AirZermatt" folder anywhere on your PC
-   (keep AirZermatt.exe and AirZermatt.pck in the same folder!).
-2. Double-click "Play Air Zermatt.bat" or "AirZermatt.exe".
-3. Wait through the ~4.5 s Matterhorn rotor-spool intro (or press any
-   key / mouse button / controller button to fly right away).
+INSTALL OR PLAY (WINDOWS x64)
+-----------------------------
+Option A — Local Install (Desktop + Start Menu Shortcuts, No Admin Needed):
+  1. Extract the entire "AirZermatt" folder.
+  2. Double-click "Install Air Zermatt.bat" (installs to
+     %LOCALAPPDATA%\Programs\AirZermatt with Desktop/Start Menu shortcuts).
+  3. Double-click "Uninstall Air Zermatt.bat" anytime to remove it cleanly.
+
+Option B — Portable Play:
+  1. Keep AirZermatt.exe and AirZermatt.pck in the same folder.
+  2. Double-click "Play Air Zermatt.bat" or "AirZermatt.exe".
 
 FLIGHT & CAMERA CONTROLS
 ------------------------
   Cyclic (Pitch / Roll)   : W / A / S / D  or  Arrow Keys  or  Left Stick
   Collective (Up / Down)  : Shift / Ctrl   or  R2 / L2 (RT / LT)
   Tail Rotor Yaw          : Q / E          or  L1 / R1 (LB / RB)
+  Auto-Hover Toggle       : H
   Camera Mode Cycle       : C  or  Select / Back (Diorama -> Follow -> Seated Cockpit)
   Free Look / Orbit       : Mouse (or Right Stick, R3 to recenter)
-  Cockpit 3D Switches     : Hold Alt + Left Click on overhead/pedestal switches
+  Cockpit 3D Switches     : Hold Alt + Left Click (GTN 750Xi touchscreen + switches)
   Hoist Cable Up / Down   : I / K or Mouse Wheel or D-Pad Up / Down
   Hook / Release Load     : Space or A
   Emergency Jettison      : X
   SAS Assisted / Pro Mode : Z or D-Pad Left
   Searchlight ON/OFF      : L
-  Kneeboard Tablet        : Hold Tab or M or Y
+  Kneeboard Tablet        : Hold Tab or M or Y (LB/RB or Q/E switches tabs in HQ)
   Day / Night Scrub       : , / . (-0.5 h / +0.5 h)  |  T (Time speed 1x/60x/240x)
-  Reset to Helipad        : R or D-Pad Right (also respawns after helicopter crash!)
-  Pause & Controller Menu : Esc or Start (open Pause -> Controller Settings to remap any button/axis)
+  Reset to Helipad        : R or D-Pad Right (also respawns after helicopter crash)
+  Pause & Controller Menu : Esc or Start (Pause -> Controller Settings to remap)
 
-CRASHES & LANDINGS
-------------------
-- Skids tolerate smooth & firm landings cleanly; overly hard impacts damage
-  hull integrity, and high-energy impacts or rotor strikes trigger a crash
-  explosion. Press R (or open Pause Menu -> Reset) to respawn at the helipad.
-
-AUDIO & CUSTOM MUSIC
---------------------
-- Includes the 3-track Air Zermatt original soundtrack ("High Pass",
-  "Modern Chill Electronic Loop", and "Twilight Ridge") playing in a loop.
-- You can also drop additional .mp3, .ogg, or .wav files into a "music" folder
-  next to AirZermatt.exe to include your own tracks automatically.
-- Open Pause Menu (Esc) to adjust Music & Sound (SFX) ON/OFF and volume
-  sliders independently (saved automatically).
-- Graphics Quality defaults to "High" for crisp smooth frame rates; switch
-  between "High", "Ultra RTX", and "Performance" anytime in Pause Menu.
-
-STEAM CONTROLLER NOTES
-----------------------
-- On Windows, Steam Input / XInput works directly.
-- On Linux desktop launches, use games/air_zermatt/run_air_zermatt.sh
-  (if in Lizard Desktop Mode, hold Menu ≡ for 2 s until it buzzes to
-  switch to Gamepad Mode).
+WHAT'S NEW IN v${VERSION}
+-------------------------
+- 4-Aircraft Career Operations & Auto HQ Turnaround: Fly the Lama, H125, H130,
+  and Bell 429 across VIP Tours (with VIP Thrill bonus), Alpine Hut Slings,
+  Construction Longlines, Cliff Side-Hoist Rescues, Heli-Ski Drops, Avalanche
+  Control, and 24h Emergency Night Scrambles. Returning and landing back on the
+  Zermatt Heliport automatically opens the Mid-Shift HQ Turnaround menu.
+- Flat-Rated Alpine Climb & Brisk Descent: Flat-rated turboshaft climb curves to
+  2,500 m ASL, Vy translational lift bonus, crisp two-stage lowering, self-explaining
+  HUD caution banners (silent of false over-torque warnings), and Steam Controller /
+  gamepad navigation across every menu.
+- Mountain Name Popups & Avionics: Subtle 3D peak popups appear as you approach
+  major Valais summits (highlighting VIP Tour peaks), alongside an interactive
+  Garmin GTN 750Xi cockpit moving map (zoom, pan, HDG-UP/NORTH-UP, active DTO).
+- SWISSIMAGE Satellite Landscape, Pure Clay Chalets & Deep Winter Ice/Snow: Terrain
+  and surroundings painted from real swisstopo orthophotos without synthetic concrete
+  aprons around huts or villages, pure matte clay buildings, 4-class aerialways,
+  OSM ski pistes, frozen rivers/lakes, and snow + rime-ice winter cliffs.
 EOF
 
 (
@@ -182,20 +220,19 @@ ZIP_SIZE_HUMAN="$(du -h "$ZIP_PATH" | cut -f1)"
 ZIP_SHA256="$(awk '{print $1}' "$BUILD_DIR/SHA256SUMS.txt")"
 
 cat >"$BUILD_DIR/release-notes.md" <<EOF
-# Air Zermatt v${VERSION} (Windows x64 Playable Build)
+# Air Zermatt v${VERSION} (Windows x64 Playable & Installer Build)
 
-Playable Windows x64 build of **Air Zermatt — Matterhorn Rescue & Flight Operations** built with Godot ${GODOT_VERSION} (Forward+ / Jolt Physics).
+Playable & installable Windows x64 build of **Air Zermatt — Matterhorn Rescue & Flight Operations** built with Godot ${GODOT_VERSION} (Forward+ / Jolt Physics).
 
-## Download & Play (Windows x64)
+## Download & Install (Windows x64)
 1. Download **\`${ZIP_NAME}\`** (\`${ZIP_SIZE_HUMAN}\`).
-2. Extract the **\`AirZermatt\`** folder (keep \`AirZermatt.exe\` and \`AirZermatt.pck\` together).
-3. Double-click **\`Play Air Zermatt.bat\`** or **\`AirZermatt.exe\`** (see \`HOW_TO_PLAY.txt\` for full controls).
+2. Extract the **\`AirZermatt\`** folder.
+3. Either run **\`Install Air Zermatt.bat\`** (installs to \`%LOCALAPPDATA%\\Programs\\AirZermatt\` with Desktop & Start Menu shortcuts and an \`Uninstall Air Zermatt.bat\`, no admin required) **or** play portably with **\`Play Air Zermatt.bat\`** / **\`AirZermatt.exe\`** (keep \`AirZermatt.exe\` and \`AirZermatt.pck\` together).
 
 ## What's New in v${VERSION}
-- **Classic Clay Chalets & Crisp ~1.2 m/px Ground Textures:** Per-region 4096×4096 Zermatt ground albedo maps (\`zermatt_terrain.gdshader\`) with crisp roads, trails, plazas, and soft warm dim night glow on classic v0.2.0 chalets (while gondolas stay unlit at night).
-- **Carved Flow-Directed Glacial Rivers & Alpine Lakes:** \`1,257\` river channels carved into the terrain mesh and \`501×501\` collision grids with monotonic downstream elevations and mineral glacial water shaders (\`alpine_water.gdshader\`).
-- **Agile H125 Flight & Crash/Explosion Physics:** Snappier lateral cyclic strafe, rapid collective-dump descent (\`-18 to -22 m/s\`) with smooth hover flare, forgiving skid landings, hull integrity tracking, and fireball/debris crash FX (\`R\` / Reset respawns at helipad).
-- **Soundtrack, Minimal H125 Audio & Intro:** Bundled 3-track original soundtrack (\`High Pass\`, \`Modern Chill Electronic Loop\`, \`Twilight Ridge\`) + custom \`music/\` folder decoding, softened minimal H125 engine/rotor hum + crash boom on \`SFX\` bus, independent Pause Menu Music/SFX sliders, 4.5 s rotor-spool intro sequence, non-double-interpolated smooth camera, \`High\` default graphics preset, and Steam Controller Lizard-Mode detection.
+- **4-Aircraft Career HQ, Tutorial & Auto-Open Helipad Turnaround:** Operate the **Lama**, **H125**, **H130**, and **Bell 429** across VIP Tours (with **VIP Thrill** tips), Alpine Hut Slings, Longline Construction, Side-Hoist Mountain Rescues, Heli-Ski Drops, Avalanche Control, and 24h Night Scrambles with AI fleet routing, interactive Career Tutorial, and automatic mid-shift HQ menu open on helipad return.
+- **Flat-Rated Alpine Climb, Crisp Descent & Avionics:** POH-ordered flat-rated climb (\`10.2–14.0 m/s\`), responsive two-stage lowering (\`-15 to -17 m/s\`), longitudinal cyclic propulsion without steep-tilt lift loss, silent false warnings with clear HUD caution banners, subtle **3D Mountain Name & VIP Tour Peak Popups** (\`★ Matterhorn · 4478 m · VIP VIEW\`), interactive **Garmin GTN 750Xi** & Kneeboard moving map, and full gamepad/Steam Controller UI support.
+- **SWISSIMAGE Satellite Landscape, Pure Matte Clay Chalets & Winter Snow/Ice:** Zermatt valley, huts, and 60×50 km surroundings painted from swisstopo \`SWISSIMAGE\` orthophotos with 2D roof-ghost inpainting and zero synthetic concrete aprons around huts or villages; pure matte clay buildings; Deep Winter snow & rime-ice cliffs; carved frozen rivers/lakes; OSM ski pistes; and 4-class aerialways (3S, Pendelbahn, Gondola, Chairlift).
 
 ## Checksum (\`SHA256SUMS.txt\`)
 \`\`\`
