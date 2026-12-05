@@ -15,10 +15,12 @@ const RESOLUTION_AI_DISPATCHED := "ai_dispatched"
 const RESOLUTION_DECLINED := "declined"
 const RESOLUTION_EXPIRED := "expired"
 
+const DEFAULT_INITIAL_GRACE_S := 120.0
 const DEFAULT_RESPONSE_WINDOW_S := 90.0
 const DEFAULT_COOLDOWN_MIN_S := 180.0
-const DEFAULT_COOLDOWN_MAX_S := 420.0
+const DEFAULT_COOLDOWN_MAX_S := 300.0
 const DEFAULT_MAX_PER_SHIFT := 2
+const NIGHT_HAZARD_BONUS_MULT := 1.5
 
 const DIVERT_REP_BONUS := 4.0
 const AI_RESCUE_REP_BONUS := 3.0
@@ -37,7 +39,7 @@ var _heliport_pos: Vector3 = ProvingGroundBuilder.VALLEY_PAD_POS
 var _heliport_name: String = "Valley Heliport"
 
 var _active_interrupt: Dictionary = {}
-var _cooldown_remaining_s: float = 240.0
+var _cooldown_remaining_s: float = DEFAULT_INITIAL_GRACE_S
 var _triggered_count: int = 0
 var _beacon_time_s: float = 0.0
 
@@ -88,7 +90,7 @@ func reset_shift_state() -> void:
 	_clear_beacon()
 	_active_interrupt.clear()
 	_triggered_count = 0
-	_cooldown_remaining_s = _rng.randf_range(DEFAULT_COOLDOWN_MIN_S, DEFAULT_COOLDOWN_MAX_S)
+	_cooldown_remaining_s = DEFAULT_INITIAL_GRACE_S
 
 
 func has_active_interrupt() -> bool:
@@ -143,56 +145,18 @@ func trigger_interrupt(
 	if has_active_interrupt():
 		return {}
 
-	if _candidate_sites.is_empty():
-		_candidate_sites = _extract_emergency_sites([], _heliport_pos)
-
-	var site := site_override.duplicate(true)
-	if site.is_empty():
-		var idx := _rng.randi_range(0, _candidate_sites.size() - 1)
-		site = _candidate_sites[idx].duplicate(true)
-
-	var target_pos: Vector3 = site.get("pos", ProvingGroundBuilder.CLIFF_LEDGE_POS)
-	var site_name := String(site.get("name", "Alpine Cliff Ledge"))
-	var site_kind := String(site.get("kind", "cliff"))
-	var target_alt_m := float(site.get("alt_m", target_pos.y))
-
+	var site := _pick_emergency_site(site_override)
 	_triggered_count += 1
 	var interrupt_id := "rescue_s%d_%02d" % [_seed_value, _triggered_count]
-	var rep_clamped := clampf(rescue_reputation, 0.0, 100.0)
-	var base_payout := ShiftContractBoard.compute_scaled_payout(
-		5400,
-		rep_clamped,
-		target_alt_m,
-		_heliport_pos.y,
-		Vector2(target_pos.x - _heliport_pos.x, target_pos.z - _heliport_pos.z).length()
-	)
-	var urgency_bonus := int(round((1400.0 + rep_clamped * 16.0) / 50.0)) * 50
+	var built := _build_emergency_contract(interrupt_id, site, rescue_reputation, 1.0, false)
+	var contract: Dictionary = built["contract"]
+	var target_pos: Vector3 = contract["target_pos"]
+	var site_name := String(contract["site_name"])
+	var site_kind := String(site.get("kind", "cliff"))
+	var target_alt_m := float(contract["target_alt_m"])
+	var base_payout := int(built["base_payout_chf"])
+	var urgency_bonus := int(contract["urgency_bonus_chf"])
 	var window_s := maxf(response_window_s, 1.0)
-
-	var contract := {
-		"contract_id": interrupt_id,
-		"job_type": ProvingJobs.JobType.SIDE_HOIST_RESCUE,
-		"title": "EMERGENCY RESCUE: %s" % site_name,
-		"site_name": site_name,
-		"target_pos": target_pos,
-		"target_alt_m": target_alt_m,
-		"pickup_pos": _heliport_pos + Vector3(7.5, 0.05, 7.5),
-		"heliport_pos": _heliport_pos,
-		"required_rig": ShiftContractBoard.RIG_SIDE_HOIST,
-		"cable_length_m": 2.0,
-		"payload_kg": 180.0,
-		"base_payout_chf": base_payout + urgency_bonus,
-		"urgency_bonus_chf": urgency_bonus,
-		"reputation_pillar": ShiftContractBoard.PILLAR_RESCUE,
-		"tier": ShiftContractBoard.compute_tier_for_reputation(rep_clamped),
-		"difficulty": "emergency",
-		"is_emergency_divert": true,
-		"briefing_text": (
-			"URGENT PAGER: Injured mountaineer on %s (%.0f m ASL, %s). "
-			+ "Spot pulsing orange strobe & smoke, hoist medic/stretcher, return to %s."
-		) % [site_name, target_alt_m, site_kind, _heliport_name],
-		"status": ShiftContractBoard.STATUS_AVAILABLE,
-	}
 
 	_active_interrupt = {
 		"interrupt_id": interrupt_id,
@@ -216,6 +180,87 @@ func trigger_interrupt(
 	var snapshot := get_active_interrupt()
 	pager_triggered.emit(snapshot)
 	return snapshot
+
+
+func build_night_scramble_contract(
+	rescue_reputation: float = 0.0,
+	night_bonus_mult: float = NIGHT_HAZARD_BONUS_MULT,
+	site_override: Dictionary = {}
+) -> Dictionary:
+	var site := _pick_emergency_site(site_override)
+	var scramble_id := "night_scramble_s%d_%02d" % [_seed_value, _triggered_count + 1]
+	var built := _build_emergency_contract(
+		scramble_id, site, rescue_reputation, maxf(night_bonus_mult, 1.0), true
+	)
+	var contract: Dictionary = built["contract"]
+	_spawn_beacon(contract["target_pos"] as Vector3)
+	return contract
+
+
+func _pick_emergency_site(site_override: Dictionary = {}) -> Dictionary:
+	if _candidate_sites.is_empty():
+		_candidate_sites = _extract_emergency_sites([], _heliport_pos)
+	var site := site_override.duplicate(true)
+	if site.is_empty():
+		var idx := _rng.randi_range(0, _candidate_sites.size() - 1)
+		site = _candidate_sites[idx].duplicate(true)
+	return site
+
+
+func _build_emergency_contract(
+	contract_id: String,
+	site: Dictionary,
+	rescue_reputation: float,
+	hazard_mult: float,
+	is_night_scramble: bool
+) -> Dictionary:
+	var target_pos: Vector3 = site.get("pos", ProvingGroundBuilder.CLIFF_LEDGE_POS)
+	var site_name := String(site.get("name", "Alpine Cliff Ledge"))
+	var site_kind := String(site.get("kind", "cliff"))
+	var target_alt_m := float(site.get("alt_m", target_pos.y))
+	var rep_clamped := clampf(rescue_reputation, 0.0, 100.0)
+	var base_payout := ShiftContractBoard.compute_scaled_payout(
+		5400,
+		rep_clamped,
+		target_alt_m,
+		_heliport_pos.y,
+		Vector2(target_pos.x - _heliport_pos.x, target_pos.z - _heliport_pos.z).length()
+	)
+	var urgency_bonus := int(round((1400.0 + rep_clamped * 16.0) / 50.0)) * 50
+	var total_payout := int(round(float(base_payout + urgency_bonus) * hazard_mult / 50.0)) * 50
+	var title_prefix := "24H NIGHT SCRAMBLE" if is_night_scramble else "EMERGENCY RESCUE"
+	var briefing := (
+		"NIGHT SCRAMBLE (1.5x Hazard Bonus): Injured mountaineer on %s (%.0f m ASL, %s). "
+		+ "Searchlight ON — spot orange strobe, hoist medic/stretcher, return to %s."
+	) % [site_name, target_alt_m, site_kind, _heliport_name] if is_night_scramble else (
+		"URGENT PAGER: Injured mountaineer on %s (%.0f m ASL, %s). "
+		+ "Spot pulsing orange strobe & smoke, hoist medic/stretcher, return to %s."
+	) % [site_name, target_alt_m, site_kind, _heliport_name]
+
+	var contract := {
+		"contract_id": contract_id,
+		"job_type": ProvingJobs.JobType.SIDE_HOIST_RESCUE,
+		"title": "%s: %s" % [title_prefix, site_name],
+		"site_name": site_name,
+		"target_pos": target_pos,
+		"target_alt_m": target_alt_m,
+		"pickup_pos": _heliport_pos + Vector3(7.5, 0.05, 7.5),
+		"heliport_pos": _heliport_pos,
+		"required_rig": ShiftContractBoard.RIG_SIDE_HOIST,
+		"cable_length_m": 2.0,
+		"payload_kg": 180.0,
+		"base_payout_chf": total_payout,
+		"urgency_bonus_chf": urgency_bonus,
+		"night_hazard_bonus_mult": hazard_mult,
+		"is_night_scramble": is_night_scramble,
+		"reputation_pillar": ShiftContractBoard.PILLAR_RESCUE,
+		"tier": ShiftContractBoard.compute_tier_for_reputation(rep_clamped),
+		"difficulty": "night_emergency" if is_night_scramble else "emergency",
+		"is_emergency_divert": not is_night_scramble,
+		"briefing_text": briefing,
+		"status": ShiftContractBoard.STATUS_AVAILABLE,
+	}
+	return {"contract": contract, "base_payout_chf": base_payout}
 
 
 func step_timers(dt: float) -> void:

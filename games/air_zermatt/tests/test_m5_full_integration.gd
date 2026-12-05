@@ -186,8 +186,17 @@ func test_m5_end_to_end_title_stage_winter_radio_vfx_photo_and_career_save() -> 
 	assert_false(main.hq_overlay.is_open())
 	assert_false(main.camera_rig.is_stage_override_active())
 	assert_eq(main.shift_director.phase, ShiftDirector.Phase.LIVE_SHIFT)
+	assert_almost_eq(main.shift_director.shift_clock_hours, 8.0, 0.05)
 	assert_eq(main.shift_director.active_rig_id, "ski_basket")
 	assert_eq(main.winch_controller.mission_spawner.jobs.active_job, ProvingJobs.JobType.HELI_SKI_DROP)
+	assert_true(main.tutorial_director.is_guide_completed(CareerTutorialDirector.GUIDE_WELCOME_HQ))
+	assert_true(main.tutorial_director.is_guide_completed("equip_h125"))
+	assert_true(main.tutorial_director.is_guide_completed("equip_ski_basket"))
+	assert_almost_eq(
+		main.rescue_interrupt_controller.get_cooldown_remaining_s(),
+		RescueInterruptController.DEFAULT_INITIAL_GRACE_S,
+		0.1
+	)
 	assert_true(FileAccess.file_exists(TEST_CAREER_PATH), "Shift start must autosave career JSON")
 
 	# 4. VhfRadioComms + RadioAudioSynth + KneeboardTablet tap-toggle + nav pin + caution chimes.

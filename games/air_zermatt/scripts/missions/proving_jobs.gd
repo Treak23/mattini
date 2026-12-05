@@ -45,6 +45,18 @@ const AVALANCHE_RADIUS_M: float = 22.0
 const AVALANCHE_MIN_HEIGHT_M: float = 8.0
 const AVALANCHE_MAX_HEIGHT_M: float = 40.0
 
+const VIP_THRILL_DEFAULT: float = 35.0
+const VIP_THRILL_SKIM_AGL_MIN_M: float = 12.0
+const VIP_THRILL_SKIM_AGL_MAX_M: float = 110.0
+const VIP_THRILL_SKIM_SPEED_MIN_MPS: float = 14.0
+const VIP_THRILL_PEAK_PROXIMITY_M: float = 420.0
+const VIP_THRILL_BANK_MIN_DEG: float = 18.0
+const VIP_THRILL_BANK_MAX_DEG: float = 52.0
+
+const MEDEVAC_G_DEADBAND: float = 0.60
+const MEDEVAC_BANK_RATE_MAX_DEG_S: float = 55.0
+const MEDEVAC_ROUGH_TOUCHDOWN_MPS: float = 2.2
+
 var damage_tracker: DamageTracker = DamageTracker.new()
 var active_job: int = 0
 var status: JobStatus = JobStatus.IDLE
@@ -52,6 +64,7 @@ var stage: String = "IDLE"
 var instruction: String = ""
 var elapsed_s: float = 0.0
 var comfort_score: float = 100.0
+var vip_thrill_score: float = VIP_THRILL_DEFAULT
 var current_waypoint_idx: int = 0
 var viewpoint_dwell_s: float = 0.0
 var ski_drop_dwell_s: float = 0.0
@@ -63,6 +76,7 @@ var patient_boarded: bool = false
 var active_rig_required: String = "none"
 var required_cable_length_m: float = 0.0
 var base_payout_chf: int = 0
+var peak_positions: Array[Vector3] = []
 
 var valley_pad_pos: Vector3 = Vector3(0.0, 1620.0, 0.0)
 var hut_pad_pos: Vector3 = Vector3(1100.0, 3300.0, -900.0)
@@ -80,6 +94,9 @@ var vip_viewpoints: Array[Dictionary] = [
 var _pickup_hover_zone: HoverZone = null
 var _drop_hover_zone: HoverZone = null
 var _comfort_warn_cooldown_s: float = 0.0
+var _touchdown_penalty_cooldown_s: float = 0.0
+var _vip_cheer_60_fired: bool = false
+var _vip_cheer_85_fired: bool = false
 var _ski_disembark_announced: bool = false
 var _avalanche_zone_announced: bool = false
 
@@ -95,6 +112,7 @@ func start_job(job_type: JobType) -> void:
 	status = JobStatus.ACTIVE
 	elapsed_s = 0.0
 	comfort_score = 100.0
+	vip_thrill_score = VIP_THRILL_DEFAULT
 	current_waypoint_idx = 0
 	viewpoint_dwell_s = 0.0
 	ski_drop_dwell_s = 0.0
@@ -104,6 +122,9 @@ func start_job(job_type: JobType) -> void:
 	charge_detonated = false
 	patient_boarded = false
 	_comfort_warn_cooldown_s = 0.0
+	_touchdown_penalty_cooldown_s = 0.0
+	_vip_cheer_60_fired = false
+	_vip_cheer_85_fired = false
 	_ski_disembark_announced = false
 	_avalanche_zone_announced = false
 
@@ -114,10 +135,10 @@ func start_job(job_type: JobType) -> void:
 			base_payout_chf = 1800
 			_set_stage(
 				"SCENIC_TOUR",
-				"Fly smooth toward %s (keep G-load & bank gentle)." % _vp_name(0)
+				"Skim ridges & carve scenic turns past %s to build VIP Thrill." % _vp_name(0)
 			)
 			radio_message.emit(
-				"Dispatch: VIP guests aboard. Smooth climb toward %s." % _vp_name(0)
+				"Dispatch: VIP guests aboard! Show them close ridge views toward %s." % _vp_name(0)
 			)
 		JobType.HUT_SUPPLY:
 			active_rig_required = "belly"
@@ -187,6 +208,7 @@ func reset_job() -> void:
 	instruction = ""
 	elapsed_s = 0.0
 	comfort_score = 100.0
+	vip_thrill_score = VIP_THRILL_DEFAULT
 	current_waypoint_idx = 0
 	viewpoint_dwell_s = 0.0
 	ski_drop_dwell_s = 0.0
@@ -199,6 +221,9 @@ func reset_job() -> void:
 	required_cable_length_m = 0.0
 	base_payout_chf = 0
 	_comfort_warn_cooldown_s = 0.0
+	_touchdown_penalty_cooldown_s = 0.0
+	_vip_cheer_60_fired = false
+	_vip_cheer_85_fired = false
 	_ski_disembark_announced = false
 	_avalanche_zone_announced = false
 
@@ -304,6 +329,7 @@ func update_job(dt: float, telemetry: Dictionary) -> Dictionary:
 
 	elapsed_s += dt
 	_comfort_warn_cooldown_s = maxf(_comfort_warn_cooldown_s - dt, 0.0)
+	_touchdown_penalty_cooldown_s = maxf(_touchdown_penalty_cooldown_s - dt, 0.0)
 
 	if damage_tracker.crashed or damage_tracker.rotor_struck:
 		_fail_job("Aircraft damaged beyond flight limits.")
@@ -313,34 +339,20 @@ func update_job(dt: float, telemetry: Dictionary) -> Dictionary:
 	var heli_vel: Vector3 = telemetry.get("heli_vel", Vector3.ZERO)
 	var heli_basis: Basis = telemetry.get("heli_basis", Basis.IDENTITY)
 	var agl_m: float = float(telemetry.get("agl_m", 10.0))
-	var g_load: float = float(telemetry.get("g_load", 1.0))
-	var bank_rate_deg_s: float = float(telemetry.get("bank_rate_deg_s", 0.0))
 	var probe_pos: Vector3 = telemetry.get("probe_pos", heli_pos)
 	var probe_vel: Vector3 = telemetry.get("probe_vel", heli_vel)
-	var cable_len_m: float = float(telemetry.get("cable_len_m", 0.0))
 
 	match active_job:
 		JobType.VIP_SIGHTSEEING:
-			_step_vip(dt, heli_pos, heli_vel, agl_m, g_load, bank_rate_deg_s)
+			_step_vip(dt, heli_pos, heli_vel, heli_basis, agl_m, telemetry)
 		JobType.HUT_SUPPLY:
 			_step_sling_job(dt, probe_pos, probe_vel, heli_basis, hut_pad_pos)
 		JobType.CONSTRUCTION_LONGLINE:
 			_step_sling_job(dt, probe_pos, probe_vel, heli_basis, construction_collar_pos)
 		JobType.SIDE_HOIST_RESCUE:
-			_step_rescue(
-				dt,
-				heli_pos,
-				heli_vel,
-				heli_basis,
-				agl_m,
-				g_load,
-				bank_rate_deg_s,
-				probe_pos,
-				probe_vel,
-				cable_len_m
-			)
+			_step_rescue(dt, telemetry)
 		JobType.HELI_SKI_DROP:
-			_step_heli_ski(dt, heli_pos, heli_vel, agl_m, g_load, bank_rate_deg_s)
+			_step_heli_ski(dt, heli_pos, heli_vel, agl_m)
 		JobType.AVALANCHE_CONTROL:
 			_step_avalanche(
 				dt,
@@ -383,6 +395,10 @@ func get_active_target_position() -> Vector3:
 	return target
 
 
+func get_vip_tip_multiplier() -> float:
+	return clampf(0.75 + 0.50 * (vip_thrill_score / 100.0), 0.75, 1.25)
+
+
 func get_state() -> Dictionary:
 	return {
 		"job_type": active_job,
@@ -392,6 +408,7 @@ func get_state() -> Dictionary:
 		"instruction": instruction,
 		"elapsed_s": elapsed_s,
 		"comfort_score": comfort_score,
+		"vip_thrill_score": vip_thrill_score,
 		"waypoint_idx": current_waypoint_idx,
 		"ski_drop_dwell_s": ski_drop_dwell_s,
 		"load_hooked": load_hooked,
@@ -407,11 +424,11 @@ func _step_vip(
 	dt: float,
 	heli_pos: Vector3,
 	heli_vel: Vector3,
+	heli_basis: Basis,
 	agl_m: float,
-	g_load: float,
-	bank_rate_deg_s: float
+	telemetry: Dictionary = {}
 ) -> void:
-	_update_comfort(dt, g_load, bank_rate_deg_s, "VIP guests feel every bump — fly smoother.")
+	_update_vip_thrill(dt, heli_pos, heli_vel, heli_basis, agl_m, telemetry)
 	if stage == "SCENIC_TOUR":
 		var vp := vip_viewpoints[current_waypoint_idx]
 		var dist := heli_pos.distance_to(vp["pos"])
@@ -421,15 +438,71 @@ func _step_vip(
 				viewpoint_dwell_s = 0.0
 				current_waypoint_idx += 1
 				if current_waypoint_idx >= vip_viewpoints.size():
-					_set_stage("RETURN_TO_BASE", "Return and land smoothly at Zermatt Valley Pad.")
+					_set_stage("RETURN_TO_BASE", "Return and land at Zermatt Valley Pad.")
 					radio_message.emit("VIP: Unforgettable views! Take us back to Zermatt Heliport.")
 				else:
 					var next_name := _vp_name(current_waypoint_idx)
-					_set_stage("SCENIC_TOUR", "Proceed smoothly to %s." % next_name)
+					_set_stage("SCENIC_TOUR", "Carve toward %s to build VIP Thrill." % next_name)
 					radio_message.emit("Co-Pilot: Guests got great photos. Next up: %s." % next_name)
 	elif stage == "RETURN_TO_BASE":
 		if _is_landed_at_valley(heli_pos, heli_vel, agl_m):
-			_complete_job("VIP charter landed smoothly at Zermatt Heliport!")
+			_complete_job("VIP charter landed at Zermatt Heliport!")
+
+
+func _update_vip_thrill(
+	dt: float,
+	heli_pos: Vector3,
+	heli_vel: Vector3,
+	heli_basis: Basis,
+	agl_m: float,
+	telemetry: Dictionary
+) -> void:
+	var speed_mps := heli_vel.length()
+	var bank_deg := absf(float(telemetry.get("bank_deg", -1.0)))
+	if not telemetry.has("bank_deg"):
+		bank_deg = rad_to_deg(atan2(absf(heli_basis.x.y), maxf(heli_basis.y.y, 0.001)))
+
+	var gain_per_s := 0.0
+	if (
+		agl_m >= VIP_THRILL_SKIM_AGL_MIN_M
+		and agl_m <= VIP_THRILL_SKIM_AGL_MAX_M
+		and speed_mps >= VIP_THRILL_SKIM_SPEED_MIN_MPS
+	):
+		gain_per_s += 4.5
+
+	if _is_near_iconic_peak(heli_pos) and speed_mps >= 8.0:
+		gain_per_s += 4.0
+
+	if (
+		bank_deg >= VIP_THRILL_BANK_MIN_DEG
+		and bank_deg <= VIP_THRILL_BANK_MAX_DEG
+		and speed_mps >= 12.0
+	):
+		gain_per_s += 5.5
+
+	if gain_per_s > 0.0:
+		vip_thrill_score = clampf(vip_thrill_score + gain_per_s * dt, 0.0, 100.0)
+		if not _vip_cheer_60_fired and vip_thrill_score >= 60.0:
+			_vip_cheer_60_fired = true
+			radio_message.emit(
+				"VIP Guests: Incredible ridge flying! Look how close the glacier is!"
+			)
+		if not _vip_cheer_85_fired and vip_thrill_score >= 85.0:
+			_vip_cheer_85_fired = true
+			radio_message.emit(
+				"VIP Guests: WOO-HOO! Best alpine charter flight in Zermatt!"
+			)
+
+
+func _is_near_iconic_peak(heli_pos: Vector3) -> bool:
+	for vp in vip_viewpoints:
+		var vp_pos: Variant = vp.get("pos", Vector3.ZERO)
+		if vp_pos is Vector3 and heli_pos.distance_to(vp_pos as Vector3) < VIP_THRILL_PEAK_PROXIMITY_M:
+			return true
+	for p_pos in peak_positions:
+		if heli_pos.distance_to(p_pos) < VIP_THRILL_PEAK_PROXIMITY_M:
+			return true
+	return false
 
 
 func _step_sling_job(
@@ -459,18 +532,16 @@ func _step_sling_job(
 				_set_stage("UNHOOK_AT_DROP", "Tap Space/South to release load!")
 
 
-func _step_rescue(
-	dt: float,
-	heli_pos: Vector3,
-	heli_vel: Vector3,
-	heli_basis: Basis,
-	agl_m: float,
-	g_load: float,
-	bank_rate_deg_s: float,
-	probe_pos: Vector3,
-	probe_vel: Vector3,
-	cable_len_m: float
-) -> void:
+func _step_rescue(dt: float, telemetry: Dictionary) -> void:
+	var heli_pos: Vector3 = telemetry.get("heli_pos", Vector3.ZERO)
+	var heli_vel: Vector3 = telemetry.get("heli_vel", Vector3.ZERO)
+	var heli_basis: Basis = telemetry.get("heli_basis", Basis.IDENTITY)
+	var agl_m: float = float(telemetry.get("agl_m", 10.0))
+	var g_load: float = float(telemetry.get("g_load", 1.0))
+	var bank_rate_deg_s: float = float(telemetry.get("bank_rate_deg_s", 0.0))
+	var probe_pos: Vector3 = telemetry.get("probe_pos", heli_pos)
+	var probe_vel: Vector3 = telemetry.get("probe_vel", heli_vel)
+	var cable_len_m: float = float(telemetry.get("cable_len_m", 0.0))
 	if stage == "TRANSIT_TO_RESCUE":
 		var horiz := Vector2(
 			heli_pos.x - rescue_cliff_pos.x,
@@ -492,6 +563,7 @@ func _step_rescue(
 				)
 				radio_message.emit("Medic: Patient strapped in! Reel us up to the skid!")
 	elif stage == "HOIST_PATIENT":
+		_update_medevac_stability(dt, g_load, bank_rate_deg_s)
 		if cable_len_m <= BOARD_CABLE_MAX_M:
 			board_timer_s += dt
 			if board_timer_s >= 0.8:
@@ -506,7 +578,25 @@ func _step_rescue(
 		else:
 			board_timer_s = maxf(board_timer_s - dt, 0.0)
 	elif stage == "TRANSIT_TO_HOSPITAL":
-		_update_comfort(dt, g_load, bank_rate_deg_s, "Keep G-loads gentle for the patient!")
+		_update_medevac_stability(dt, g_load, bank_rate_deg_s)
+		var pad_horiz := Vector2(
+			heli_pos.x - valley_pad_pos.x,
+			heli_pos.z - valley_pad_pos.z
+		).length()
+		if pad_horiz <= LANDING_RADIUS_M and agl_m <= LANDING_AGL_MAX_M:
+			var touchdown_mps := float(telemetry.get("touchdown_speed_mps", absf(heli_vel.y)))
+			if (
+				touchdown_mps > MEDEVAC_ROUGH_TOUCHDOWN_MPS
+				and _touchdown_penalty_cooldown_s <= 0.0
+			):
+				_touchdown_penalty_cooldown_s = 1.5
+				comfort_score = maxf(
+					comfort_score - (touchdown_mps - MEDEVAC_ROUGH_TOUCHDOWN_MPS) * 14.0,
+					0.0
+				)
+				radio_message.emit(
+					"Medic: Rough hospital touchdown (> 2.2 m/s)! Cushion the flare!"
+				)
 		if _is_landed_at_valley(heli_pos, heli_vel, agl_m):
 			_complete_job("Patient delivered safely to Zermatt ambulance pad!")
 
@@ -515,11 +605,8 @@ func _step_heli_ski(
 	dt: float,
 	heli_pos: Vector3,
 	heli_vel: Vector3,
-	agl_m: float,
-	g_load: float,
-	bank_rate_deg_s: float
+	agl_m: float
 ) -> void:
-	_update_comfort(dt, g_load, bank_rate_deg_s, "Skiers feel every bump — fly smoother.")
 	var horiz := Vector2(
 		heli_pos.x - heli_ski_drop_pos.x,
 		heli_pos.z - heli_ski_drop_pos.z
@@ -604,24 +691,41 @@ func _step_avalanche(
 			_complete_job("Avalanche-control mission complete! Slope stabilized.")
 
 
-func _update_comfort(
+func _update_medevac_stability(
 	dt: float,
 	g_load: float,
-	bank_rate_deg_s: float,
-	warning_msg: String
+	bank_rate_deg_s: float
 ) -> void:
 	var g_dev := absf(g_load - 1.0)
 	var b_rate := absf(bank_rate_deg_s)
 	var penalty := 0.0
-	if g_dev > 0.45:
-		penalty += (g_dev - 0.45) * 18.0 * dt
-	if b_rate > 35.0:
-		penalty += (b_rate - 35.0) * 0.35 * dt
+	if g_dev > MEDEVAC_G_DEADBAND:
+		penalty += (g_dev - MEDEVAC_G_DEADBAND) * 18.0 * dt
+	if b_rate > MEDEVAC_BANK_RATE_MAX_DEG_S:
+		penalty += (b_rate - MEDEVAC_BANK_RATE_MAX_DEG_S) * 0.35 * dt
 	if penalty > 0.0:
 		comfort_score = maxf(comfort_score - penalty, 0.0)
 		if _comfort_warn_cooldown_s <= 0.0:
 			_comfort_warn_cooldown_s = 3.5
-			radio_message.emit(warning_msg)
+			radio_message.emit("Keep G-loads gentle (> 1.6 G jolts hurt the patient)!")
+
+
+func _cap_rescue_grade(raw_grade: String, stability_pct: float) -> String:
+	const ORDER := ["S", "A", "B", "C", "D", "F"]
+	var max_grade := "S"
+	if stability_pct < 45.0:
+		max_grade = "D"
+	elif stability_pct < 65.0:
+		max_grade = "C"
+	elif stability_pct < 80.0:
+		max_grade = "B"
+	elif stability_pct < 92.0:
+		max_grade = "A"
+	var raw_idx := ORDER.find(raw_grade)
+	var cap_idx := ORDER.find(max_grade)
+	if raw_idx < 0:
+		return max_grade
+	return ORDER[maxi(raw_idx, cap_idx)]
 
 
 func _is_landed_at_valley(heli_pos: Vector3, heli_vel: Vector3, agl_m: float) -> bool:
@@ -643,20 +747,24 @@ func _complete_job(msg: String) -> void:
 	status = JobStatus.COMPLETED
 	_set_stage("COMPLETED", msg)
 	var summary := damage_tracker.get_summary()
-	var comfort_mult := (
-		clampf(0.5 + 0.5 * (comfort_score / 100.0), 0.5, 1.0)
-		if active_job in [
-			JobType.VIP_SIGHTSEEING,
-			JobType.SIDE_HOIST_RESCUE,
-			JobType.HELI_SKI_DROP,
-		]
-		else 1.0
-	)
+	var score_mult := 1.0
+	var rep_bonus := 0.0
+	if active_job == JobType.VIP_SIGHTSEEING:
+		score_mult = get_vip_tip_multiplier()
+		if vip_thrill_score >= 75.0:
+			rep_bonus = 1.5
+	elif active_job == JobType.SIDE_HOIST_RESCUE:
+		score_mult = clampf(0.5 + 0.5 * (comfort_score / 100.0), 0.5, 1.0)
+		summary["grade"] = _cap_rescue_grade(String(summary.get("grade", "S")), comfort_score)
+
 	var payout := int(round(
-		float(base_payout_chf) * float(summary["payout_multiplier"]) * comfort_mult
+		float(base_payout_chf) * float(summary["payout_multiplier"]) * score_mult
 	))
 	summary["payout_chf"] = payout
 	summary["comfort_score"] = comfort_score
+	summary["vip_thrill_score"] = vip_thrill_score
+	summary["tip_multiplier"] = score_mult
+	summary["reputation_bonus"] = rep_bonus
 	summary["elapsed_s"] = elapsed_s
 	radio_message.emit("%s Payout: %d CHF (Grade %s)" % [msg, payout, summary["grade"]])
 	job_completed.emit(active_job, summary)
@@ -668,6 +776,8 @@ func _fail_job(reason: String) -> void:
 	var summary := damage_tracker.get_summary()
 	summary["payout_chf"] = 0
 	summary["comfort_score"] = comfort_score
+	summary["vip_thrill_score"] = vip_thrill_score
+	summary["reputation_bonus"] = 0.0
 	summary["elapsed_s"] = elapsed_s
 	radio_message.emit(reason)
 	job_failed.emit(active_job, reason, summary)

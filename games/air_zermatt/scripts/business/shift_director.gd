@@ -2,9 +2,10 @@ class_name ShiftDirector
 extends Node
 ## Continuous valley shift state machine, pad turnaround service, and rescue hook (SPEC §9).
 ##
-## Manages FREE_FLIGHT, MORNING_PREP, LIVE_SHIFT (07:00 -> 18:30), and
+## Manages FREE_FLIGHT, MORNING_PREP, LIVE_SHIFT (08:00 -> 18:30), and
 ## EVENING_LEDGER transitions with seamless back-to-back contracts, open-world
-## pad refuel/rig-swap turnarounds, emergency pager interrupts, and crash recovery.
+## pad refuel/rig-swap turnarounds, emergency pager interrupts, 24h night
+## scrambles, and crash recovery.
 
 signal phase_changed(new_phase: int, payload: Dictionary)
 signal shift_clock_updated(hours: float)
@@ -19,9 +20,11 @@ enum Phase {
 	EVENING_LEDGER,
 }
 
-const SHIFT_START_HOURS := 7.0
+const SHIFT_START_HOURS := 8.0
 const SHIFT_END_HOURS := 18.5
 const DEFAULT_TIME_SCALE := 60.0
+const NIGHT_HAZARD_BONUS_MULT := 1.5
+const NIGHT_SCRAMBLE_PRESET_HOURS := [21.75, 1.5, 5.5]
 
 const PAD_MAX_GROUNDSPEED_MPS := 1.4
 const PAD_MAX_AGL_M := 2.2
@@ -48,6 +51,9 @@ var active_fuel_capacity_kg: float = 426.0
 var remaining_airworthy_ships: int = 1
 var standby_rescue_crew: bool = false
 var standby_crew_label: String = ""
+var side_hoist_owned: bool = false
+var is_night_scramble: bool = false
+var searchlight_requested: bool = false
 
 var pad_service_available: bool = false
 var active_pad_id: String = ""
@@ -93,10 +99,20 @@ func get_rescue_controller() -> RescueInterruptController:
 	return rescue_controller
 
 
+func _is_rescue_capable() -> bool:
+	return (
+		side_hoist_owned
+		or active_rig_id == ShiftContractBoard.RIG_SIDE_HOIST
+		or standby_rescue_crew
+	)
+
+
 func enter_free_flight() -> void:
 	_clear_pad_service()
 	_active_contract.clear()
 	deferred_contract_id = ""
+	is_night_scramble = false
+	searchlight_requested = false
 	if rescue_controller != null:
 		rescue_controller.reset_shift_state()
 	phase = Phase.FREE_FLIGHT
@@ -123,6 +139,8 @@ func enter_morning_prep(
 	_clear_pad_service()
 	_active_contract.clear()
 	deferred_contract_id = ""
+	is_night_scramble = false
+	searchlight_requested = false
 	_handled_interrupt_ids.clear()
 	_reset_shift_ledger()
 
@@ -158,7 +176,7 @@ func enter_morning_prep(
 	return manifest
 
 
-func start_live_shift(config: Dictionary = {}) -> bool:
+func _apply_shift_config(config: Dictionary) -> void:
 	if config.has("day_index"):
 		day_index = maxi(int(config["day_index"]), 1)
 	if config.has("aircraft_id"):
@@ -175,6 +193,10 @@ func start_live_shift(config: Dictionary = {}) -> bool:
 		standby_rescue_crew = bool(config["standby_rescue_crew"])
 	if config.has("standby_crew_label"):
 		standby_crew_label = String(config["standby_crew_label"])
+	if config.has("side_hoist_owned"):
+		side_hoist_owned = bool(config["side_hoist_owned"])
+	elif active_rig_id == ShiftContractBoard.RIG_SIDE_HOIST:
+		side_hoist_owned = true
 	if config.has("time_scale"):
 		time_scale = maxf(float(config["time_scale"]), 0.0)
 	if config.has("reputations") and config["reputations"] is Dictionary:
@@ -186,7 +208,11 @@ func start_live_shift(config: Dictionary = {}) -> bool:
 		_heliport_pos = config["heliport_pos"] as Vector3
 		_register_default_pads()
 	if config.has("staging_pads") and config["staging_pads"] is Array:
-		register_pads(config["staging_pads"] as Array, true)
+		_register_pads(config["staging_pads"] as Array, true)
+
+
+func start_live_shift(config: Dictionary = {}) -> bool:
+	_apply_shift_config(config)
 
 	if remaining_airworthy_ships <= 0:
 		return false
@@ -197,6 +223,8 @@ func start_live_shift(config: Dictionary = {}) -> bool:
 	_reset_shift_ledger()
 	_active_contract.clear()
 	deferred_contract_id = ""
+	is_night_scramble = false
+	searchlight_requested = false
 	_handled_interrupt_ids.clear()
 	shift_clock_hours = clampf(
 		float(config.get("start_hours", SHIFT_START_HOURS)),
@@ -213,6 +241,8 @@ func start_live_shift(config: Dictionary = {}) -> bool:
 		"rig_id": active_rig_id,
 		"fuel_kg": active_fuel_kg,
 		"clock_hours": shift_clock_hours,
+		"is_night_scramble": false,
+		"searchlight_enabled": false,
 	})
 
 	var initial_id := String(config.get("initial_contract_id", ""))
@@ -221,7 +251,66 @@ func start_live_shift(config: Dictionary = {}) -> bool:
 	return true
 
 
-func register_pads(pad_entries: Array, keep_heliport: bool = true) -> void:
+func start_night_emergency_scramble(
+	hour_of_day: float = 21.75,
+	config: Dictionary = {}
+) -> Dictionary:
+	_apply_shift_config(config)
+	if remaining_airworthy_ships <= 0:
+		return {"ok": false, "reason": "No airworthy ship available for night scramble."}
+
+	active_rig_id = ShiftContractBoard.RIG_SIDE_HOIST
+	side_hoist_owned = true
+	is_night_scramble = true
+	searchlight_requested = true
+
+	var resolved_hour := fposmod(
+		hour_of_day if hour_of_day >= 0.0 else float(NIGHT_SCRAMBLE_PRESET_HOURS[0]),
+		24.0
+	)
+	_reset_shift_ledger()
+	_active_contract.clear()
+	deferred_contract_id = ""
+	_handled_interrupt_ids.clear()
+	shift_clock_hours = resolved_hour
+	_clear_pad_service()
+
+	var rc := get_rescue_controller()
+	rc.configure(day_index, config.get("landmarks", []), _heliport_pos)
+	var rescue_rep := float(reputations.get(ShiftContractBoard.PILLAR_RESCUE, 0.0))
+	var scramble_contract := rc.build_night_scramble_contract(
+		rescue_rep,
+		NIGHT_HAZARD_BONUS_MULT,
+		config.get("site_override", {})
+	)
+
+	phase = Phase.LIVE_SHIFT
+	shift_clock_updated.emit(shift_clock_hours)
+	phase_changed.emit(phase, {
+		"day_index": day_index,
+		"aircraft_id": active_aircraft_id,
+		"rig_id": active_rig_id,
+		"fuel_kg": active_fuel_kg,
+		"clock_hours": shift_clock_hours,
+		"is_night_scramble": true,
+		"searchlight_enabled": true,
+	})
+	activate_contract(scramble_contract)
+
+	var heli_val: Variant = config.get("heli_body", null)
+	if heli_val != null and is_instance_valid(heli_val):
+		(heli_val as Object).set("searchlight_enabled", true)
+
+	return {
+		"ok": true,
+		"clock_hours": shift_clock_hours,
+		"night_hazard_bonus_mult": NIGHT_HAZARD_BONUS_MULT,
+		"searchlight_enabled": true,
+		"contract": get_active_contract(),
+	}
+
+
+func _register_pads(pad_entries: Array, keep_heliport: bool = true) -> void:
 	var next_pads: Array[Dictionary] = []
 	if keep_heliport:
 		next_pads.append({"id": "valley_heliport", "pos": _heliport_pos})
@@ -241,16 +330,19 @@ func step_shift(dt: float, telemetry: Dictionary = {}) -> void:
 		return
 
 	var delta_hours := (dt * time_scale) / 3600.0
-	shift_clock_hours = minf(shift_clock_hours + delta_hours, SHIFT_END_HOURS)
+	if is_night_scramble:
+		shift_clock_hours = fposmod(shift_clock_hours + delta_hours, 24.0)
+	else:
+		shift_clock_hours = minf(shift_clock_hours + delta_hours, SHIFT_END_HOURS)
 	shift_clock_updated.emit(shift_clock_hours)
 
 	_update_pad_service(telemetry)
 
 	if auto_interrupts_enabled and rescue_controller != null:
 		var rescue_rep := float(reputations.get(ShiftContractBoard.PILLAR_RESCUE, 0.0))
-		rescue_controller.update_shift_time(dt * time_scale, true, rescue_rep)
+		rescue_controller.update_shift_time(dt, _is_rescue_capable(), rescue_rep)
 
-	if shift_clock_hours >= SHIFT_END_HOURS and _active_contract.is_empty():
+	if not is_night_scramble and shift_clock_hours >= SHIFT_END_HOURS and _active_contract.is_empty():
 		end_shift("shift_cutoff_reached")
 
 
@@ -325,6 +417,8 @@ func service_swap_rig_on_pad(new_rig_id: String) -> Dictionary:
 
 	var prev_rig := active_rig_id
 	active_rig_id = new_rig_id
+	if new_rig_id == ShiftContractBoard.RIG_SIDE_HOIST:
+		side_hoist_owned = true
 	return {
 		"ok": true,
 		"pad_id": active_pad_id,
@@ -373,14 +467,15 @@ func complete_active_contract(outcome: Dictionary = {}) -> Dictionary:
 	var comfort_mult := float(outcome.get("comfort_multiplier", 1.0))
 	var payout_chf := int(outcome.get(
 		"payout_chf",
-		int(round(float(base_payout) * clampf(mult, 0.0, 1.5) * clampf(comfort_mult, 0.5, 1.2)))
+		int(round(float(base_payout) * clampf(mult, 0.0, 1.5) * clampf(comfort_mult, 0.5, 1.25)))
 	))
 	var grade := String(outcome.get("grade", "S"))
 	var pillar := String(_active_contract.get(
 		"reputation_pillar",
 		ShiftContractBoard.PILLAR_TOURISM
 	))
-	var rep_gain := float(outcome.get("reputation_delta", _rep_gain_for_grade(grade)))
+	var rep_bonus := float(outcome.get("reputation_bonus", 0.0))
+	var rep_gain := float(outcome.get("reputation_delta", _rep_gain_for_grade(grade))) + rep_bonus
 
 	_apply_reputation_delta(pillar, rep_gain)
 	contract_board.mark_contract_status(cid, ShiftContractBoard.STATUS_COMPLETED)
@@ -402,7 +497,7 @@ func complete_active_contract(outcome: Dictionary = {}) -> Dictionary:
 	_active_contract.clear()
 	contract_finished.emit(result)
 
-	if shift_clock_hours >= SHIFT_END_HOURS and phase == Phase.LIVE_SHIFT:
+	if not is_night_scramble and shift_clock_hours >= SHIFT_END_HOURS and phase == Phase.LIVE_SHIFT:
 		end_shift("shift_cutoff_reached")
 	return result
 
@@ -416,7 +511,7 @@ func fail_active_contract(reason: String, dmg_summary: Dictionary = {}) -> Dicti
 		"reputation_pillar",
 		ShiftContractBoard.PILLAR_TOURISM
 	))
-	var rep_delta := -2.5
+	var rep_delta := 0.0 if bool(_active_contract.get("risk_free", false)) else -2.5
 	_apply_reputation_delta(pillar, rep_delta)
 	contract_board.mark_contract_status(cid, ShiftContractBoard.STATUS_FAILED)
 	_ledger["contracts_failed"] = int(_ledger["contracts_failed"]) + 1

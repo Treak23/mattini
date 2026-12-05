@@ -277,7 +277,7 @@ func test_shift_director_full_shift_loop_pad_service_and_crash_modes() -> void:
 	assert_eq(int(ff_crash["repair_cost_chf"]), 0)
 	assert_eq(director.phase, ShiftDirector.Phase.FREE_FLIGHT)
 
-	# 2. MORNING_PREP -> LIVE_SHIFT at 07:00
+	# 2. MORNING_PREP -> LIVE_SHIFT at 08:00
 	var landmarks := _sample_zermatt_landmarks()
 	var heliport_pos := Vector3(1371.0, 1620.0, -1574.0)
 	var manifest := director.enter_morning_prep(
@@ -287,7 +287,7 @@ func test_shift_director_full_shift_loop_pad_service_and_crash_modes() -> void:
 		heliport_pos
 	)
 	assert_eq(director.phase, ShiftDirector.Phase.MORNING_PREP)
-	assert_almost_eq(director.shift_clock_hours, 7.0, 0.001)
+	assert_almost_eq(director.shift_clock_hours, 8.0, 0.001)
 	assert_gte(manifest.size(), 4)
 
 	var started := director.start_live_shift({
@@ -308,7 +308,7 @@ func test_shift_director_full_shift_loop_pad_service_and_crash_modes() -> void:
 	assert_false(c1.is_empty())
 	assert_true(director.has_active_contract())
 	director.step_shift(30.0, {"heli_pos": heliport_pos + Vector3(0.0, 300.0, 0.0), "agl_m": 300.0})
-	assert_almost_eq(director.shift_clock_hours, 7.5, 0.01)
+	assert_almost_eq(director.shift_clock_hours, 8.5, 0.01)
 	assert_false(director.pad_service_available)
 
 	var out1 := director.complete_active_contract({"payout_multiplier": 1.0, "grade": "S"})
