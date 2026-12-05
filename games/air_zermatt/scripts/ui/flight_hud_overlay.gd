@@ -17,6 +17,7 @@ var follow_cam_altimeter_enabled: bool = true
 var terrain_height_query: Callable = Callable()
 
 var _pill: PanelContainer
+var _caution_label: Label
 var _alt_label: Label
 var _radar_label: Label
 var _ias_label: Label
@@ -29,6 +30,9 @@ var _nav_target_pos: Vector3 = Vector3.ZERO
 var _nav_site_name: String = ""
 var _passenger_mode: String = ""
 var _passenger_pct: float = 0.0
+var _caution_message: String = ""
+var _caution_remaining_s: float = 0.0
+var _caution_critical: bool = false
 var _last_telemetry: Dictionary = {}
 
 
@@ -95,6 +99,45 @@ func get_passenger_metric_label() -> Label:
 	return _passenger_label
 
 
+func show_caution_banner(
+	message: String,
+	duration_s: float = 3.0,
+	is_critical: bool = false,
+) -> void:
+	var clean_msg := message.strip_edges()
+	if clean_msg.is_empty() or duration_s <= 0.0:
+		_caution_message = ""
+		_caution_remaining_s = 0.0
+		_caution_critical = false
+	else:
+		_caution_message = clean_msg
+		_caution_remaining_s = duration_s
+		_caution_critical = is_critical or ("TORQUE" in clean_msg.to_upper())
+	_refresh_caution_banner()
+	_refresh_nav_layout()
+
+
+func get_caution_banner_label() -> Label:
+	return _caution_label
+
+
+func is_caution_banner_active() -> bool:
+	return _caution_remaining_s > 0.0 and not _caution_message.is_empty()
+
+
+func _refresh_caution_banner() -> void:
+	if _caution_label == null:
+		return
+	var active := is_caution_banner_active()
+	_caution_label.visible = active
+	_caution_label.text = _caution_message if active else ""
+	if active:
+		_caution_label.add_theme_color_override(
+			"font_color",
+			COLOR_RED if _caution_critical else COLOR_AMBER,
+		)
+
+
 func _refresh_passenger_readout() -> void:
 	if _passenger_label == null:
 		return
@@ -120,7 +163,14 @@ func _refresh_passenger_readout() -> void:
 		_passenger_label.add_theme_color_override("font_color", pcol)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _caution_remaining_s > 0.0:
+		_caution_remaining_s = maxf(_caution_remaining_s - maxf(delta, 0.0), 0.0)
+		if _caution_remaining_s <= 0.0:
+			_caution_message = ""
+			_caution_critical = false
+			_refresh_caution_banner()
+			_refresh_nav_layout()
 	if camera_rig != null and camera_rig.current_mode != camera_mode:
 		set_camera_mode(camera_rig.current_mode)
 	if visible and target_heli != null:
@@ -256,12 +306,15 @@ func _refresh_nav_layout() -> void:
 	if _pill == null:
 		return
 	var has_pax := not _passenger_mode.is_empty()
-	_pill.offset_left = -356.0 if _nav_active else -316.0
+	var has_caution := is_caution_banner_active()
+	_pill.offset_left = -356.0 if (_nav_active or has_caution) else -316.0
 	var top_h := 92.0
 	if _nav_active:
 		top_h += 26.0
 	if has_pax:
 		top_h += 26.0
+	if has_caution:
+		top_h += 24.0
 	_pill.offset_top = -top_h
 	_pill.offset_right = -20.0
 	_pill.offset_bottom = -20.0
@@ -269,6 +322,8 @@ func _refresh_nav_layout() -> void:
 		_nav_label.visible = _nav_active
 	if _passenger_label != null:
 		_passenger_label.visible = has_pax
+	if _caution_label != null:
+		_caution_label.visible = has_caution
 
 
 func _update_visibility() -> void:
@@ -310,6 +365,12 @@ func _build_ui() -> void:
 	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pill.add_child(vbox)
 
+	_caution_label = _make_readout_label("CautionBannerLabel", "")
+	_caution_label.add_theme_font_size_override("font_size", 12)
+	_caution_label.add_theme_color_override("font_color", COLOR_AMBER)
+	_caution_label.visible = false
+	vbox.add_child(_caution_label)
+
 	var grid := GridContainer.new()
 	grid.name = "HudGrid"
 	grid.columns = 2
@@ -339,6 +400,7 @@ func _build_ui() -> void:
 	_passenger_label.visible = false
 	vbox.add_child(_passenger_label)
 
+	_refresh_caution_banner()
 	_refresh_passenger_readout()
 	_refresh_nav_layout()
 	_update_nav_readout(_last_telemetry)
