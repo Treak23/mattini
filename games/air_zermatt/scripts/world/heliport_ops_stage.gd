@@ -25,11 +25,18 @@ const WORKSHOP_SLOTS := [
 var _heliport_pos: Vector3 = ProvingGroundBuilder.VALLEY_PAD_POS
 var _brand: BrandCatalog = null
 var _stage_mat: StandardMaterial3D = null
+var _marker_emissive_mat: StandardMaterial3D = null
+var _floodlight_emissive_mat: StandardMaterial3D = null
 
 var _compound_root: Node3D = null
 var _parked_fleet_root: Node3D = null
 var _parked_nodes: Dictionary = {}
 var _workshop_active_markers: Node3D = null
+var _snow_dressing_root: Node3D = null
+var _floodlights: Array[SpotLight3D] = []
+var _snowline_elevation_m: float = 2950.0
+var _winter_amount: float = 0.0
+var _night_factor: float = 0.0
 
 
 func configure_stage(heliport_pos: Vector3, brand: BrandCatalog = null) -> void:
@@ -52,6 +59,11 @@ func configure_stage(heliport_pos: Vector3, brand: BrandCatalog = null) -> void:
 	_build_fuel_bowser(_compound_root, Vector3(-12.2, 0.06, 7.5))
 	_build_staged_rigging_props(_compound_root)
 	_build_workshop_bay(_compound_root, Vector3(19.0, 0.08, 13.0))
+	_build_fato_perimeter_markers(_compound_root)
+	_build_hangar_floodlights(_compound_root)
+	_build_snow_dressing(_compound_root)
+	set_season_snowline(_snowline_elevation_m, _winter_amount)
+	set_night_factor(_night_factor)
 
 
 func update_parked_fleet(fleet_state: Dictionary, active_aircraft_id: String) -> void:
@@ -130,8 +142,8 @@ func get_stage_camera_transform(view_id: String) -> Dictionary:
 
 	match view_id:
 		"title":
-			cam_offset = Vector3(-18.0, 7.5, 22.0)
-			look_offset = Vector3(-5.0, 3.0, -8.0)
+			cam_offset = Vector3(7.5, 3.8, -14.5)
+			look_offset = Vector3(-22.0, 6.2, 14.0)
 			fov = float(VIEW_FOVS["title"])
 		"loadout":
 			cam_offset = Vector3(8.5, 3.2, -9.5)
@@ -167,6 +179,40 @@ func _collect_fleet_ids(fleet_state: Dictionary) -> Array[String]:
 	return ids
 
 
+func set_season_snowline(elev_m: float, winter_amount: float) -> void:
+	_snowline_elevation_m = elev_m
+	_winter_amount = clampf(winter_amount, 0.0, 1.0)
+	if _snow_dressing_root != null and is_instance_valid(_snow_dressing_root):
+		var show_snow := _winter_amount > 0.05 and _heliport_pos.y >= _snowline_elevation_m - 60.0
+		_snow_dressing_root.visible = show_snow
+		if show_snow:
+			_snow_dressing_root.scale = Vector3(1.0, clampf(_winter_amount, 0.3, 1.0), 1.0)
+
+
+func set_night_factor(nf: float) -> void:
+	_night_factor = clampf(nf, 0.0, 1.0)
+	var energy := lerpf(2.4, 6.8, _night_factor)
+	for spot in _floodlights:
+		if spot != null and is_instance_valid(spot):
+			spot.light_energy = energy
+	if _floodlight_emissive_mat != null:
+		_floodlight_emissive_mat.emission_energy_multiplier = lerpf(1.2, 4.0, _night_factor)
+	if _marker_emissive_mat != null:
+		_marker_emissive_mat.emission_energy_multiplier = lerpf(1.0, 2.8, _night_factor)
+
+
+func get_floodlights() -> Array[SpotLight3D]:
+	return _floodlights
+
+
+func is_snow_dressing_visible() -> bool:
+	return (
+		_snow_dressing_root != null
+		and is_instance_valid(_snow_dressing_root)
+		and _snow_dressing_root.visible
+	)
+
+
 func _clear_compound() -> void:
 	_clear_parked_fleet()
 	if _compound_root != null and is_instance_valid(_compound_root):
@@ -176,6 +222,8 @@ func _clear_compound() -> void:
 		_parked_fleet_root.queue_free()
 		_parked_fleet_root = null
 	_workshop_active_markers = null
+	_snow_dressing_root = null
+	_floodlights.clear()
 
 
 func _clear_parked_fleet() -> void:
@@ -422,6 +470,147 @@ func _build_workshop_bay(parent: Node3D, center: Vector3) -> void:
 	bay_inst.name = "WorkshopBayMesh"
 	bay_inst.mesh = _commit_srgb_mesh(st)
 	bay.add_child(bay_inst)
+
+
+func _build_fato_perimeter_markers(parent: Node3D) -> void:
+	var markers_root := Node3D.new()
+	markers_root.name = "FatoPerimeterMarkers"
+	parent.add_child(markers_root)
+
+	if _marker_emissive_mat == null:
+		_marker_emissive_mat = StandardMaterial3D.new()
+		_marker_emissive_mat.albedo_color = Color(0.24, 0.96, 0.44, 1.0)
+		_marker_emissive_mat.emission_enabled = true
+		_marker_emissive_mat.emission = Color(0.24, 0.96, 0.44, 1.0)
+		_marker_emissive_mat.emission_energy_multiplier = 1.4
+		_marker_emissive_mat.roughness = 0.3
+
+	var st_bezel := H125MeshBuilder._begin_flat_st()
+	var st_lens := H125MeshBuilder._begin_flat_st()
+	var bezel_col := Color(0.14, 0.16, 0.19, 1.0)
+	var lens_col := Color(0.32, 0.98, 0.48, 1.0)
+	var edge := 12.6
+	var offsets := [-8.5, 0.0, 8.5]
+	var pts: Array[Vector3] = []
+	for off in offsets:
+		pts.append(Vector3(off, 0.07, -edge))
+		pts.append(Vector3(off, 0.07, edge))
+		pts.append(Vector3(-edge, 0.07, off))
+		pts.append(Vector3(edge, 0.07, off))
+	for pt in pts:
+		H125MeshBuilder._add_box(st_bezel, pt, Vector3(0.42, 0.04, 0.42), bezel_col)
+		H125MeshBuilder._add_box(
+			st_lens, pt + Vector3(0.0, 0.02, 0.0), Vector3(0.22, 0.03, 0.22), lens_col
+		)
+
+	var bezel_inst := MeshInstance3D.new()
+	bezel_inst.name = "FatoBezelMesh"
+	bezel_inst.mesh = _commit_srgb_mesh(st_bezel)
+	markers_root.add_child(bezel_inst)
+
+	st_lens.generate_normals()
+	var lens_mesh := st_lens.commit()
+	lens_mesh.surface_set_material(0, _marker_emissive_mat)
+	var lens_inst := MeshInstance3D.new()
+	lens_inst.name = "FatoLensMesh"
+	lens_inst.mesh = lens_mesh
+	markers_root.add_child(lens_inst)
+
+
+func _build_hangar_floodlights(parent: Node3D) -> void:
+	var lights_root := Node3D.new()
+	lights_root.name = "HangarFloodlights"
+	parent.add_child(lights_root)
+
+	if _floodlight_emissive_mat == null:
+		_floodlight_emissive_mat = StandardMaterial3D.new()
+		_floodlight_emissive_mat.albedo_color = Color(1.0, 0.92, 0.78, 1.0)
+		_floodlight_emissive_mat.emission_enabled = true
+		_floodlight_emissive_mat.emission = Color(1.0, 0.85, 0.60, 1.0)
+		_floodlight_emissive_mat.emission_energy_multiplier = 1.6
+		_floodlight_emissive_mat.roughness = 0.2
+
+	var st_housing := H125MeshBuilder._begin_flat_st()
+	var st_lamp := H125MeshBuilder._begin_flat_st()
+	var slate := _brand.slate_dark if _brand != null else Color(0.14, 0.16, 0.19, 1.0)
+	var lamp_col := Color(1.0, 0.92, 0.78, 1.0)
+
+	var configs := [
+		{"pos": Vector3(11.9, 6.2, -13.5), "target": Vector3(-2.0, 0.2, -2.0)},
+		{"pos": Vector3(11.9, 6.2, -10.0), "target": Vector3(0.0, 0.2, 0.5)},
+		{"pos": Vector3(11.9, 6.2, -6.5), "target": Vector3(-4.0, 0.2, 8.0)},
+		{"pos": Vector3(14.6, 4.9, 13.0), "target": Vector3(19.0, 0.2, 16.0)},
+	]
+
+	for i in configs.size():
+		var cfg: Dictionary = configs[i]
+		var pos: Vector3 = cfg["pos"] as Vector3
+		var target: Vector3 = cfg["target"] as Vector3
+		H125MeshBuilder._add_box(st_housing, pos, Vector3(0.45, 0.28, 0.65), slate)
+		H125MeshBuilder._add_box(
+			st_lamp, pos + Vector3(-0.14, -0.06, 0.0), Vector3(0.14, 0.18, 0.52), lamp_col
+		)
+
+		var spot := SpotLight3D.new()
+		spot.name = "ApronFloodlight_%d" % i
+		spot.position = pos
+		spot.light_color = Color(1.0, 0.84, 0.62)
+		spot.light_energy = 2.6
+		spot.spot_range = 34.0
+		spot.spot_attenuation = 1.2
+		spot.spot_angle = 54.0
+		spot.spot_angle_attenuation = 1.15
+		spot.shadow_enabled = false
+		spot.basis = Basis.looking_at((target - pos).normalized(), Vector3.UP)
+		lights_root.add_child(spot)
+		_floodlights.append(spot)
+
+	var housing_inst := MeshInstance3D.new()
+	housing_inst.name = "FloodlightHousingsMesh"
+	housing_inst.mesh = _commit_srgb_mesh(st_housing)
+	lights_root.add_child(housing_inst)
+
+	st_lamp.generate_normals()
+	var lamp_mesh := st_lamp.commit()
+	lamp_mesh.surface_set_material(0, _floodlight_emissive_mat)
+	var lamp_inst := MeshInstance3D.new()
+	lamp_inst.name = "FloodlightLampsMesh"
+	lamp_inst.mesh = lamp_mesh
+	lights_root.add_child(lamp_inst)
+
+
+func _build_snow_dressing(parent: Node3D) -> void:
+	_snow_dressing_root = Node3D.new()
+	_snow_dressing_root.name = "ApronSnowDressing"
+	_snow_dressing_root.visible = false
+	parent.add_child(_snow_dressing_root)
+
+	var st := H125MeshBuilder._begin_flat_st()
+	var snow_col := Color(0.92, 0.95, 0.99, 1.0)
+	var snow_shadow := Color(0.84, 0.90, 0.97, 1.0)
+
+	# Plowed snow berms around outer FATO perimeter (clear of central |x|<=10, |z|<=10 pad)
+	H125MeshBuilder._add_box(st, Vector3(0.0, 0.22, -13.6), Vector3(26.0, 0.36, 0.9), snow_col)
+	H125MeshBuilder._add_box(st, Vector3(0.0, 0.22, 13.6), Vector3(26.0, 0.36, 0.9), snow_col)
+	H125MeshBuilder._add_box(st, Vector3(-13.6, 0.22, 0.0), Vector3(0.9, 0.36, 26.0), snow_col)
+	H125MeshBuilder._add_box(st, Vector3(13.6, 0.22, 0.0), Vector3(0.9, 0.36, 26.0), snow_shadow)
+
+	# Snow banks around secondary parking aprons and workshop edges
+	for slot in PARKING_SLOTS:
+		var pos: Vector3 = slot["pos"] as Vector3
+		H125MeshBuilder._add_box(
+			st, Vector3(pos.x, 0.20, pos.z + 4.3), Vector3(8.6, 0.30, 0.75), snow_col
+		)
+		H125MeshBuilder._add_box(
+			st, Vector3(pos.x - 4.3, 0.20, pos.z), Vector3(0.75, 0.30, 8.2), snow_shadow
+		)
+	H125MeshBuilder._add_box(st, Vector3(19.0, 5.06, 13.0), Vector3(9.8, 0.18, 7.6), snow_col)
+	H125MeshBuilder._add_box(st, Vector3(20.0, 7.95, -10.0), Vector3(16.8, 0.22, 14.8), snow_col)
+
+	var inst := MeshInstance3D.new()
+	inst.name = "ApronSnowDressingMesh"
+	inst.mesh = _commit_srgb_mesh(st)
+	_snow_dressing_root.add_child(inst)
 
 
 func _commit_srgb_mesh(st: SurfaceTool) -> ArrayMesh:

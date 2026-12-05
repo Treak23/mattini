@@ -18,12 +18,12 @@ const PRESETS := {
 		"wind_gust_mult": 1.0,
 	},
 	SEASON_EARLY_WINTER: {
-		"snowline_elevation_m": 2200.0,
+		"snowline_elevation_m": 1850.0,
 		"winter_amount": 0.55,
 		"wind_gust_mult": 1.15,
 	},
 	SEASON_DEEP_WINTER: {
-		"snowline_elevation_m": 1520.0,
+		"snowline_elevation_m": 900.0,
 		"winter_amount": 1.0,
 		"wind_gust_mult": 1.30,
 	},

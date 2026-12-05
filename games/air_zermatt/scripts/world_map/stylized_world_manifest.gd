@@ -14,12 +14,16 @@ const MESH_FORMAT := "mesh-rgba-f32-u32-le"
 const MESH_LEGACY_FORMAT := "mesh-f32-u32-le"
 const CHALET_MESH_FORMAT := "mesh-chalet-f32-u32-le"
 const WATER_MESH_FORMAT := "mesh-water-f32-u32-le"
+const PISTE_MESH_FORMAT := "mesh-piste-f32-u32-le"
+const PISTE_MARKERS_FORMAT := "stylized-piste-markers-f32x4-le"
 const TREES_FORMAT := "stylized-trees-f32x4-le"
 const MESH_VERTEX_BYTES := 16
 const CHALET_VERTEX_BYTES := 24
 const WATER_VERTEX_BYTES := 24
+const PISTE_VERTEX_BYTES := 24
 const MESH_TRIANGLE_BYTES := 12
 const TREE_RECORD_BYTES := 16
+const PISTE_MARKER_RECORD_BYTES := 16
 const DEFAULT_COL_SIDE := 501
 const DEFAULT_COL_SPACING_M := 10.0
 const CRS := {"horizontal": "EPSG:2056", "vertical": "EPSG:5728"}
@@ -44,6 +48,10 @@ var cable_marker_positions: PackedVector3Array = PackedVector3Array()
 var trees: Dictionary = {}
 var landmarks: Array = []
 var transit: Dictionary = {}
+var pistes: Dictionary = {}
+var piste_chunks: Array = []
+var piste_map_polylines: Array = []
+var piste_markers: Dictionary = {}
 
 
 ## 64-bit LV95 <-> Godot local coordinate frame parsed from `manifest.world`.
@@ -192,7 +200,11 @@ static func read_mesh_bin(
 	var fmt := String(entry.get("format", format_hint))
 	var data := FileAccess.get_file_as_bytes(full_path)
 
-	var is_24 := fmt == CHALET_MESH_FORMAT or fmt == WATER_MESH_FORMAT
+	var is_24 := (
+		fmt == CHALET_MESH_FORMAT
+		or fmt == WATER_MESH_FORMAT
+		or fmt == PISTE_MESH_FORMAT
+	)
 	if not is_24 and fmt.is_empty():
 		is_24 = data.size() == vertices * WATER_VERTEX_BYTES + triangles * MESH_TRIANGLE_BYTES
 	var vert_bytes := WATER_VERTEX_BYTES if is_24 else MESH_VERTEX_BYTES
@@ -297,6 +309,21 @@ static func read_trees_bin(folder: String, trees_block: Dictionary) -> PackedFlo
 	return data.to_float32_array()
 
 
+## Reads `piste_markers.bin` (`<4f`: x, y, z, difficulty_f32) into a PackedFloat32Array.
+static func read_piste_markers_bin(
+	folder: String, markers_block: Dictionary
+) -> PackedFloat32Array:
+	var count := int(markers_block.get("count", 0))
+	if count <= 0:
+		return PackedFloat32Array()
+	var full_path := folder.path_join(String(markers_block.get("file", "")))
+	var data := FileAccess.get_file_as_bytes(full_path)
+	if data.size() != count * PISTE_MARKER_RECORD_BYTES:
+		push_error("StylizedWorldManifest: %s byte size mismatch" % full_path)
+		return PackedFloat32Array()
+	return data.to_float32_array()
+
+
 func _load(path: String, verify_hashes: bool) -> String:
 	var text := FileAccess.get_file_as_string(path)
 	if text.is_empty():
@@ -325,6 +352,10 @@ func _load(path: String, verify_hashes: bool) -> String:
 	roads_rivers_format = MESH_FORMAT
 	transit.clear()
 	buildings_format = MESH_FORMAT
+	pistes.clear()
+	piste_chunks.clear()
+	piste_map_polylines.clear()
+	piste_markers.clear()
 	var steps := [
 		_load_terrain(root.get("terrain"), verify_hashes),
 		_load_surroundings(root.get("surroundings"), verify_hashes),
@@ -335,6 +366,8 @@ func _load(path: String, verify_hashes: bool) -> String:
 		_load_trees(root.get("trees"), verify_hashes),
 		_load_landmarks(root.get("landmarks")),
 		_load_transit(root.get("transit")),
+		_load_pistes(root.get("pistes"), verify_hashes),
+		_load_piste_markers(root.get("piste_markers"), verify_hashes),
 	]
 	var out_err := ""
 	for step_err: String in steps:
@@ -543,11 +576,72 @@ func _load_transit(block: Variant) -> String:
 	if typeof(block) != TYPE_DICTIONARY:
 		return "transit must be an object or null"
 	var d: Dictionary = block
-	for key in ["rail_routes", "gondola_routes", "pendelbahn_routes"]:
-		if d.has(key) and typeof(d[key]) != TYPE_ARRAY:
+	for key in [
+		"rail_routes",
+		"gondola_routes",
+		"pendelbahn_routes",
+		"tricable_3s_routes",
+		"chairlift_routes",
+	]:
+		if d.has(key) and d[key] != null and typeof(d[key]) != TYPE_ARRAY:
 			return "transit.%s must be an array" % key
 	transit = d.duplicate(true)
 	return ""
+
+
+func _load_pistes(block: Variant, verify_hashes: bool) -> String:
+	if block == null:
+		pistes.clear()
+		piste_chunks.clear()
+		piste_map_polylines.clear()
+		return ""
+	if typeof(block) != TYPE_DICTIONARY:
+		return "pistes must be an object or null"
+	var b: Dictionary = block
+	var fmt := String(b.get("format", ""))
+	if fmt != PISTE_MESH_FORMAT:
+		return "pistes.format must be %s" % PISTE_MESH_FORMAT
+	var err := _load_mesh_group_with_stride(
+		"pistes", b, piste_chunks, verify_hashes, PISTE_VERTEX_BYTES
+	)
+	if not err.is_empty():
+		return err
+	var raw_polys: Variant = b.get("map_polylines", [])
+	if raw_polys != null and typeof(raw_polys) != TYPE_ARRAY:
+		return "pistes.map_polylines must be an array"
+	piste_map_polylines = (raw_polys as Array).duplicate(true) if raw_polys is Array else []
+	pistes = b.duplicate(true)
+	return ""
+
+
+func _load_piste_markers(block: Variant, verify_hashes: bool) -> String:
+	if block == null:
+		piste_markers.clear()
+		return ""
+	if typeof(block) != TYPE_DICTIONARY:
+		return "piste_markers must be an object or null"
+	var b: Dictionary = block
+	var err := ""
+	if typeof(b.get("format")) != TYPE_STRING or String(b["format"]) != PISTE_MARKERS_FORMAT:
+		err = "piste_markers.format must be %s" % PISTE_MARKERS_FORMAT
+	elif not _is_nonneg_int(b.get("count")):
+		err = "piste_markers.count must be >= 0"
+	elif not _is_plain_rel_path(b.get("file")):
+		err = "piste_markers.file invalid"
+	elif not _is_sha256_hex(b.get("sha256")):
+		err = "piste_markers.sha256 invalid"
+	else:
+		var expected_size := int(b["count"]) * PISTE_MARKER_RECORD_BYTES
+		err = _verify_file_bytes_and_hash(
+			"piste_markers",
+			String(b["file"]),
+			expected_size,
+			String(b["sha256"]),
+			verify_hashes,
+		)
+		if err.is_empty():
+			piste_markers = b.duplicate(true)
+	return err
 
 
 func _parse_one_landmark(item: Variant, i: int) -> String:
@@ -698,13 +792,15 @@ func _verify_file_bytes_and_hash(
 
 
 static func _is_supported_mesh_format(
-	fmt: String, allow_chalet: bool, allow_water: bool = false
+	fmt: String, allow_chalet: bool, allow_water: bool = false, allow_piste: bool = false
 ) -> bool:
 	if fmt == MESH_FORMAT or fmt == MESH_LEGACY_FORMAT:
 		return true
 	if allow_chalet and fmt == CHALET_MESH_FORMAT:
 		return true
-	return allow_water and fmt == WATER_MESH_FORMAT
+	if allow_water and fmt == WATER_MESH_FORMAT:
+		return true
+	return allow_piste and fmt == PISTE_MESH_FORMAT
 
 
 static func _is_finite_num(value: Variant) -> bool:

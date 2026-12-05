@@ -10,19 +10,46 @@ extends RefCounted
 const HELIPORT_HQ_GLB_PATH := "res://assets/models/world/heliport_zermatt_hq.glb"
 
 
-## Builds a flat-shaded low-poly conifer (2 stacked 6-sided cones + trunk) tinted
-## at runtime via `INSTANCE_COLOR` (white foliage vertices so instance tint drives colour).
+## Builds a flat-shaded slender 5-whorl Alpine spruce/larch `ArrayMesh` (1.0 m tall unit)
+## tinted at runtime via `INSTANCE_COLOR` (white foliage vertices so instance tint drives colour).
 static func build_tree_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
-	var trunk_col := Color(0.36, 0.24, 0.14, 1.0)
+	var trunk_col := Color(0.34, 0.22, 0.13, 1.0)
 	var foliage_col := Color(1.0, 1.0, 1.0, 1.0)
 	var sides := 6
-	# Normalized 1.0 m tall unit conifer (scaled by height_m in MultiMesh transform)
-	_add_prism_frustum(st, 0.0, 0.22, 0.055, 0.045, sides, trunk_col)
-	_add_cone(st, 0.18, 0.68, 0.26, sides, foliage_col)
-	_add_cone(st, 0.48, 1.00, 0.19, sides, foliage_col * 1.06)
+	# Normalized 1.0 m tall slender Alpine spruce/larch with 5 branch whorls
+	_add_prism_frustum(st, 0.0, 0.24, 0.042, 0.026, sides, trunk_col)
+	var whorls := [
+		[0.18, 0.42, 0.225, 0.00, 0.94],
+		[0.32, 0.56, 0.190, 0.35, 0.98],
+		[0.46, 0.70, 0.155, 0.70, 1.01],
+		[0.60, 0.85, 0.118, 0.20, 1.04],
+		[0.75, 1.00, 0.080, 0.55, 1.08],
+	]
+	for whorl in whorls:
+		var y0 := float(whorl[0])
+		var y1 := float(whorl[1])
+		var radius := float(whorl[2])
+		var angle_off := float(whorl[3])
+		var shade := float(whorl[4])
+		_add_cone_rotated(st, y0, y1, radius, sides, foliage_col * shade, angle_off)
+	st.generate_normals()
+	return st.commit()
+
+
+## Builds a slender Swiss ski piste difficulty marker pole (`1.9 m` tall, tinted by INSTANCE_COLOR).
+static func build_piste_pole_mesh(height_m: float = 1.9) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var sides := 6
+	var col_pole := Color(1.0, 1.0, 1.0, 1.0)
+	var col_base := Color(0.30, 0.32, 0.36, 1.0)
+	_add_prism_frustum(st, 0.0, 0.12, 0.06, 0.048, sides, col_base)
+	_add_prism_frustum(st, 0.12, height_m - 0.08, 0.045, 0.035, sides, col_pole)
+	_add_cone(st, height_m - 0.08, height_m, 0.036, sides, col_pole)
 	st.generate_normals()
 	return st.commit()
 
@@ -314,11 +341,23 @@ static func _add_prism_frustum(
 static func _add_cone(
 	st: SurfaceTool, y0: float, y1: float, radius: float, sides: int, col: Color
 ) -> void:
+	_add_cone_rotated(st, y0, y1, radius, sides, col, 0.0)
+
+
+static func _add_cone_rotated(
+	st: SurfaceTool,
+	y0: float,
+	y1: float,
+	radius: float,
+	sides: int,
+	col: Color,
+	angle_offset: float,
+) -> void:
 	var apex := Vector3(0.0, y1, 0.0)
 	var center_bot := Vector3(0.0, y0, 0.0)
 	for i in sides:
-		var a0 := TAU * float(i) / float(sides)
-		var a1 := TAU * float(i + 1) / float(sides)
+		var a0 := angle_offset + TAU * float(i) / float(sides)
+		var a1 := angle_offset + TAU * float(i + 1) / float(sides)
 		var p0 := Vector3(radius * cos(a0), y0, radius * sin(a0))
 		var p1 := Vector3(radius * cos(a1), y0, radius * sin(a1))
 		_tri_cw(st, p0, p1, apex, col)
@@ -334,3 +373,255 @@ static func _tri_cw(
 	st.add_vertex(b)
 	st.set_color(col)
 	st.add_vertex(c)
+
+
+## Builds an indexed `ArrayMesh` preserving vertex `UV` and `COLOR` (for water & ski pistes).
+static func build_uv_indexed_mesh(
+	positions: PackedVector3Array,
+	chunk_colors: PackedColorArray,
+	kinds: PackedByteArray,
+	chunk_uvs: PackedVector2Array,
+	sub_indices_in: PackedInt32Array,
+	mat: Material,
+	surface_name: String,
+) -> ArrayMesh:
+	var has_uvs := chunk_uvs.size() == positions.size()
+	var remap := PackedInt32Array()
+	remap.resize(positions.size())
+	remap.fill(-1)
+	var sub_pos := PackedVector3Array()
+	var sub_col := PackedColorArray()
+	var sub_uv := PackedVector2Array()
+	var sub_idx := PackedInt32Array()
+	sub_idx.resize(sub_indices_in.size())
+
+	var tri_count := sub_indices_in.size() / 3
+	for t in tri_count:
+		var tri_out := [0, 0, 0]
+		for k in 3:
+			var old_v: int = sub_indices_in[3 * t + k]
+			var new_v := remap[old_v]
+			if new_v < 0:
+				new_v = sub_pos.size()
+				remap[old_v] = new_v
+				sub_pos.append(positions[old_v])
+				sub_uv.append(chunk_uvs[old_v] if has_uvs else Vector2.ZERO)
+				sub_col.append(chunk_colors[old_v] if has_uvs else Color(
+					0.0, chunk_colors[old_v].g, chunk_colors[old_v].b, float(kinds[old_v]) / 255.0
+				))
+			tri_out[k] = new_v
+		sub_idx[3 * t] = tri_out[0]
+		sub_idx[3 * t + 1] = tri_out[2]
+		sub_idx[3 * t + 2] = tri_out[1]
+
+	var sub_norm := PackedVector3Array()
+	sub_norm.resize(sub_pos.size())
+	sub_norm.fill(Vector3.ZERO)
+	for t in tri_count:
+		var ia := sub_idx[3 * t]
+		var ib := sub_idx[3 * t + 1]
+		var ic := sub_idx[3 * t + 2]
+		var n := (sub_pos[ic] - sub_pos[ia]).cross(sub_pos[ib] - sub_pos[ia])
+		sub_norm[ia] += n
+		sub_norm[ib] += n
+		sub_norm[ic] += n
+	for v in sub_pos.size():
+		var nv := sub_norm[v]
+		sub_norm[v] = nv.normalized() if nv.length_squared() > 1e-12 else Vector3.UP
+
+	var mesh := ArrayMesh.new()
+	if not sub_pos.is_empty() and not sub_idx.is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = sub_pos
+		arrays[Mesh.ARRAY_NORMAL] = sub_norm
+		arrays[Mesh.ARRAY_COLOR] = sub_col
+		arrays[Mesh.ARRAY_TEX_UV] = sub_uv
+		arrays[Mesh.ARRAY_INDEX] = sub_idx
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_name(0, surface_name)
+		mesh.surface_set_material(0, mat)
+	return mesh
+
+
+## Builds a `MultiMeshInstance3D` of Swiss ski piste difficulty marker poles (`1.9 m`).
+static func build_piste_markers_multimesh(
+	raw: PackedFloat32Array, pole_colors: Array, mat: Material
+) -> MultiMeshInstance3D:
+	var total := raw.size() / 4
+	if total <= 0:
+		return null
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = build_piste_pole_mesh(1.9)
+	mm.instance_count = total
+
+	var buf := PackedFloat32Array()
+	buf.resize(total * 16)
+	for i in total:
+		var base := i * 4
+		var px := raw[base]
+		var py := raw[base + 1]
+		var pz := raw[base + 2]
+		var diff := clampi(int(round(raw[base + 3])), 0, pole_colors.size() - 1)
+		var col: Color = pole_colors[diff]
+		var yaw := fmod(absf(px * 0.43 + pz * 0.61), TAU)
+		TransitAnimator._write_mm_entry(buf, i, Basis(Vector3.UP, yaw), Vector3(px, py, pz), col)
+	mm.buffer = buf
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "PisteMarkers"
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.visibility_range_end = 4500.0
+	return mmi
+
+
+## Builds an unrolled flat-shaded (or smooth-normal terrain) `ArrayMesh`.
+static func build_unrolled_mesh(
+	positions: PackedVector3Array,
+	chunk_colors: PackedColorArray,
+	kinds: PackedByteArray,
+	indices: PackedInt32Array,
+	mat: Material,
+	surface_name: String,
+	smooth_normals: bool = false,
+) -> ArrayMesh:
+	var tri_count := indices.size() / 3
+	var v_norms := PackedVector3Array()
+	if smooth_normals:
+		v_norms.resize(positions.size())
+		v_norms.fill(Vector3.ZERO)
+		for t in tri_count:
+			var ia := indices[3 * t]
+			var ib := indices[3 * t + 1]
+			var ic := indices[3 * t + 2]
+			var fn := (positions[ib] - positions[ia]).cross(positions[ic] - positions[ia])
+			v_norms[ia] += fn
+			v_norms[ib] += fn
+			v_norms[ic] += fn
+		for v in positions.size():
+			var nv := v_norms[v]
+			v_norms[v] = nv.normalized() if nv.length_squared() > 1e-12 else Vector3.UP
+
+	var out_count := tri_count * 3
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
+	vertices.resize(out_count)
+	normals.resize(out_count)
+	colors.resize(out_count)
+	uvs.resize(out_count)
+
+	for t in tri_count:
+		var ia := indices[3 * t]
+		var ib := indices[3 * t + 1]
+		var ic := indices[3 * t + 2]
+		var a := positions[ia]
+		var b := positions[ib]
+		var c := positions[ic]
+		var tri_pick := pick_tri_color_and_kind(
+			chunk_colors[ia], chunk_colors[ib], chunk_colors[ic],
+			kinds[ia], kinds[ib], kinds[ic],
+		)
+		var tri_col: Color = tri_pick["color"]
+		var tri_uv := Vector2(float(tri_pick["kind"]), 0.0)
+		var base := 3 * t
+		vertices[base] = a
+		vertices[base + 1] = c
+		vertices[base + 2] = b
+		if smooth_normals:
+			normals[base] = v_norms[ia]
+			normals[base + 1] = v_norms[ic]
+			normals[base + 2] = v_norms[ib]
+		else:
+			var n := (b - a).cross(c - a)
+			var normal := n.normalized() if n.length_squared() > 1e-12 else Vector3.UP
+			normals[base] = normal
+			normals[base + 1] = normal
+			normals[base + 2] = normal
+		colors[base] = tri_col
+		colors[base + 1] = tri_col
+		colors[base + 2] = tri_col
+		uvs[base] = tri_uv
+		uvs[base + 1] = tri_uv
+		uvs[base + 2] = tri_uv
+
+	var mesh := ArrayMesh.new()
+	if out_count > 0:
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_name(0, surface_name)
+		mesh.surface_set_material(0, mat)
+	return mesh
+
+
+## Builds a two-surface `RoadsRivers` mesh (roads + indexed UV water).
+static func build_roads_rivers_mesh(
+	positions: PackedVector3Array,
+	chunk_colors: PackedColorArray,
+	kinds: PackedByteArray,
+	chunk_uvs: PackedVector2Array,
+	indices: PackedInt32Array,
+	road_mat: Material,
+	water_mat: Material,
+) -> ArrayMesh:
+	var road_indices := PackedInt32Array()
+	var water_indices := PackedInt32Array()
+	var tri_count := indices.size() / 3
+	for t in tri_count:
+		var ia := indices[3 * t]
+		var ib := indices[3 * t + 1]
+		var ic := indices[3 * t + 2]
+		var pick := pick_tri_color_and_kind(
+			chunk_colors[ia], chunk_colors[ib], chunk_colors[ic],
+			kinds[ia], kinds[ib], kinds[ic],
+		)
+		var tri_kind := int(pick["kind"])
+		if tri_kind == 2 or tri_kind == 5:
+			water_indices.append_array([ia, ib, ic])
+		else:
+			road_indices.append_array([ia, ib, ic])
+
+	var mesh := ArrayMesh.new()
+	var surf_idx := 0
+	if not road_indices.is_empty():
+		var road_mesh := build_unrolled_mesh(
+			positions, chunk_colors, kinds, road_indices, road_mat, "roads"
+		)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, road_mesh.surface_get_arrays(0))
+		mesh.surface_set_name(surf_idx, "roads")
+		mesh.surface_set_material(surf_idx, road_mat)
+		surf_idx += 1
+	if not water_indices.is_empty():
+		var water_mesh := build_uv_indexed_mesh(
+			positions, chunk_colors, kinds, chunk_uvs, water_indices, water_mat, "water"
+		)
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, water_mesh.surface_get_arrays(0))
+		mesh.surface_set_name(surf_idx, "water")
+		mesh.surface_set_material(surf_idx, water_mat)
+	return mesh
+
+
+static func pick_tri_color_and_kind(
+	ca: Color, cb: Color, cc: Color, ka: int, kb: int, kc: int
+) -> Dictionary:
+	var tri_kind := ka
+	var tri_col := ca
+	if ka == kb and kb == kc:
+		tri_col = (ca + cb + cc) / 3.0
+	elif ka == kb:
+		tri_col = (ca + cb) * 0.5
+	elif ka == kc:
+		tri_col = (ca + cc) * 0.5
+	elif kb == kc:
+		tri_kind = kb
+		tri_col = (cb + cc) * 0.5
+	return {"color": tri_col, "kind": tri_kind}

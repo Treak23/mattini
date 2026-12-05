@@ -228,7 +228,7 @@ func test_season_controller_presets_auto_career_and_snow_queries() -> void:
 
 	sc.set_season("early_winter")
 	assert_eq(sc.active_season_id, "early_winter")
-	assert_almost_eq(sc.snowline_elevation_m, 2200.0, 0.01)
+	assert_almost_eq(sc.snowline_elevation_m, 1850.0, 0.01)
 	assert_almost_eq(sc.winter_amount, 0.55, 0.001)
 	assert_almost_eq(sc.wind_gust_mult, 1.15, 0.001)
 	assert_false(sc.is_snow_surface_at(Vector3(0.0, 1620.0, 0.0)))
@@ -236,7 +236,7 @@ func test_season_controller_presets_auto_career_and_snow_queries() -> void:
 
 	sc.set_season("deep_winter")
 	assert_eq(sc.active_season_id, "deep_winter")
-	assert_almost_eq(sc.snowline_elevation_m, 1520.0, 0.01)
+	assert_almost_eq(sc.snowline_elevation_m, 900.0, 0.01)
 	assert_almost_eq(sc.winter_amount, 1.0, 0.001)
 	assert_almost_eq(sc.wind_gust_mult, 1.30, 0.001)
 	assert_true(sc.is_snow_surface_at(Vector3(0.0, 1620.0, 0.0)))
@@ -301,20 +301,20 @@ func test_dynamic_winter_snowline_shaders_and_world_materials() -> void:
 	sc.set_season("deep_winter")
 	sc.apply_to_world(loader, pg)
 
-	assert_almost_eq(float(t_mat.get_shader_parameter("snowline_elevation_m")), 1520.0, 0.01)
+	assert_almost_eq(float(t_mat.get_shader_parameter("snowline_elevation_m")), 900.0, 0.01)
 	assert_almost_eq(float(t_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)
-	assert_almost_eq(float(chunk_mat.get_shader_parameter("snowline_elevation_m")), 1520.0, 0.01)
+	assert_almost_eq(float(chunk_mat.get_shader_parameter("snowline_elevation_m")), 900.0, 0.01)
 	assert_almost_eq(float(chunk_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)
-	assert_almost_eq(float(b_mat.get_shader_parameter("snowline_elevation_m")), 1520.0, 0.01)
+	assert_almost_eq(float(b_mat.get_shader_parameter("snowline_elevation_m")), 900.0, 0.01)
 	assert_almost_eq(float(b_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)
-	assert_almost_eq(float(tree_mat.get_shader_parameter("snowline_elevation_m")), 1520.0, 0.01)
+	assert_almost_eq(float(tree_mat.get_shader_parameter("snowline_elevation_m")), 900.0, 0.01)
 	assert_almost_eq(float(tree_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)
 
 	var pg_tmat := pg.get_terrain_material()
 	var pg_tree_mat := pg.get_tree_material()
 	assert_not_null(pg_tmat)
 	assert_not_null(pg_tree_mat)
-	assert_almost_eq(float(pg_tmat.get_shader_parameter("snowline_elevation_m")), 1520.0, 0.01)
+	assert_almost_eq(float(pg_tmat.get_shader_parameter("snowline_elevation_m")), 900.0, 0.01)
 	assert_almost_eq(float(pg_tmat.get_shader_parameter("winter_amount")), 1.0, 0.001)
 	assert_almost_eq(float(pg_tree_mat.get_shader_parameter("winter_amount")), 1.0, 0.001)
 
