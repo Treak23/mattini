@@ -96,6 +96,7 @@ void fragment() {
 	}
 
 	bool is_glacier = (v_mat_kind > 0.5 && v_mat_kind < 1.5);
+	bool is_waterbed = (v_mat_kind >= 1.5 && v_mat_kind < 2.5);
 	if (is_glacier && slope < 0.48) {
 		float crev_warp = value_noise(v_world_pos.xz * 0.018) * 2.2;
 		float crev_u = v_world_pos.x * 0.052 + v_world_pos.z * 0.039 + crev_warp;
@@ -110,6 +111,8 @@ void fragment() {
 	}
 
 	float winter_snow_mask = 0.0;
+	float rime_mask = 0.0;
+	float ice_glaze_mask = 0.0;
 	if (winter_amount > 0.001) {
 		float snow_warp = (value_noise(v_world_pos.xz * 0.015) - 0.5) * 90.0
 			+ (value_noise(v_world_pos.xz * 0.07) - 0.5) * 26.0;
@@ -118,9 +121,40 @@ void fragment() {
 			snowline_elevation_m + 65.0,
 			v_world_pos.y + snow_warp
 		);
+		float winter_elev = clamp(elev_mask * winter_amount, 0.0, 1.0);
+
+		// Desaturate exposed steep terrain greens into cold winter gneiss/granite.
+		float green_excess = max(base_albedo.g - max(base_albedo.r, base_albedo.b), 0.0);
+		float steep_rock = smoothstep(0.24, 0.52, slope);
+		float green_kill = clamp(green_excess * 6.5 * winter_elev, 0.0, 1.0);
+		float cliff_desat = max(green_kill * steep_rock, steep_rock * 0.48 * winter_elev);
+		float rock_luma = dot(base_albedo, vec3(0.299, 0.587, 0.114));
+		vec3 winter_gneiss = vec3(0.42, 0.46, 0.52) * clamp(0.68 + rock_luma * 0.70, 0.55, 1.20);
+		base_albedo = mix(base_albedo, winter_gneiss, cliff_desat);
+
+		// Pale blue-white rime ice streaks in vertical gullies and fissures.
+		float gully_noise = value_noise(
+			vec2(v_world_pos.x * 0.14 + v_world_pos.z * 0.14, v_world_pos.y * 0.035)
+		);
+		float fissure_streak = value_noise(
+			vec2(v_world_pos.x * 0.32 - v_world_pos.z * 0.28, v_world_pos.y * 0.08)
+		);
+		float rime_streaks = smoothstep(0.44, 0.76, gully_noise * 0.65 + fissure_streak * 0.35);
+		rime_mask = clamp(steep_rock * rime_streaks * winter_elev * 0.85, 0.0, 0.85);
+		base_albedo = mix(base_albedo, vec3(0.76, 0.85, 0.96), rime_mask);
+
+		// Glazed winter ice over waterbeds, glaciers, and frozen pockets.
+		float frozen_surface = (is_waterbed || is_glacier)
+			? 1.0
+			: smoothstep(0.55, 0.85, gully_noise) * (1.0 - smoothstep(0.22, 0.48, slope)) * 0.35;
+		float glaze_weight = is_waterbed ? 0.90 : (is_glacier ? 0.55 : 0.45);
+		ice_glaze_mask = clamp(frozen_surface * winter_elev * glaze_weight, 0.0, 0.92);
+		base_albedo = mix(base_albedo, vec3(0.82, 0.90, 0.98), ice_glaze_mask);
+
 		// Shed snow off steep granite cliff faces (slope > 0.56).
 		float slope_shed = 1.0 - smoothstep(0.36, 0.56, slope);
-		winter_snow_mask = clamp(elev_mask * slope_shed * winter_amount, 0.0, 1.0);
+		float snow_cover = clamp(elev_mask * slope_shed * winter_amount, 0.0, 1.0);
+		winter_snow_mask = is_waterbed ? snow_cover * 0.30 : snow_cover;
 		vec3 alpine_snow = vec3(0.93, 0.96, 1.0) * (1.0 + micro_grain * 0.035);
 		base_albedo = mix(base_albedo, alpine_snow, winter_snow_mask);
 	}
@@ -141,13 +175,18 @@ void fragment() {
 	if (is_glacier) {
 		base_rough = snow_roughness;
 		base_spec = 0.45;
-	} else if (v_mat_kind >= 1.5 && v_mat_kind < 2.5) {
+	} else if (is_waterbed) {
 		base_rough = water_roughness;
 		base_spec = 0.55;
 	} else if (v_mat_kind >= 2.5) {
 		base_rough = 0.78;
 	}
 	float final_rough = mix(base_rough, snow_roughness, winter_snow_mask);
+	final_rough = mix(final_rough, 0.22, rime_mask);
+	final_rough = mix(final_rough, 0.14, ice_glaze_mask);
 	ROUGHNESS = mix(final_rough, 0.08, sparkle);
-	SPECULAR = mix(mix(base_spec, 0.45, winter_snow_mask), 0.95, sparkle);
+	float final_spec = mix(base_spec, 0.45, winter_snow_mask);
+	final_spec = mix(final_spec, 0.58, rime_mask);
+	final_spec = mix(final_spec, 0.72, ice_glaze_mask);
+	SPECULAR = mix(final_spec, 0.95, sparkle);
 }

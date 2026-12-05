@@ -445,6 +445,24 @@ def test_tier_boundary_bit_identity_and_colors(tmp_path: Path):
     assert not np.any(
         (alb_arr[:, :, 0] == 46) & (alb_arr[:, :, 1] == 166) & (alb_arr[:, :, 2] == 188)
     )
+    # Zero building concrete/gravel halos around the synthetic building at (-1500, 500)
+    near_bldg = (
+        (verts["x"] >= -1515.0)
+        & (verts["x"] <= -1475.0)
+        & (verts["z"] >= 485.0)
+        & (verts["z"] <= 515.0)
+    )
+    assert np.any(near_bldg)
+    bldg_rgb = set(
+        zip(
+            verts["r"][near_bldg].tolist(),
+            verts["g"][near_bldg].tolist(),
+            verts["b"][near_bldg].tolist(),
+            strict=True,
+        )
+    )
+    assert (148, 144, 136) not in bldg_rgb
+    assert (134, 130, 120) not in bldg_rgb
 
     # Verify fallback roads_rivers water-only chunks (mesh-water-f32-u32-le, 24 bytes/vert)
     assert manifest["roads_rivers"]["format"] == stylized.WATER_MESH_FORMAT

@@ -501,14 +501,15 @@ func _spawn_surroundings() -> void:
 	var parsed := StylizedWorldManifest.read_mesh_bin(manifest.base_dir, manifest.surroundings)
 	if parsed.is_empty():
 		return
+	var sur_mat := _create_terrain_chunk_material(manifest.surroundings)
 	var mesh := StylizedProps.build_unrolled_mesh(
 		parsed["positions"], parsed["colors"], parsed["kinds"],
-		parsed["indices"], _terrain_material, "surroundings",
+		parsed["indices"], sur_mat, "surroundings",
 	)
 	var inst := MeshInstance3D.new()
 	inst.name = "Surroundings"
 	inst.mesh = mesh
-	inst.material_override = _terrain_material
+	inst.material_override = sur_mat
 	add_child(inst)
 
 
@@ -538,9 +539,17 @@ func _create_terrain_chunk_material(entry: Dictionary) -> ShaderMaterial:
 	var rel := String(entry.get("albedo_file", ""))
 	if rel.is_empty():
 		return _terrain_material
-	var png_bytes := FileAccess.get_file_as_bytes(manifest.base_dir.path_join(rel))
+	var img_bytes := FileAccess.get_file_as_bytes(manifest.base_dir.path_join(rel))
 	var img := Image.new()
-	if png_bytes.is_empty() or img.load_png_from_buffer(png_bytes) != OK:
+	if img_bytes.is_empty():
+		return _terrain_material
+	var lower_rel := rel.to_lower()
+	var img_err := (
+		img.load_jpg_from_buffer(img_bytes)
+		if lower_rel.ends_with(".jpg") or lower_rel.ends_with(".jpeg")
+		else img.load_png_from_buffer(img_bytes)
+	)
+	if img_err != OK:
 		return _terrain_material
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)

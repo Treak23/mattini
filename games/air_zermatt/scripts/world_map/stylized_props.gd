@@ -167,7 +167,7 @@ static func spawn_heliport_hq(
 	return {"root": hq, "windsock": sock_pivot}
 
 
-## Spawns a level alpine landing pad at a `hut` landmark position.
+## Spawns a subtle alpine marker stake and level landing collision box at a `hut` landmark.
 static func spawn_hut_pad(
 	parent: Node, pad_name: String, pos: Vector3, mat: Material
 ) -> Node3D:
@@ -177,17 +177,36 @@ static func spawn_hut_pad(
 	parent.add_child(body)
 
 	var mesh_inst := MeshInstance3D.new()
-	mesh_inst.mesh = _build_heliport_pad_mesh(12.0, 12.0, 6.0)
+	mesh_inst.name = "HutMarkerMesh"
+	mesh_inst.mesh = _build_hut_marker_mesh()
+	mesh_inst.position = Vector3(4.2, 0.0, -4.2)
 	mesh_inst.material_override = mat
 	body.add_child(mesh_inst)
 
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(12.0, 6.0, 12.0)
+	box.size = Vector3(8.0, 2.0, 8.0)
 	col.shape = box
-	col.position = Vector3(0.0, -2.95, 0.0)
+	col.position = Vector3(0.0, -1.0, 0.0)
 	body.add_child(col)
 	return body
+
+
+static func _build_hut_marker_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var timber := Color(0.46, 0.29, 0.15, 1.0)
+	var red_mark := Color(0.84, 0.12, 0.15, 1.0)
+	var white_mark := Color(0.95, 0.96, 0.97, 1.0)
+	var sock_orange := Color(0.96, 0.36, 0.06, 1.0)
+	_add_prism_frustum(st, -0.3, 2.2, 0.065, 0.045, 6, timber)
+	_add_prism_frustum(st, 1.72, 1.88, 0.072, 0.072, 6, red_mark)
+	_add_prism_frustum(st, 1.88, 2.04, 0.072, 0.072, 6, white_mark)
+	_add_prism_frustum(st, 2.04, 2.20, 0.072, 0.048, 6, red_mark)
+	_add_box(st, Vector3(0.26, 2.06, 0.0), Vector3(0.44, 0.15, 0.03), sock_orange)
+	st.generate_normals()
+	return st.commit()
 
 
 static func _build_heliport_pad_mesh(w: float, d: float, depth: float) -> ArrayMesh:
