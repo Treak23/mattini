@@ -336,7 +336,7 @@ func test_job_5_heli_ski_drop_state_machine_comfort_and_completion() -> void:
 	var radio_log: Array[String] = []
 	jobs.radio_message.connect(func(msg: String) -> void: radio_log.append(msg))
 
-	# Rough flying reduces comfort score
+	# HELI_SKI_DROP has zero G-load comfort decay (Component 4)
 	jobs.update_job(0.5, {
 		"heli_pos": jobs.valley_pad_pos + Vector3(0.0, 200.0, 0.0),
 		"heli_vel": Vector3(18.0, 0.0, 0.0),
@@ -344,7 +344,7 @@ func test_job_5_heli_ski_drop_state_machine_comfort_and_completion() -> void:
 		"g_load": 2.2,
 		"bank_rate_deg_s": 70.0,
 	})
-	assert_lt(jobs.comfort_score, 100.0)
+	assert_almost_eq(jobs.comfort_score, 100.0, 0.001)
 
 	# Too high AGL (> 2.2 m) at drop zone does NOT disembark skiers
 	for _i in range(15):

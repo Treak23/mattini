@@ -48,7 +48,7 @@ const SHADOW_SPLIT_3 := 0.35
 const AMBIENT_SKY_CONTRIBUTION := 0.86
 const AMBIENT_LIGHT_COLOR := Color(0.22, 0.28, 0.38)
 const AMBIENT_LIGHT_ENERGY := 1.05
-const VALLEY_MIST_HEIGHT_M := 2050.0
+const VALLEY_MIST_HEIGHT_M := 1850.0
 const PEAK_BOUNCE_SOURCE_DIR := Vector3(-0.62, 0.42, 0.66)
 
 @export_range(0.0, 24.0, 0.05) var time_of_day_hours: float = DEFAULT_TIME_HOURS
@@ -303,11 +303,11 @@ static func create_ultra_rtx_environment() -> Environment:
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = 0.000018
 	env.fog_light_color = Color(0.72, 0.83, 0.94)
-	env.fog_sun_scatter = 0.25
-	env.fog_aerial_perspective = 0.58
+	env.fog_sun_scatter = 0.10
+	env.fog_aerial_perspective = 0.45
 	env.fog_sky_affect = 0.0
 	env.fog_height = VALLEY_MIST_HEIGHT_M
-	env.fog_height_density = 0.0018
+	env.fog_height_density = 0.00028
 
 	apply_graphics_quality(env, QUALITY_ULTRA_RTX)
 	return env
@@ -356,12 +356,12 @@ static func apply_graphics_quality(
 		env.ssr_depth_tolerance = 0.2
 
 		env.volumetric_fog_enabled = true
-		env.volumetric_fog_density = 0.00024
+		env.volumetric_fog_density = 0.00008
 		env.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
-		env.volumetric_fog_gi_inject = 0.65
-		env.volumetric_fog_anisotropy = 0.55
+		env.volumetric_fog_gi_inject = 0.55
+		env.volumetric_fog_anisotropy = 0.35
 		env.volumetric_fog_length = 2800.0
-		env.volumetric_fog_sky_affect = 0.12
+		env.volumetric_fog_sky_affect = 0.08
 
 		env.glow_enabled = true
 		env.glow_intensity = 0.35
@@ -541,7 +541,7 @@ func _apply_cycle(force_sky_update: bool = false) -> void:
 		1.0 - _smoothstep(22.0, 38.0, sun_elevation_deg)
 	)
 	environment.fog_height = VALLEY_MIST_HEIGHT_M
-	environment.fog_height_density = lerpf(0.0010, 0.0022, mist_t) * (1.0 - night_factor * 0.4)
+	environment.fog_height_density = lerpf(0.00018, 0.00042, mist_t) * (1.0 - night_factor * 0.4)
 	environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96).lerp(
 		Color(0.14, 0.19, 0.30), night_factor
 	)

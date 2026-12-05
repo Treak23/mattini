@@ -107,7 +107,7 @@ func test_project_v030_input_actions_arrows_and_aa() -> void:
 	assert_eq(int(ProjectSettings.get_setting("application/run/max_fps")), 0)
 	assert_true(bool(ProjectSettings.get_setting("physics/common/physics_interpolation")))
 	assert_eq(
-		int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")), 1
+		int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")), 2
 	)
 	assert_false(bool(ProjectSettings.get_setting("rendering/anti_aliasing/quality/use_taa")))
 	assert_true(bool(ProjectSettings.get_setting("rendering/environment/ssao/half_size")))

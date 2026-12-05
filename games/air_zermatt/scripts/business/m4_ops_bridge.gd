@@ -287,6 +287,9 @@ func start_live_shift_from_config(config: Dictionary) -> bool:
 		"initial_contract_id": initial_id,
 	})
 	if started:
+		if main.hq_overlay != null and main.hq_overlay.is_open():
+			main.hq_overlay.hide_overlay()
+		release_stage_camera_if_idle()
 		selected_initial_contract_id = ""
 		M5OpsCoordinator.sync_rig_and_contract_mass(main, rig_id, initial_contract)
 		sync_heliport_stage_fleet()

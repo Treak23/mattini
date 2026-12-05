@@ -109,8 +109,8 @@ func _run_capture() -> void:
 
 	# 6. 17:45 Alpenglow: groomed corduroy pistes, Swiss poles, glacier crevasses, clouds
 	dnc.call("set_time_of_day_hours", 17.75)
-	var piste_cam := Vector3(1850.0, 2760.0, 2650.0)
-	var piste_look := Vector3(-2400.0, 3150.0, 4100.0)
+	var piste_cam := Vector3(1625.0, 2724.0, 3114.0)
+	var piste_look := Vector3(-1800.0, 3080.0, 3750.0)
 	await _capture_exterior(
 		sw, cam, piste_cam, piste_look, 56.0,
 		out_dir.path_join("06_ski_pistes_and_matterhorn_alpenglow_1745.png"),
@@ -119,10 +119,10 @@ func _run_capture() -> void:
 	# 7. Furi / Trockener Steg aerialways: small gondolas vs large Pendelbahn vs 3S vs chairlifts
 	dnc.call("set_time_of_day_hours", 11.0)
 	_position_transit_near_trockener_steg(sw.get("transit_animator"))
-	var cable_cam := Vector3(-940.0, 2975.0, 4740.0)
-	var cable_look := Vector3(-1065.0, 2945.0, 4920.0)
+	var cable_cam := Vector3(-915.0, 2972.0, 4765.0)
+	var cable_look := Vector3(-1055.0, 2942.0, 4915.0)
 	await _capture_exterior(
-		sw, cam, cable_cam, cable_look, 50.0,
+		sw, cam, cable_cam, cable_look, 48.0,
 		out_dir.path_join("07_gondolas_furi_small_vs_pendelbahn_vs_3s.png"),
 	)
 
@@ -232,26 +232,26 @@ func _set_heli_night_lights(heli: Node3D, enabled: bool) -> void:
 func _position_transit_near_trockener_steg(anim: Node) -> void:
 	if anim == null:
 		return
-	var target := Vector3(-1060.0, 2935.0, 4880.0)
+	var target := Vector3(-1015.0, 2935.0, 4870.0)
 	var pendel_mmi := anim.call("get_pendelbahn_multimesh") as MultiMeshInstance3D
 	if pendel_mmi == null or pendel_mmi.multimesh == null:
 		anim.call("advance", 45.0)
 		return
-	var best_t := 0.0
+	var best_step := 0
 	var best_dist := INF
 	var count: int = pendel_mmi.multimesh.instance_count
-	for step in range(24):
+	for step in range(120):
 		for idx in range(count):
 			var p: Vector3 = TransitAnimatorScript.get_buffered_position(pendel_mmi, idx)
 			var d: float = p.distance_to(target)
 			if d < best_dist:
 				best_dist = d
-				best_t = float(step) * 18.0
-		if best_dist < 180.0:
+				best_step = step
+		if best_dist >= 35.0 and best_dist <= 130.0:
 			break
-		anim.call("advance", 18.0)
-	if best_dist >= 180.0 and best_t > 0.0:
-		anim.call("advance", best_t)
+		anim.call("advance", 4.0)
+	if (best_dist < 35.0 or best_dist > 130.0) and best_step > 0:
+		anim.call("advance", float(best_step) * 4.0)
 
 
 func _capture_exterior(
@@ -300,10 +300,11 @@ func _capture_cockpit_gtn750(
 	var inst: Node = main.get("instruments")
 	if inst != null:
 		inst.call("set_active_target", target_pos, "Täsch")
-		if inst.has_method("set_gtn_range_km"):
-			inst.call("set_gtn_range_km", 4.0)
-		elif inst.has_method("gtn_set_range_km"):
-			inst.call("gtn_set_range_km", 4.0)
+		if inst.has_method("get_gtn_canvas"):
+			var gtn: Control = inst.call("get_gtn_canvas")
+			if gtn != null and gtn.has_method("set_range_index"):
+				gtn.call("set_range_index", 3)
+				gtn.set("winter_active", true)
 
 	var tel: Dictionary = heli.call("get_telemetry")
 	tel["heading_deg"] = 0.0
@@ -316,11 +317,11 @@ func _capture_cockpit_gtn750(
 	if inst != null:
 		inst.call("update_telemetry", tel)
 
-	var eye_pos := heli.to_global(Vector3(0.23, 1.24, -1.12))
-	var look_pt := heli.to_global(Vector3(0.23, 1.12, -1.56))
+	var eye_pos := heli.to_global(Vector3(0.23, 1.18, -1.07))
+	var look_pt := heli.to_global(Vector3(0.23, 1.03, -1.56))
 	var forward := (look_pt - eye_pos).normalized()
 	cam.global_transform = Transform3D(Basis.looking_at(forward, Vector3.UP), eye_pos)
-	cam.fov = 50.0
+	cam.fov = 52.0
 	cam.current = true
 	await _await_frames(6)
 	if inst != null:

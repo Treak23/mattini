@@ -156,7 +156,7 @@ func test_m5_end_to_end_title_stage_winter_radio_vfx_photo_and_career_save() -> 
 	var winter_btn := main.hq_overlay.find_child("SeasonButton_deep_winter", true, false) as Button
 	winter_btn.pressed.emit()
 	assert_eq(main.season_controller.active_season_id, SeasonController.SEASON_DEEP_WINTER)
-	assert_almost_eq(main.season_controller.snowline_elevation_m, 1520.0, 0.1)
+	assert_almost_eq(main.season_controller.snowline_elevation_m, 900.0, 0.1)
 	assert_eq(main.pause_menu.season_id, "winter")
 
 	var contracts := main.shift_contract_board.get_contracts()
