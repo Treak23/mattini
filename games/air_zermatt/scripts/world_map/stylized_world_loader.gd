@@ -43,9 +43,6 @@ uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float snowline_elevation_m = 2950.0;
 uniform float winter_amount : hint_range(0.0, 1.0) = 0.0;
 varying vec3 v_world_pos;
-float chalet_hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
 void vertex() {
 	vec3 c = COLOR.rgb;
 	if (!OUTPUT_IS_SRGB) { c = srgb_to_linear(c); }
@@ -56,59 +53,16 @@ void fragment() {
 	vec3 world_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 world_pos = v_world_pos;
 	ALBEDO = v_col; ROUGHNESS = 0.88; SPECULAR = 0.25; METALLIC = 0.0;
-	float b_hash = chalet_hash(floor(world_pos.xz / 12.0));
-
-	if (world_n.y > 0.45) {
-		float slate_u = (abs(world_n.x) > abs(world_n.z)) ? world_pos.x : world_pos.z;
-		float course = sin(world_pos.y * 11.5 + slate_u * 2.2) * 0.5 + 0.5;
-		float tile_var = chalet_hash(floor(vec2(slate_u * 1.4, world_pos.y * 2.5)));
-		ALBEDO *= mix(0.84, 1.10, course * 0.65 + tile_var * 0.35);
-		ROUGHNESS = 0.82;
-		if (winter_amount > 0.001) {
-			float rs = smoothstep(snowline_elevation_m - 30.0, snowline_elevation_m + 50.0, world_pos.y);
-			float roof_snow = rs * smoothstep(0.45, 0.72, world_n.y) * winter_amount;
-			ALBEDO = mix(ALBEDO, vec3(0.93, 0.96, 1.0), roof_snow);
-			ROUGHNESS = mix(0.82, 0.36, roof_snow);
-		}
-	} else {
-		float wall_u = (abs(world_n.x) > abs(world_n.z)) ? world_pos.z : world_pos.x;
-		float wall_v = world_pos.y;
-		float is_plaster = smoothstep(0.32, 0.55, v_col.r)
-			* (1.0 - smoothstep(0.04, 0.16, abs(v_col.r - v_col.b)));
-		float plinth_band = 1.0 - smoothstep(1.2, 2.6, fract(wall_v * 0.085) * 11.8);
-		float stone_tex = chalet_hash(floor(vec2(wall_u * 1.6, wall_v * 2.4)));
-		float timber_plank = sin(wall_v * 15.0);
-		float timber_grain = chalet_hash(vec2(floor(wall_v * 7.5), floor(wall_u * 0.5)));
-		vec3 stone_col = mix(vec3(0.24, 0.25, 0.27), vec3(0.36, 0.36, 0.37), stone_tex);
-		vec3 timber_col = v_col * (0.86 + 0.14 * timber_plank) * mix(0.82, 1.06, timber_grain);
-		vec3 wall_mix = mix(v_col * 0.95, stone_col, 0.65);
-		ALBEDO = mix(timber_col, wall_mix, max(is_plaster * 0.7, plinth_band * 0.55));
-		ROUGHNESS = mix(0.86, 0.92, plinth_band);
+	if (winter_amount > 0.001 && world_n.y > 0.45) {
+		float rs = smoothstep(snowline_elevation_m - 30.0, snowline_elevation_m + 50.0, world_pos.y);
+		float roof_snow = rs * smoothstep(0.45, 0.72, world_n.y) * winter_amount;
+		ALBEDO = mix(v_col, vec3(0.93, 0.96, 1.0), roof_snow);
+		ROUGHNESS = mix(0.88, 0.36, roof_snow);
 	}
-
 	if (UV.x < 0.5 && abs(world_n.y) < 0.55) {
-		float wall_u = (abs(world_n.x) > abs(world_n.z)) ? world_pos.z : world_pos.x;
-		float wall_v = world_pos.y;
-		vec2 cell = floor(vec2(wall_u / 2.3, wall_v / 2.8));
-		vec2 fuv = fract(vec2(wall_u / 2.3, wall_v / 2.8));
-		float bay_has_win = chalet_hash(cell + floor(world_pos.xz / 12.0));
-		float in_frame = step(abs(fuv.x - 0.5), 0.23) * step(abs(fuv.y - 0.52), 0.25);
-		float not_mullion = step(0.032, abs(fuv.x - 0.5)) * step(0.032, abs(fuv.y - 0.52));
-		float glass_mask = in_frame * not_mullion * step(0.28, bay_has_win)
-			* step(abs(world_n.y), 0.42);
-		if (glass_mask > 0.5) {
-			float lit_room = step(0.32, chalet_hash(cell * 3.7 + vec2(7.0, 13.0)));
-			vec3 day_glass = vec3(0.05, 0.08, 0.13);
-			vec3 warm_win = vec3(1.0, 0.72, 0.36);
-			float glow_amt = night_factor * lit_room;
-			ALBEDO = mix(day_glass, warm_win, glow_amt * 0.85);
-			ROUGHNESS = mix(0.10, 0.28, glow_amt);
-			SPECULAR = mix(0.90, 0.45, glow_amt);
-			EMISSION = warm_win * glow_amt * 1.45;
-		} else {
-			float dim_level = (b_hash < 0.22) ? 0.025 : mix(0.075, 0.145, b_hash);
-			EMISSION = mix(v_col, vec3(1.0, 0.66, 0.32), 0.65) * night_factor * dim_level;
-		}
+		float b_hash = fract(sin(dot(floor(world_pos.xz / 12.0), vec2(127.1, 311.7))) * 43758.5453);
+		float dim_level = (b_hash < 0.22) ? 0.025 : mix(0.075, 0.145, b_hash);
+		EMISSION = mix(v_col, vec3(1.0, 0.66, 0.32), 0.65) * night_factor * dim_level;
 	} else {
 		EMISSION = vec3(0.0);
 	}

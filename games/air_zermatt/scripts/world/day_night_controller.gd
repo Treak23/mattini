@@ -230,7 +230,10 @@ func set_time_passing(enabled: bool) -> void:
 
 ## Pauses or resumes continuous time-of-day progression.
 func set_time_paused(paused: bool) -> void:
-	set_time_passing(not paused)
+	var target_passing := not paused
+	if time_passing == target_passing:
+		return
+	set_time_passing(target_passing)
 
 
 ## Sets the winter snowline intensity (`0.0..1.0`) for PeakBounceLight scaling.
