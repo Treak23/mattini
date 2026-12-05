@@ -55,7 +55,7 @@ const FLIGHT_COACHING_STEPS := [
 		"id": "spool_up",
 		"sender": "DISPATCH",
 		"text": (
-			"Chief Pilot: Raise collective smoothly (W / Right Trigger) to lift "
+			"Chief Pilot: Raise collective smoothly (Shift / Right Trigger) to lift "
 			+ "into a light pad hover."
 		),
 		"duration_s": 5.5,

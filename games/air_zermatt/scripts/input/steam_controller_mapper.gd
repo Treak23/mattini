@@ -218,7 +218,13 @@ static func is_ignored_device(device_id: int) -> bool:
 
 static func is_ignored_device_name(device_name: String) -> bool:
 	var lower := device_name.to_lower()
-	return "motion sensors" in lower or "led controller" in lower
+	return (
+		"motion sensors" in lower
+		or "led controller" in lower
+		or "keyboard" in lower
+		or "gaming speaker" in lower
+		or "speaker" in lower
+	)
 
 
 static func is_steam_controller_match(
@@ -372,6 +378,34 @@ static func _register_guid_mapping(guid: String, device_name: String) -> void:
 	var mapping := "%s,%s,%s" % [guid, device_name, STEAM_DECK_LAYOUT]
 	Input.add_joy_mapping(mapping, true)
 	_mapped_guids[guid] = true
+
+
+static func is_action_unmapped_or_axis(action_name: String, expected_axis: JoyAxis) -> bool:
+	if not ControllerSettings.has_custom_mapping(action_name):
+		return true
+	var ev := ControllerSettings.get_primary_joypad_event(action_name)
+	return ev is InputEventJoypadMotion and (ev as InputEventJoypadMotion).axis == expected_axis
+
+
+static func poll_trigger_fallback(allow_std_triggers: bool = true) -> float:
+	for device_id in Input.get_connected_joypads():
+		var jname := Input.get_joy_name(device_id)
+		if is_ignored_device_name(jname):
+			continue
+		var guid := Input.get_joy_guid(device_id)
+		var info := Input.get_joy_info(device_id)
+		if not is_steam_controller_match(jname, guid, info):
+			continue
+		var rt := maxf(Input.get_joy_axis(device_id, 8 as JoyAxis), 0.0)
+		var lt := maxf(Input.get_joy_axis(device_id, 9 as JoyAxis), 0.0)
+		if rt > 0.08 or lt > 0.08:
+			return clampf(rt - lt, -1.0, 1.0)
+		if allow_std_triggers:
+			rt = maxf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_RIGHT), 0.0)
+			lt = maxf(Input.get_joy_axis(device_id, JOY_AXIS_TRIGGER_LEFT), 0.0)
+			if rt > 0.08 or lt > 0.08:
+				return clampf(rt - lt, -1.0, 1.0)
+	return 0.0
 
 
 static func _collect_extra_active_axes(device_id: int) -> Array[String]:

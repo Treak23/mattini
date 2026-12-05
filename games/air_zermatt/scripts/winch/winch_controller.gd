@@ -34,6 +34,8 @@ func _ready() -> void:
 
 
 func set_input_locked(locked: bool) -> void:
+	if input_locked == locked:
+		return
 	input_locked = locked
 	if locked:
 		_wheel_reel_pulse = 0.0

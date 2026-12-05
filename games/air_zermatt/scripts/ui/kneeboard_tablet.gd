@@ -178,6 +178,8 @@ func close_tablet() -> void:
 
 
 func set_modal_blocked(blocked: bool) -> void:
+	if _modal_blocked == blocked:
+		return
 	_modal_blocked = blocked
 	if blocked:
 		_prev_raw_pressed = false

@@ -435,16 +435,27 @@ static func sync_modal_input_locks(main: AirZermattMain) -> void:
 	var any_modal_open := title_or_hq_open or (pause_open and not photo_active)
 
 	if main.heli != null and main.heli.has_method("set_pad_parked"):
-		main.heli.call("set_pad_parked", title_or_hq_open)
+		var cur_parked := bool(main.heli.get("pad_parked"))
+		var cur_freeze := bool(main.heli.get("freeze"))
+		if cur_parked != title_or_hq_open or cur_freeze != title_or_hq_open:
+			main.heli.call("set_pad_parked", title_or_hq_open)
 	if main.winch_controller != null and main.winch_controller.has_method("set_input_locked"):
-		main.winch_controller.call("set_input_locked", any_modal_open)
+		if bool(main.winch_controller.get("input_locked")) != any_modal_open:
+			main.winch_controller.call("set_input_locked", any_modal_open)
 	if main.kneeboard != null and main.kneeboard.has_method("set_modal_blocked"):
-		main.kneeboard.call("set_modal_blocked", title_or_hq_open)
+		var cur_blocked := (
+			bool(main.kneeboard.call("is_modal_blocked"))
+			if main.kneeboard.has_method("is_modal_blocked")
+			else false
+		)
+		if cur_blocked != title_or_hq_open:
+			main.kneeboard.call("set_modal_blocked", title_or_hq_open)
 
 	var dnc := main._get_active_day_night_controller()
 	if dnc != null:
 		if dnc.has_method("set_time_paused"):
-			dnc.call("set_time_paused", any_modal_open)
+			if bool(dnc.get("time_passing")) == any_modal_open:
+				dnc.call("set_time_paused", any_modal_open)
 		elif any_modal_open and not pause_open and not main._modal_paused_dnc:
 			main._dnc_time_passing_before_modal = bool(dnc.get("time_passing"))
 			dnc.set("time_passing", false)
