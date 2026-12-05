@@ -253,11 +253,6 @@ func _process(delta: float) -> void:
 		var sample := synthesize_frame(
 			col, rpm, vrs, speed, torque, yaw_in, g_load
 		) * stem_duck
-		if _warning_tone_remaining_s > 0.0:
-			_warning_tone_phase = fmod(_warning_tone_phase + _warning_tone_freq_hz / _mix_rate, 1.0)
-			var env := clampf(_warning_tone_remaining_s / 0.04, 0.0, 1.0)
-			sample += sin(_warning_tone_phase * TAU) * 0.08 * env
-			_warning_tone_remaining_s = maxf(_warning_tone_remaining_s - 1.0 / _mix_rate, 0.0)
 		sample = clampf(sample * _output_gain, -0.85, 0.85)
 		_playback.push_frame(Vector2(sample, sample))
 
@@ -371,7 +366,7 @@ func synthesize_frame(
 	var turbine_whistle := 0.0
 	if is_lama:
 		var wp := _whistle_phase * TAU
-		var whistle_gain := (0.022 + 0.016 * col_clamped) * clampf(rpm, 0.2, 1.1)
+		var whistle_gain := (0.0045 + 0.0035 * col_clamped) * clampf(rpm, 0.2, 1.1)
 		turbine_whistle = (sin(wp) * 0.85 + sin(wp * 2.0) * 0.15) * whistle_gain
 
 	var breath_hp := _alpha_breath_hp_2200 * (_breath_hp_prev_y + raw_rng - _breath_hp_prev_x)

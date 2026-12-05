@@ -215,7 +215,7 @@ func _physics_process(delta: float) -> void:
 	_sync_active_mass()
 
 	# Fast, responsive rotor disc tilt driven by smoothed cyclic.
-	var max_tilt := 0.56
+	var max_tilt := 0.28
 	var target_tilt := _eff_cyclic * max_tilt
 	_disc_tilt = _disc_tilt.lerp(target_tilt, clampf(delta * 16.0, 0.0, 1.0))
 
@@ -224,7 +224,7 @@ func _physics_process(delta: float) -> void:
 	)
 	var world_thrust_dir := (global_basis * (disc_basis * Vector3.UP)).normalized()
 	if sas_enabled:
-		var max_world_tilt := lerpf(0.58, 0.78, clampf(horiz_air / 14.0, 0.0, 1.0))
+		var max_world_tilt := lerpf(0.30, 0.40, clampf(horiz_air / 15.0, 0.0, 1.0))
 		var world_tilt := acos(clampf(world_thrust_dir.y, -1.0, 1.0))
 		if world_tilt > max_world_tilt:
 			var horiz_dir := Vector3(world_thrust_dir.x, 0.0, world_thrust_dir.z)
@@ -235,29 +235,28 @@ func _physics_process(delta: float) -> void:
 				).normalized()
 
 	# Spring-centered Auto-Hover Collective & Rapid Collective-Dump Descent.
+	var vsi_err := 0.0
+	var ground_settle := false
 	if not _manual_collective_override:
-		var target_vsi := Aerodynamics.compute_target_vsi(
-			throttle_cmd, spec, alt_m, horiz_air, mass
-		)
+		var target_vsi := Aerodynamics.compute_target_vsi(throttle_cmd, spec, alt_m, horiz_air, mass)
 		var tilt_cos := maxf(world_thrust_dir.y, 0.25)
 		var cable_down_n := (
-			_pending_cable_down_n
-			if not _pending_cable_forces.is_empty()
+			_pending_cable_down_n if not _pending_cable_forces.is_empty()
 			else _last_cable_vertical_load_n
 		)
 		var hover_col := Aerodynamics.compute_hover_collective(
 			spec, alt_m, mass, agl_m, horiz_air, tilt_cos, cable_down_n
 		)
-		var vsi_err := target_vsi - linear_velocity.y
-		var desired_col := clampf(hover_col + vsi_err * 0.11, 0.02, 1.0)
-		var blend_rate := 8.0
+		vsi_err = target_vsi - linear_velocity.y
+		var desired_col := clampf(hover_col + vsi_err * 0.22, 0.02, 1.0)
+		var blend_rate := 16.0
 		if throttle_cmd < 0.0:
-			var dump_col := lerpf(hover_col, 0.02, -throttle_cmd)
-			desired_col = maxf(dump_col, desired_col)
-			blend_rate = 12.0
-		var ground_settle := (
-			agl_m < 0.16
-			and absf(linear_velocity.y) < 1.5
+			var dump_col := lerpf(hover_col, 0.0, -throttle_cmd)
+			if vsi_err <= 0.0:
+				desired_col = clampf(minf(dump_col, desired_col), 0.0, 1.0)
+			blend_rate = 20.0
+		ground_settle = (
+			agl_m < 0.16 and absf(linear_velocity.y) < 1.5
 			and (throttle_cmd <= -0.05 or (throttle_cmd <= 0.0 and horiz_air < 6.0))
 		)
 		if ground_settle:
@@ -273,8 +272,17 @@ func _physics_process(delta: float) -> void:
 	torque_pct = Aerodynamics.compute_torque_pct(collective, alt_m, mass, spec)
 
 	apply_central_force(world_thrust_dir * thrust_mag)
+	var fadec_on := not _manual_collective_override and rotor_rpm_pct > 0.5 and fuel_kg > 0.01
+	if fadec_on and not ground_settle:
+		var envelope := (
+			clampf(1.0 - maxf(mass - spec.max_takeoff_weight_kg, 0.0) / 250.0, 0.0, 1.0)
+			* clampf((spec.service_ceiling_m + 400.0 - alt_m) / 900.0, 0.0, 1.0)
+			* (1.0 - clampf(vrs_intensity, 0.0, 0.85))
+		)
+		if absf(throttle_cmd) > 0.02 or absf(vsi_err) > 0.25:
+			apply_central_force(Vector3.UP * (clampf(vsi_err * 2.5, -3.2, 7.5) * mass * envelope))
 
-	# Parasitic aerodynamic drag, rotor H-force, and low-speed lateral cyclic assist.
+	# Parasitic aerodynamic drag, rotor H-force, and cyclic translation assists.
 	var rho := Aerodynamics.isa_air_density(alt_m)
 	var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
 	var yaw_vel := yaw_basis.inverse() * rel_vel
@@ -282,11 +290,16 @@ func _physics_process(delta: float) -> void:
 	apply_central_force(global_basis * local_drag)
 	var h_force := Aerodynamics.compute_rotor_h_force(yaw_vel, rho, spec)
 	apply_central_force(yaw_basis * h_force)
-	var lat_assist := Aerodynamics.compute_lateral_cyclic_assist_force(
-		_eff_cyclic.x, horiz_air, mass, collective, rotor_rpm_pct, yaw_basis
+	var assist := (
+		Aerodynamics.compute_lateral_cyclic_assist_force(
+			_eff_cyclic.x, horiz_air, mass, collective, rotor_rpm_pct, yaw_basis
+		)
+		+ Aerodynamics.compute_cyclic_propulsion_force(
+			_eff_cyclic, horiz_air, mass, collective, rotor_rpm_pct, yaw_basis, spec
+		)
 	)
-	if lat_assist.length_squared() > 1e-4:
-		apply_central_force(lat_assist)
+	if assist.length_squared() > 1e-4:
+		apply_central_force(assist)
 
 	# Rotational torques (cyclic, yaw, smooth weathervane, critically damped SAS, VRS buffet).
 	var local_torque := _compute_rotational_torque(local_vel)
@@ -327,12 +340,8 @@ func _compute_rotational_torque(local_vel: Vector3) -> Vector3:
 	var local_ang := global_basis.inverse() * angular_velocity
 	var local_up := global_basis.inverse() * Vector3.UP
 	if sas_enabled:
-		var target_pitch := (
-			-deg_to_rad(32.0) * _eff_cyclic.y
-			if _eff_cyclic.y >= 0.0
-			else -deg_to_rad(28.0) * _eff_cyclic.y
-		)
-		var target_roll := deg_to_rad(46.0) * _eff_cyclic.x
+		var target_pitch := deg_to_rad(-18.0 if _eff_cyclic.y >= 0.0 else -16.0) * _eff_cyclic.y
+		var target_roll := deg_to_rad(38.0) * _eff_cyclic.x
 		var yaw_basis := Aerodynamics.yaw_aligned_basis(global_basis)
 		var target_basis := (
 			yaw_basis
@@ -806,9 +815,8 @@ func _get_visual_node(vkey: String, fallback_name: String) -> Node:
 func _update_cockpit_controls() -> void:
 	var cyclic_pivot := _get_visual_node("cyclic_pivot", "CyclicStickPivot") as Node3D
 	if cyclic_pivot != null:
-		cyclic_pivot.rotation = Vector3(
-			-_eff_cyclic.y * deg_to_rad(18.0), 0.0, -_eff_cyclic.x * deg_to_rad(18.0)
-		)
+		var tilt_deg := deg_to_rad(18.0)
+		cyclic_pivot.rotation = Vector3(-_eff_cyclic.y * tilt_deg, 0.0, -_eff_cyclic.x * tilt_deg)
 	var col_pivot := _get_visual_node("collective_pivot", "CollectiveLeverPivot") as Node3D
 	if col_pivot != null:
 		col_pivot.rotation.x = deg_to_rad(lerpf(-8.0, 22.0, collective))
@@ -941,13 +949,14 @@ func _ensure_sockets() -> void:
 
 func _ensure_ige_ray() -> void:
 	_ige_ray = get_node_or_null("IgeRayCast") as RayCast3D
-	if _ige_ray == null:
-		_ige_ray = RayCast3D.new()
-		_ige_ray.name = "IgeRayCast"
-		_ige_ray.position = Vector3(0.0, 0.45, 0.0)
-		_ige_ray.target_position = Vector3(0.0, -300.0, 0.0)
-		_ige_ray.exclude_parent = true
-		add_child(_ige_ray)
+	if _ige_ray != null:
+		return
+	_ige_ray = RayCast3D.new()
+	_ige_ray.name = "IgeRayCast"
+	_ige_ray.position = Vector3(0.0, 0.45, 0.0)
+	_ige_ray.target_position = Vector3(0.0, -300.0, 0.0)
+	_ige_ray.exclude_parent = true
+	add_child(_ige_ray)
 
 
 func _ensure_rotor_wash() -> void:

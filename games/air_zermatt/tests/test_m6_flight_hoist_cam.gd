@@ -238,10 +238,10 @@ func test_poh_fleet_climb_vy_weight_and_two_stage_lowering() -> void:
 	var h130 := ResourceLoader.load("res://data/helicopters/h130.tres") as HeliSpec
 	var bell := ResourceLoader.load("res://data/helicopters/bell429.tres") as HeliSpec
 
-	assert_almost_eq(lama.sea_level_max_roc_mps, 7.2, 0.01)
-	assert_almost_eq(h125.sea_level_max_roc_mps, 9.6, 0.01)
-	assert_almost_eq(h130.sea_level_max_roc_mps, 9.0, 0.01)
-	assert_almost_eq(bell.sea_level_max_roc_mps, 10.8, 0.01)
+	assert_almost_eq(lama.sea_level_max_roc_mps, 10.2, 0.01)
+	assert_almost_eq(h125.sea_level_max_roc_mps, 12.6, 0.01)
+	assert_almost_eq(h130.sea_level_max_roc_mps, 11.4, 0.01)
+	assert_almost_eq(bell.sea_level_max_roc_mps, 14.0, 0.01)
 	assert_almost_eq(h125.drag_area_vert_m2, 5.2, 0.01)
 
 	for alt_m in [0.0, 1620.0, 3500.0]:
@@ -261,22 +261,25 @@ func test_poh_fleet_climb_vy_weight_and_two_stage_lowering() -> void:
 		assert_gt(r_h125, r_h130, "H125 must outclimb H130 at %.0f m" % alt_m)
 		assert_gt(r_h130, r_lama, "H130 must outclimb Lama at %.0f m" % alt_m)
 
-	# Vy translational lift bonus at ~28 m/s.
+	# Vy translational lift bonus at ~28 m/s (> 1.5 m/s).
 	var h125_hover := Aerodynamics.compute_target_vsi(
 		1.0, h125, 1620.0, 0.0, h125.get_default_payload_mass_kg(0.65)
 	)
 	var h125_vy := Aerodynamics.compute_target_vsi(
 		1.0, h125, 1620.0, 28.0, h125.get_default_payload_mass_kg(0.65)
 	)
-	assert_gt(h125_vy - h125_hover, 1.0, "Vy airspeed must reward climb rate")
+	assert_gt(h125_vy - h125_hover, 1.5, "Vy airspeed must reward climb rate > 1.5 m/s")
 
 	# Two-stage progressive lowering curve.
-	assert_almost_eq(Aerodynamics.compute_target_vsi(-0.35, h125), -2.25, 0.05)
-	assert_almost_eq(Aerodynamics.compute_target_vsi(-0.70, h125), -4.5, 0.05)
-	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, lama), -11.5, 0.05)
-	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, h125), -12.0, 0.05)
-	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, h130), -11.8, 0.05)
-	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, bell), -12.5, 0.05)
+	assert_almost_eq(Aerodynamics.compute_target_vsi(-0.25, h125), -3.25, 0.05)
+	assert_almost_eq(Aerodynamics.compute_target_vsi(-0.50, h125), -6.5, 0.05)
+	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, lama), -15.0, 0.05)
+	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, h125), -16.2, 0.05)
+	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, h130), -15.5, 0.05)
+	assert_almost_eq(Aerodynamics.compute_target_vsi(-1.0, bell), -17.0, 0.05)
+
+	# Torque calibration: normal full-collective climb stays < 96%.
+	assert_lt(Aerodynamics.compute_torque_pct(1.0, 2500.0, 1900.0, h125), 96.0)
 
 	# Cabin payload + rig mass hooks update HeliBody.mass and reduce climb rate.
 	var heli := _spawn_h125(1620.0)
@@ -288,10 +291,40 @@ func test_poh_fleet_climb_vy_weight_and_two_stage_lowering() -> void:
 	var heavy_roc := Aerodynamics.compute_target_vsi(1.0, heli.spec, 1620.0, 0.0, heli.mass)
 	assert_lt(heavy_roc, h125_hover, "Extra payload/rig mass must reduce climb rate")
 
-	# Live physics check of 70% precision lowering (~-4.5 m/s).
+	# Live physics check of 50% precision lowering (~-6.5 m/s) and full descent (< -11.5 m/s).
 	heli.set_cabin_payload_mass_kg(0.0)
 	heli.set_rig_mass_kg(0.0)
-	heli.set_throttle_command(-0.70)
+	heli.set_throttle_command(-0.50)
 	for _i in range(150):
 		await get_tree().physics_frame
-	assert_almost_eq(heli.linear_velocity.y, -4.5, 0.8)
+	assert_almost_eq(heli.linear_velocity.y, -6.5, 0.8)
+
+	heli.set_throttle_command(-1.0)
+	for _i in range(150):
+		await get_tree().physics_frame
+	assert_lt(heli.linear_velocity.y, -11.5, "Full collective-down must descend < -11.5 m/s")
+
+
+func test_live_physics_forward_climb_at_valley_and_altitude() -> void:
+	for alt_m in [1620.0, 3000.0]:
+		var heli := _spawn_h125(alt_m)
+		await get_tree().physics_frame
+		heli.set_throttle_command(1.0)
+		heli.cyclic_input = Vector2(0.0, 1.0)
+		for _i in range(180):
+			await get_tree().physics_frame
+		assert_gt(
+			heli.linear_velocity.y,
+			8.5,
+			"Forward+climb VSI must exceed 8.5 m/s at %.0f m" % alt_m,
+		)
+		assert_gt(
+			heli.airspeed_kmh,
+			60.0,
+			"Forward+climb airspeed must exceed 60 km/h at %.0f m" % alt_m,
+		)
+		assert_lt(
+			heli.torque_pct,
+			96.0,
+			"Normal forward+climb torque must stay < 96%% at %.0f m" % alt_m,
+		)

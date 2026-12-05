@@ -19,12 +19,12 @@ const VRS_MAX_HORIZ_KMH := 15.0
 const VRS_MAX_LIFT_LOSS := 0.28
 
 const LATERAL_ASSIST_MAX_KMH := 90.0
-const LATERAL_ASSIST_ACCEL_MPS2 := 5.8
+const LATERAL_ASSIST_ACCEL_MPS2 := 6.8
 const TURN_COORD_MIN_FWD_MPS := 14.0
-const DEFAULT_CLIMB_MAX_VSI_MPS := 9.6
-const PRECISION_LOWER_MAX_VSI_MPS := 4.5
-const PRECISION_LOWER_INPUT_SPLIT := 0.70
-const DEFAULT_DUMP_MAX_VSI_MPS := 12.0
+const DEFAULT_CLIMB_MAX_VSI_MPS := 12.6
+const PRECISION_LOWER_MAX_VSI_MPS := 6.5
+const PRECISION_LOWER_INPUT_SPLIT := 0.50
+const DEFAULT_DUMP_MAX_VSI_MPS := 16.2
 
 
 static func isa_air_density(altitude_m: float) -> float:
@@ -110,8 +110,11 @@ static func compute_torque_pct(
 	var col := clampf(collective, 0.0, 1.0)
 	var sigma := isa_density_ratio(altitude_m)
 	var mass_ratio := total_mass_kg / maxf(spec.max_takeoff_weight_kg, 100.0)
-	var power_demand := (0.14 + 0.86 * pow(col, 1.25)) * (0.82 + 0.28 * mass_ratio)
-	var density_penalty := 1.0 / pow(maxf(sigma, 0.25), 0.42)
+	var overload_boost := maxf(mass_ratio - 1.0, 0.0) * 0.65
+	var power_demand := (
+		(0.16 + 0.84 * pow(col, 1.20)) * (0.68 + 0.26 * mass_ratio + overload_boost)
+	)
+	var density_penalty := 1.0 / pow(maxf(sigma, 0.25), 0.22)
 	return clampf(power_demand * density_penalty * 92.0, 0.0, 125.0)
 
 
@@ -228,6 +231,29 @@ static func compute_lateral_cyclic_assist_force(
 	return yaw_basis.x * force_mag
 
 
+static func compute_cyclic_propulsion_force(
+	eff_cyclic: Vector2,
+	horiz_airspeed_mps: float,
+	total_mass_kg: float,
+	collective: float,
+	rotor_rpm_pct: float,
+	yaw_basis: Basis,
+	spec: HeliSpec = null
+) -> Vector3:
+	## Crisp forward/aft longitudinal cyclic propulsion tapering smoothly near 0.88 * Vne.
+	if absf(eff_cyclic.y) < 1e-4 or total_mass_kg <= 0.0:
+		return Vector3.ZERO
+	var vne_kmh := spec.vne_kmh if spec != null else 287.0
+	var vne_mps := maxf(vne_kmh / 3.6, 20.0)
+	var taper_start := 0.88 * vne_mps
+	var t := clampf((horiz_airspeed_mps - taper_start) / maxf(vne_mps - taper_start, 1.0), 0.0, 1.0)
+	var speed_taper := 1.0 - t * t * (3.0 - 2.0 * t)
+	var lift_scale := (
+		clampf((collective - 0.12) / 0.25, 0.0, 1.0) * clampf(rotor_rpm_pct, 0.0, 1.0)
+	)
+	return -yaw_basis.z * eff_cyclic.y * total_mass_kg * 5.2 * speed_taper * lift_scale
+
+
 static func compute_max_climb_roc_mps(
 	spec: HeliSpec,
 	altitude_m: float,
@@ -237,12 +263,14 @@ static func compute_max_climb_roc_mps(
 	var sl_roc := spec.sea_level_max_roc_mps if spec != null else DEFAULT_CLIMB_MAX_VSI_MPS
 	var ceiling_m := spec.service_ceiling_m if spec != null else 7010.0
 	var vy_spd := spec.vy_speed_mps if spec != null else 28.0
-	var vy_bonus_max := spec.vy_climb_bonus_mps if spec != null else 1.4
+	var vy_bonus_max := spec.vy_climb_bonus_mps if spec != null else 2.5
 
 	var sigma := isa_density_ratio(maxf(altitude_m, 0.0))
-	var alt_frac := clampf(maxf(altitude_m, 0.0) / maxf(ceiling_m, 2000.0), 0.0, 1.25)
-	var alt_factor := pow(maxf(sigma, 0.15), 1.10) * clampf(
-		1.0 - 0.36 * pow(alt_frac, 1.55), 0.08, 1.0
+	var eff_alt := maxf(altitude_m - 2500.0, 0.0)
+	var sigma_eff := isa_density_ratio(eff_alt)
+	var alt_frac := clampf(eff_alt / maxf(ceiling_m - 2500.0, 1500.0), 0.0, 1.25)
+	var alt_factor := pow(maxf(sigma_eff, 0.20), 0.85) * clampf(
+		1.0 - 0.30 * pow(alt_frac, 1.45), 0.15, 1.0
 	)
 
 	var weight_scale := 1.0

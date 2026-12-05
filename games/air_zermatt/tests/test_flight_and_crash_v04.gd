@@ -64,14 +64,14 @@ func test_power_restricted_climb_vs_rapid_collective_dump_descent_and_flare() ->
 	var heli := _spawn_test_heli(2400.0, true)
 	await get_tree().physics_frame
 
-	# Power-restricted POH climb at 2,400 m caps around ~6.8 m/s for H125.
+	# Flat-rated POH climb at 2,400 m climbs briskly near ~12.6 m/s for H125.
 	heli.set_throttle_command(1.0)
 	for _i in range(210):
 		await get_tree().physics_frame
-	assert_gt(heli.linear_velocity.y, 5.5)
-	assert_lt(heli.linear_velocity.y, 8.2, "Climb VSI should follow H125 altitude-tapered curve")
+	assert_gt(heli.linear_velocity.y, 10.5)
+	assert_lt(heli.linear_velocity.y, 14.5, "Climb VSI should follow H125 POH flat-rated curve")
 
-	# Full collective-dump descent (-1.0) drops collective rapidly and settles near -12.0 m/s.
+	# Full collective-dump descent (-1.0) drops collective rapidly and settles near -16.2 m/s.
 	heli.set_throttle_command(-1.0)
 	for _i in range(25):
 		await get_tree().physics_frame
@@ -81,8 +81,8 @@ func test_power_restricted_climb_vs_rapid_collective_dump_descent_and_flare() ->
 	for _i in range(180):
 		await get_tree().physics_frame
 		min_vy = minf(min_vy, heli.linear_velocity.y)
-	assert_lt(min_vy, -10.5, "Full collective down must reach ~-12 m/s descent")
-	assert_gt(min_vy, -14.5, "Two-stage lowering must stay governed near -12 m/s")
+	assert_lt(min_vy, -14.0, "Full collective down must reach ~-16.2 m/s descent")
+	assert_gt(min_vy, -18.0, "Two-stage lowering must stay governed near -16.2 m/s")
 
 	# Releasing collective back to 0.0 flares smoothly back toward hover.
 	heli.set_throttle_command(0.0)
